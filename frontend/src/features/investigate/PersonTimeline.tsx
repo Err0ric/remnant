@@ -202,8 +202,8 @@ export function PersonTimeline({ person }: { person: string }) {
   );
 }
 
-/** Names on this person's devices that look like the same person ("robin" beside
- * "robin.okafor@example.com"). Administrators make one an alias (ADR-0018); others see
+/** Names on this person's devices that look like the same person ("jordan" beside
+ * "jordan.doe@example.com"). Administrators make one an alias (ADR-0018); others see
  * the hint only. */
 function MaybeSame({
   person,

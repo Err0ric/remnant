@@ -77,6 +77,11 @@ const LABELS: Record<string, string> = {
   time: "Time",
   time_observed: "Received",
   severity_id: "Severity",
+  // OCSF classification, in words (owner, 2026-11-19: Fields showed status_id, class_uid).
+  class_uid: "Event class",
+  category_uid: "Category",
+  activity_id: "Activity",
+  status_id: "Status",
   source_id: "Source",
   device_hostname: "Host",
   device_ip: "Host IP",
@@ -118,10 +123,11 @@ export const SEVERITY: Record<number, { label: string; tone: string }> = {
  * sized from the header and the values on the current page (in ch, since values are
  * monospace), capped so one long value cannot push the rest off screen. One column takes
  * the width that is left and may shrink (its values truncate; the full text is in the
- * expanded row): `message` when the result has it (to `FLEX_MIN_CH`); else the widest of
- * the last column (to `FLEX_MIN_CH`) and a list's app, target, or operation (to
- * `NAME_MIN_CH`, cut in the middle). So an address after a long app name is never the one
- * cut, and a long last column still gives way first (owner, 2026-11-16).
+ * expanded row): `message` when the result has it, else the list's own free-text column
+ * when it names one (`shrinkFirst`: Microsoft 365 sign-ins' reason) (to `FLEX_MIN_CH`);
+ * else the widest of the last column (to `FLEX_MIN_CH`) and a list's app, target, or
+ * operation (to `NAME_MIN_CH`, cut in the middle). So an address after a long app name is
+ * never the one cut, and a long last column still gives way first (owner, 2026-11-16).
  */
 export const FLEX_MIN_CH = 16;
 const NAME_MIN_CH = 12;
@@ -139,6 +145,8 @@ export function columnTemplate(
   maxCh = 48,
   /** Characters shown after a value (the GeoIP label), counted into its width. */
   extra?: (value: Cell) => number,
+  /** A free-text column that gives way before the names when there is no message. */
+  shrinkFirst?: string,
 ): string {
   const natural = indexes.map((i) => {
     const name = columns[i] ?? "";
@@ -151,7 +159,8 @@ export function columnTemplate(
     }
     return Math.min(longest, maxCh) + 3; // room for cell padding
   });
-  const message = indexes.findIndex((i) => columns[i] === "message");
+  const at = (name?: string) => indexes.findIndex((i) => columns[i] === name);
+  const message = at("message") >= 0 ? at("message") : at(shrinkFirst);
   const last = indexes.length - 1;
   let flex = message >= 0 ? message : last;
   if (message < 0) {

@@ -14,10 +14,10 @@ import pytest
 
 from app.engine.duckdb import QueryScope
 from app.ingest.writer import LakeWriter
-from tests.integration.test_agents_overview import _otel
 from tests.integration.test_claude_hooks import _otlp
 from tests.integration.test_claude_hooks import lab as hooks_lab  # noqa: F401  # fixture
 from tests.integration.test_hooks_rollup import _record
+from tests.integration.test_mcp_rows import _otel
 from tests.integration.test_otlp import send
 
 MIDNIGHT = datetime(2026, 10, 12, tzinfo=UTC)
@@ -67,10 +67,11 @@ def _get(lab: dict[str, Any], path: str, **params: Any) -> Any:
     return res.json()
 
 
-def _people(lab: dict[str, Any], start: datetime, end: datetime | None = None) -> dict[str, Any]:
+def _sessions(lab: dict[str, Any], start: datetime, end: datetime | None = None) -> list[Any]:
+    """AI usage Activity's Claude Code session rows: (session, tool calls)."""
     params = {"start": start.isoformat()} | ({"end": end.isoformat()} if end else {})
-    out = _get(lab, "/api/ai/usage", **params)
-    return {p["person"]: (p["sessions"], p["tool_calls"]) for p in out["people"] if p["via"]}
+    out = _get(lab, "/api/ai/activity", **params)
+    return [(r["session_id"], r["activity"]) for r in out["rows"] if r["kind"] == "session"]
 
 
 @pytest.mark.parametrize("built", [False, True])
@@ -82,18 +83,16 @@ def test_a_session_across_utc_midnight_counts_once_everywhere(
     pin_now(now)
     _load(lab, now, built)
     week = now - timedelta(days=7)
-    both = {"dana@example.com": (1, 6), "erin@example.com": (1, 6)}
-    after = {"dana@example.com": (1, 3), "erin@example.com": (1, 3)}
+    # AI usage Activity: Last 7 days, from midnight on, and up to midnight.
+    both, half = [("s-night", 6)], [("s-night", 3)]
+    assert _sessions(lab, week) == both
+    assert _sessions(lab, MIDNIGHT) == half
+    assert _sessions(lab, MIDNIGHT - timedelta(days=2), MIDNIGHT) == half
+    assert _sessions(lab, MIDNIGHT - timedelta(hours=1), MIDNIGHT + timedelta(hours=1)) == both
 
-    # AI usage > People: Last 7 days, from midnight on, and up to midnight.
-    assert _people(lab, week) == both
-    assert _people(lab, MIDNIGHT) == after
-    assert _people(lab, MIDNIGHT - timedelta(days=2), MIDNIGHT) == after
-    assert _people(lab, MIDNIGHT - timedelta(hours=1), MIDNIGHT + timedelta(hours=1)) == both
-
-    # AI usage > MCP: the six calls once (the page counts calls and installs, no sessions).
-    mcp = {m["name"]: m for m in _get(lab, "/api/ai/usage", start=week.isoformat())["mcp"]}
-    assert (mcp["tracker"]["calls"], mcp["tracker"]["people"]) == (6, 1)
+    # The MCP servers' rows (the Inventory's): the six calls once.
+    mcp = {m.name: m for m in lab["app"].state.ai_usage.mcp(QueryScope(None, week, None))}
+    assert (mcp["tracker"].calls, len(mcp["tracker"].people)) == (6, 1)
 
     # Agents > Sessions, and the person page's sessions.
     sessions = _get(lab, "/api/ai/sessions", days=7)
@@ -105,9 +104,6 @@ def test_a_session_across_utc_midnight_counts_once_everywhere(
     timeline = _get(lab, "/api/people/dana@example.com/timeline", days=7)
     assert [r["count"] for r in timeline["rows"] if r["kind"] == "session"] == [6]
 
-    # Agents > Accounts and Overview.
+    # Claude accounts.
     accounts = _get(lab, "/api/agents/accounts", days=7)
     assert [r["sessions"] for r in accounts["rows"]] == [1]
-    overview = _get(lab, "/api/agents/overview", days=7)
-    assert overview["sessions"]["value"] == 2  # dana's and erin's
-    assert overview["calls"]["value"] == 12

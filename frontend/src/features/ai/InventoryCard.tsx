@@ -8,20 +8,25 @@ import { FilterBar } from "@/components/FilterBar";
 import { useFilters } from "@/lib/filters";
 import { since, stamp } from "@/features/overview/time";
 import { STATUS_LABEL, StatusBadge, StatusPicker } from "./StatusBadge";
+import { TierBadge } from "./TierBadge";
 import { Card } from "@/components/Card";
 import { StateNotice } from "@/components/StateNotice";
 import { NAMES_HIDDEN } from "@/features/alerts/kinds";
+import { Recalculating } from "@/components/Recalculating";
+import { navigate } from "@/lib/route";
 
 const TYPE_LABEL: Record<InventoryType, string> = {
   service: "AI services",
   agent: "Agents",
   mcp: "MCP servers",
+  claude_account: "Claude accounts",
   m365_app: "Microsoft 365 apps",
 };
 const ONE: Record<InventoryType, string> = {
   service: "AI service",
   agent: "Agent",
   mcp: "MCP server",
+  claude_account: "Claude account",
   m365_app: "Microsoft 365 app",
 };
 const TYPES = Object.keys(TYPE_LABEL) as InventoryType[];
@@ -88,7 +93,8 @@ export function InventoryCard({ isAdmin, exporter, onRows }: InventoryCardProps)
       refresh();
       void client.invalidateQueries({ queryKey: ["ai-usage"] });
       void client.invalidateQueries({ queryKey: ["ai-mcp-rules"] });
-      void client.invalidateQueries({ queryKey: ["agents-overview"] });
+      // Activity's rows carry each service's status.
+      void client.invalidateQueries({ queryKey: ["ai-activity"] });
     },
   });
   const items = q.data?.items ?? [];
@@ -100,7 +106,6 @@ export function InventoryCard({ isAdmin, exporter, onRows }: InventoryCardProps)
   const opened = useRef<StatusFilter | null>(null);
   if (opened.current === null && q.data) opened.current = waiting > 0 ? "unreviewed" : "all";
   const usual: StatusFilter = excludedView ? "all" : (opened.current ?? "all");
-  const status = (filters.values.status || usual) as StatusFilter;
   const inView = items.filter((i) => (i.excluded !== null) === excludedView);
   const count = (t: InventoryType | null) =>
     inView.filter((i) => t === null || i.type === t).length;
@@ -110,6 +115,10 @@ export function InventoryCard({ isAdmin, exporter, onRows }: InventoryCardProps)
   const asked = (filters.values.type || null) as InventoryType | null;
   const type = asked && types.includes(asked) ? asked : null;
   const ofType = inView.filter((i) => type === null || i.type === type);
+  // A type with no review status (Claude accounts, agents, Microsoft 365 apps) is never
+  // filtered by one: Status reads All and is not offered.
+  const reviewed = type === null || ofType.some((i) => i.status !== null);
+  const status = reviewed ? ((filters.values.status || usual) as StatusFilter) : "all";
   const rows = ofType.filter((i) => status === "all" || i.status === status);
   const word = (n: number) => (n === 1 ? "item" : "items");
   // A grouping that makes one group of the rows shown does nothing: it is not offered,
@@ -162,9 +171,35 @@ export function InventoryCard({ isAdmin, exporter, onRows }: InventoryCardProps)
       label="AI inventory"
       note="In the last 30 days, from the sources you can read."
     >
+      {q.data?.recalculating ? (
+        <div className="border-b border-border px-3 py-2">
+          <Recalculating on />
+        </div>
+      ) : null}
       {q.data?.masked ? (
         <div className="border-b border-border p-2">
           <StateNotice>{NAMES_HIDDEN}</StateNotice>
+        </div>
+      ) : null}
+      {q.data &&
+      !q.data.domains_set &&
+      count("claude_account") > 0 &&
+      (type === null || type === "claude_account") ? (
+        <div className="border-b border-border p-2">
+          <StateNotice>
+            Organization domains are not set, so no Claude account can count as a company account.{" "}
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={() => navigate("identities")}
+                className="text-accent-text hover:underline"
+              >
+                Set organization domains
+              </button>
+            ) : (
+              "An administrator sets them in Identities."
+            )}
+          </StateNotice>
         </div>
       ) : null}
       <div className="border-b border-border px-3 py-1">
@@ -197,16 +232,20 @@ export function InventoryCard({ isAdmin, exporter, onRows }: InventoryCardProps)
                   },
                 ]
               : []),
-            {
-              name: "Status",
-              value: status,
-              options: [
-                { id: "all", label: "All" },
-                ...STATUSES.map((x) => ({ id: x, label: STATUS_LABEL[x] })),
-              ],
-              // The usual choice is left out of the address.
-              onChange: (id) => filters.set("status", id === usual ? "" : id),
-            },
+            ...(reviewed
+              ? [
+                  {
+                    name: "Status",
+                    value: status,
+                    options: [
+                      { id: "all", label: "All" },
+                      ...STATUSES.map((x) => ({ id: x, label: STATUS_LABEL[x] })),
+                    ],
+                    // The usual choice is left out of the address.
+                    onChange: (id: string) => filters.set("status", id === usual ? "" : id),
+                  },
+                ]
+              : []),
             ...(groupings.length
               ? [
                   {
@@ -280,7 +319,12 @@ export function InventoryCard({ isAdmin, exporter, onRows }: InventoryCardProps)
                 <th className={TH}>Type</th>
                 <th className={TH}>Status</th>
                 <th className={`${TH} text-right`}>People</th>
-                <th className={`${TH} text-right`}>Devices</th>
+                <th
+                  className={`${TH} text-right`}
+                  title="Every device seen using it, with or without a person matched"
+                >
+                  Devices
+                </th>
                 <th className={TH}>First seen</th>
                 <th className={TH}>Last seen</th>
                 <th className={TH}>Seen in</th>
@@ -310,7 +354,15 @@ export function InventoryCard({ isAdmin, exporter, onRows }: InventoryCardProps)
                     data-row={i.key}
                     className="border-b border-border last:border-0"
                   >
-                    <td className={`${TD} font-mono`}>{i.name}</td>
+                    <td className={`${TD} font-mono`}>
+                      {i.name}
+                      {i.tier ? (
+                        // A Claude account's tier, with the evidence behind it on hover.
+                        <span className="ml-2 font-sans">
+                          <TierBadge tier={i.tier} title={i.evidence ?? undefined} />
+                        </span>
+                      ) : null}
+                    </td>
                     <td className={`${TD} text-text-secondary`}>{ONE[i.type]}</td>
                     <td className={TD}>
                       {i.status &&

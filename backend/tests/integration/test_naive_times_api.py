@@ -127,8 +127,8 @@ def test_an_entity_summary(lab: dict[str, Any], zone: str, window: str) -> None:
 @pytest.mark.parametrize("window", LONG)
 def test_ai_usage_with_closed_rollup_days(lab: dict[str, Any], zone: str, window: str) -> None:
     s, e = LONG[window]
-    got = _both(lambda z: _drop(_get(lab, "/api/ai/usage?start={s}&end={e}", s, e, z)))
-    (claude,) = [x for x in got["services"] if x["service"]["id"] == "claude"]
+    got = _both(lambda z: _drop(_get(lab, "/api/ai/activity?start={s}&end={e}", s, e, z)))
+    (claude,) = [x for x in got["services"] if x["service_id"] == "claude"]
     assert claude["events"] == 4  # both sides of both midnights
 
 

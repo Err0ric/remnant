@@ -84,8 +84,7 @@ describe("Help text (ADR-0052 section 3.7, redesign build rows 15 and 16)", () =
         "ai/AiSettings.tsx: A server name, or a prefix ending in * (", // Settings: field help
         "ai/AiSettings.tsx: Alerts the first time an AI service or M", // Settings: what it does
         "ai/AiSettings.tsx: Every service the network view recognize", // Settings: what it lists
-        "ai/AiSettings.tsx: No alert targets yet; add one under Aler", // state
-        "ai/AiUsagePage.tsx: Vendor ad and measurement tags that othe", // why not counted
+        "ai/AiSettings.tsx: no alert targets yet; add one under Aler", // state
         "alerts/AlertsPage.tsx: Not reviewed yet. Closing an alert does ", // who reviews
         "ask/AskThread.tsx: No AI provider is set up. Logs works wit", // not set up
         "dashboard/DashboardPage.tsx: Delete this dashboard? Its schedules kee", // confirmation
@@ -94,6 +93,7 @@ describe("Help text (ADR-0052 section 3.7, redesign build rows 15 and 16)", () =
         "schedules/ScheduleForm.tsx: Runs as you, with your access checked ev", // access
         "search/FacetSidebar.tsx: No countable fields in this result. Face", // empty state
         "search/HandoffPanel.tsx: Webhooks get each event with its raw lin", // where data goes
+        "search/SearchPage.tsx: This looks like a Filters search. Run it", // offer (owner, 2026-11-18)
         "search/SearchPage.tsx: Your edits are not saved or run. Start a", // confirmation
       ].sort(),
     );
@@ -113,7 +113,6 @@ describe("Help text (ADR-0052 section 3.7, redesign build rows 15 and 16)", () =
       ["RulesTable.tsx", "A rule runs only on sources whose template declares its log source."],
       ["AdminChanges.tsx", "Routine updates are changes to a user's or group's details."],
       ["MailRules.tsx", "forward it outside the person's domain"],
-      ["AccountsCard.tsx", "A company email is confirmed by an Entra sign-in to Claude"],
       ["SpeedTable.tsx", "Time reading data."],
       ["SpeedTable.tsx", "Time queued for a query slot."],
     ] as const)
@@ -124,7 +123,6 @@ describe("Help text (ADR-0052 section 3.7, redesign build rows 15 and 16)", () =
       "RulesTable.tsx",
       "AdminChanges.tsx",
       "MailRules.tsx",
-      "AccountsCard.tsx",
       "SpeedTable.tsx",
     ])
       expect(text(file), file).toMatch(/<About\b/);

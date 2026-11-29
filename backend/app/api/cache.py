@@ -21,6 +21,7 @@ from starlette.responses import Response
 from app.auth.users import User, UserStore
 from app.core import timing
 from app.core.errors import log_detail
+from app.core.ids import BROWSER_PREFIX
 from app.core.job_status import JobStatus
 from app.core.speed import SpeedLog
 from app.core.threads import run_low
@@ -172,6 +173,7 @@ class Refresher:
 
 
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+SPOOL_ONLY = ("/api/otlp/v1/", BROWSER_PREFIX)
 
 
 def clear_on_change(
@@ -184,7 +186,12 @@ def clear_on_change(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         response = await call_next(request)
-        if request.method in WRITES and response.status_code < 400:
+        # Not on the receivers' posts (OTLP, the browser extension): they only spool
+        # records, and the lake changes when ingest reads them, which the pages' own 60 s
+        # and background refresh pick up. Claude Code posts every 5 s per user, so
+        # clearing here kept every page uncached (owner, 2026-11-23).
+        spool_only = request.url.path.startswith(SPOOL_ONLY)
+        if request.method in WRITES and response.status_code < 400 and not spool_only:
             cache.clear()
         return response
 

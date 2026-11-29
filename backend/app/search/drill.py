@@ -46,6 +46,20 @@ def grouped(where: str, key: str, label: str, value: str = "count(*)") -> str:
     )
 
 
+PERSON = "{{person:actor_user_name}}"
+
+
+def people(where: str) -> str:
+    """One row per person (the Identities key, bound for the caller when it runs) with the
+    names they were seen under, busiest first: the rows a people count counts."""
+    return (
+        f"SELECT {PERSON} AS person,"
+        " list(DISTINCT actor_user_name ORDER BY actor_user_name) AS names,\n"
+        f"       count(*) AS events\nFROM events\nWHERE {where}\n"
+        f"  AND {PERSON} IS NOT NULL AND {BOUNDS}\nGROUP BY 1\nORDER BY events DESC, 1"
+    )
+
+
 def any_of(conditions: Iterable[str]) -> str | None:
     """Rules' conditions joined with OR; None when too long for Search."""
     parts = sorted({c for c in conditions if c})

@@ -11,22 +11,27 @@ is a verdict: each part is shown in its own column and the score is their weight
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import dataclass, field
-from datetime import timedelta
 from typing import Any
 
+from app.ai import flags
 from app.ai.internal_tools import counted
 from app.core.timing import phase
 from app.engine.duckdb import QueryEngine, QueryScope
+from app.engine.persons import person_sql
 from app.enrich import networks
 from app.meta.db import MetaDB
+from app.search.addresses import address_sql
 from app.search.dashboard import FAILURE_WITH_ADDRESS
-from app.search.identity import IdentityMap
+from app.search.identity import IdentityMap, named_person
 from app.search.mail_rules import risky_by_person_sql
 
 TIMEOUT_S = 20.0
 SEEN_PER_KIND = 1000  # the busiest entities per kind; rule-matched ones are added anyway
-NEW_MCP_LOOKBACK = timedelta(days=30)
+# The busiest users are kept as people and as machine and service accounts apart (D292),
+# so a domain's machine accounts never push its people out; `collect` names the second part.
+ACCOUNT = "account"
 MAX_ALERTS = 2000
 
 AI_FLAGS = ("personal_account", "unreviewed_service", "new_mcp", "blocked_calls")
@@ -108,24 +113,25 @@ SELECT kind, value, n.events,
        coalesce(k.personal, false) AS personal
 FROM n LEFT JOIN g USING (kind, value) LEFT JOIN c USING (kind, value)
 LEFT JOIN k USING (kind, value)
-WHERE nullif(value, '') IS NOT NULL
-QUALIFY row_number() OVER (PARTITION BY kind ORDER BY n.events DESC, value) <= {SEEN_PER_KIND}
+WHERE nullif(value, '') IS NOT NULL AND (kind <> 'ip' OR {address_sql("value")} IS NOT NULL)
+QUALIFY row_number() OVER (
+  PARTITION BY kind, CASE WHEN kind = 'user' THEN {person_sql("value")} IS NULL END
+  ORDER BY n.events DESC, value) <= {SEEN_PER_KIND}
 """  # noqa: S608  # fixed SQL text; `internal` is built from parsed networks
 
 
 SEEN_SQL = seen_sql()
 
-# MCP servers first used (over the lookback) inside the range, with who used them there.
+# Each MCP server used in the range: when it was first used there, and who used it. New
+# ones are those whose first use ever (`flags.new_mcp`, with the rollup's index) is inside.
 NEW_MCP_SQL = f"""
-WITH m AS (
-  SELECT {_a("mcp_server_name")} AS mcp, actor_user_name AS u, device_hostname AS h,
-         coalesce(time, time_observed) AS t
-  FROM events
-  WHERE template_id = 'claude_hooks' AND {_a("mcp_server_name")} IS NOT NULL
-),
-f AS (SELECT mcp, min(t) AS first FROM m GROUP BY 1)
-SELECT DISTINCT m.u, m.h FROM m JOIN f USING (mcp) WHERE f.first >= $start AND m.t >= $start
-"""  # noqa: S608  # fixed SQL text
+SELECT {_a("mcp_server_name")} AS mcp, min(coalesce(time, time_observed)) AS first,
+       list(DISTINCT nullif(actor_user_name, '')) FILTER (WHERE actor_user_name <> '') AS who,
+       list(DISTINCT nullif(device_hostname, '')) FILTER (WHERE device_hostname <> '') AS hosts
+FROM events
+WHERE template_id = 'claude_hooks' AND {_a("mcp_server_name")} IS NOT NULL
+GROUP BY 1
+LIMIT 5000"""  # noqa: S608  # fixed SQL text
 
 
 @dataclass(slots=True)
@@ -162,10 +168,12 @@ def collect(
     scope: QueryScope,
     ident: IdentityMap,
     usage: Any = None,
-) -> tuple[dict[Key, Signals], list[str]]:
-    """Signals per (kind, value), and the sources read. The queries run one after another:
-    each already uses every query thread, and side by side they were no faster on a
-    2 vCPU server (owner, 2026-11-07), only harder to read in Server-Timing."""
+) -> tuple[dict[Key, Signals], list[str], set[str]]:
+    """Signals per (kind, value), the sources read, and the kinds (for users: "user" for
+    people, ACCOUNT for the rest) whose busiest SEEN_PER_KIND were all that was kept (so
+    more of that kind were seen). The queries
+    run one after another: each already uses every query thread, and side by side they
+    were no faster on a 2 vCPU server (owner, 2026-11-07), only harder to read in Server-Timing."""
     internal = networks.internal_sql("ip", networks.load(meta).networks())
     with phase("signals_seen"):
         seen = engine.run(
@@ -179,11 +187,11 @@ def collect(
         risky = engine.run(risky_by_person_sql(), scope, timeout_s=TIMEOUT_S, page=True).rows
     mcp_rows: list[Any] = []
     if scope.start is not None:
-        wide = QueryScope(scope.sources, scope.start - NEW_MCP_LOOKBACK, scope.end)
         with phase("signals_new_mcp"):
-            mcp_rows = engine.run(
-                NEW_MCP_SQL, wide, {"start": scope.start}, timeout_s=TIMEOUT_S
-            ).rows
+            used = engine.run(NEW_MCP_SQL, scope, timeout_s=TIMEOUT_S).rows
+        index = usage.first_seen(allowed) if usage is not None else {}
+        new = flags.new_mcp(index, {str(m): first for m, first, _, _ in used}, scope.start)
+        mcp_rows = [r for r in used if str(r[0]) in new]
     unreviewed: list[tuple[str | None, str | None]] = []
     if usage is not None:
         with phase("signals_unreviewed_ai"):
@@ -199,17 +207,21 @@ def collect(
             _flag(out, (str(kind), str(value)), "personal_account")
     for person, n in risky:
         out.setdefault(("user", str(person)), Signals()).mail_rules = int(n)
-    for who, host in mcp_rows:
-        if who:
+    for _, _, people, hosts in mcp_rows:
+        for who in people or []:
             _flag(out, ("user", str(who)), "new_mcp")
-        if host:
+        for host in hosts or []:
             _flag(out, ("host", str(host)), "new_mcp")
     for who, machine in unreviewed:
         if who:
             _flag(out, ("user", who), "unreviewed_service")
         if machine:
             _flag(out, ("host", machine), "unreviewed_service")
-    return out, list(seen.sources)
+    # Users are cut in two parts (`seen_sql`): people, and the accounts that are not.
+    per_kind = Counter(
+        ACCOUNT if r[0] == "user" and not named_person(str(r[1])) else str(r[0]) for r in seen.rows
+    )
+    return out, list(seen.sources), {k for k, c in per_kind.items() if c >= SEEN_PER_KIND}
 
 
 def alert_names(

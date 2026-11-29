@@ -59,7 +59,7 @@ This writes 24 hours of made-up logs into `/var/log/remote/demo`, then a few new
 
 `demo_syslog` holds several programs (sshd, sudo, systemd, a firewall). Automatic sends each line to the template that fits it; the firewall lines have no template yet and keep time, host, and message until Part 3b. The other two are single-format files with no matching template, so they use the generic parsers; the Part 3 queries read their `message` and `unmapped`.
 
-- [ ] All three show **Reading**; **Refresh counts** shows events climbing
+- [ ] All three show **Flowing**; **Refresh counts** shows events climbing
 - [ ] Under `demo_syslog`, **Parsed by** lists `linux_sshd`, `linux_sudo`, `linux_systemd`, and `generic_syslog`
 - [ ] Simple search `user:root` returns sshd login attempts for root (the sshd template filled the user column)
 - [ ] Try a path outside `/logs` (for example `/etc`): it is refused

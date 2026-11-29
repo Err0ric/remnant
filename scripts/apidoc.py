@@ -133,6 +133,34 @@ def render(spec: dict[str, Any]) -> str:
     return "\n".join(lines).rstrip("\n").replace("\\|", "&#124;") + "\n"
 
 
+def receivers() -> str:
+    """Endpoints mounted outside the OpenAPI app, from their own modules: the browser
+    extension's receiver (ADR-0056) sits apart from `/api` and has no route there."""
+    from app.api.browser import MAX_BODY, PATH, PER_MINUTE
+    from app.ingest.browser import MAX_RECORDS
+
+    rows = [
+        (
+            "POST",
+            "Browser extension records, metadata only: `visit`, `prompt`, `upload`, `paste`;"
+            " unknown fields are dropped. `Authorization: Bearer <token>` of a browser"
+            " extension source (one per device); no cookie or session is read. CORS for"
+            " `browser.extension_ids` only; any other Origin is refused."
+            f" At most {MAX_BODY // 1024} KB, {MAX_RECORDS} records, and {PER_MINUTE}"
+            " requests a minute per token",
+            "`records`: list of record",
+        ),
+        ("OPTIONS", "CORS preflight, answered for the configured extension ids only", ""),
+    ]
+    lines = [
+        "### Receivers outside `/api`\n",
+        "| Method | Path | What it does | Query | JSON body (`?` optional) |",
+        "|---|---|---|---|---|",
+    ]
+    lines += [f"| `{m}` | `{PATH}` | {what} |  | {body} |" for m, what, body in rows]
+    return "\n".join(lines) + "\n"
+
+
 def build() -> str:
     sys.path.insert(0, str(ROOT / "backend"))
     from app.core.config import load_config
@@ -140,7 +168,7 @@ def build() -> str:
 
     with tempfile.TemporaryDirectory() as tmp:
         app = create_app(load_config(Path("missing.yaml"), {"APP__PATHS__DATA_DIR": tmp}))
-        return render(app.openapi())
+        return render(app.openapi()) + "\n" + receivers()
 
 
 def main(argv: list[str] | None = None) -> int:

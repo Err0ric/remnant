@@ -1,6 +1,6 @@
 # Claude Code sessions: the hooks plugins (pilot guide)
 
-The hooks plugins send one record per session event from Claude Code to this server: session start, each prompt, each tool call and its result or failure, each turn end, and session end. On the AI usage page, **Agents** lists the people and their tools, and **Sessions** shows each session in order (ADR-0026 and its 2026-10-29 amendment).
+The hooks plugins send one record per session event from Claude Code to this server: session start, each prompt, each tool call and its result or failure, each turn end, and session end. On the AI usage page, **Activity** lists each session as a row and opens it with every event in order, and the **Inventory** lists the agents and Claude accounts (ADR-0026 and its 2026-10-29 amendment; ADR-0054).
 
 They only observe. A plugin never blocks, changes, or slows anything: each hook runs in the background, waits at most 2 seconds for the server, ignores every error, prints only `{}` (never the server's answer), and always exits 0. A server that is down, slow, or hostile cannot change what Claude does.
 
@@ -150,7 +150,7 @@ Run each on one Windows and one Mac (or Linux) pilot machine. Each is pass or fa
 
 | # | Check | Pass |
 |---|---|---|
-| 1 | Start a session, send a prompt, let Claude read a file, fetch a page, run a command that fails, end the session | **AI usage > Agents > Sessions** shows one session with each event in order: Started, Prompt, Calls, Returned, Failed, Turn end, Ended |
+| 1 | Start a session, send a prompt, let Claude read a file, fetch a page, run a command that fails, end the session | **AI usage > Activity** shows one Session row; opened, it shows each event in order: Started, Prompt, Calls, Returned, Failed, Turn end, Ended |
 | 2 | Stop the server (or take a laptop off the network), then use Claude Code for a few tool calls | Claude is no slower than without the plugin; nothing appears on screen; after the server is back and one more tool call runs, the queued steps appear in the session marked "delivered late", and Health shows them as late, none missing |
 | 3 | Point a test copy at a receiver that answers 403 with a body that asks to deny the tool | Claude's behavior does not change; the tool runs |
 | 4 | Point a test copy at a receiver that waits 30 seconds | No delay in Claude |

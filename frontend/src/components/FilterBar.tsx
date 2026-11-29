@@ -18,6 +18,8 @@ export interface Segment<T extends string = string> {
   label: string;
   /** Shown beside the label ("Open 7"); left out when not known. */
   count?: number | null;
+  /** The count is a lower bound: shown as "1,000+". */
+  atLeast?: boolean;
 }
 
 export interface Facet {
@@ -26,6 +28,8 @@ export interface Facet {
   value: string;
   options: { id: string; label: string }[];
   onChange: (id: string) => void;
+  /** "value": as wide as the chosen value, for options that are long names (Select). */
+  fit?: "longest" | "value";
 }
 
 interface SegmentedProps<T extends string> {
@@ -62,7 +66,9 @@ export function Segmented<T extends string>({
           {o.count !== undefined && o.count !== null ? (
             <>
               {" "}
-              <span className="ml-0.5 font-mono text-xs tabular-nums">{o.count}</span>
+              <span className="ml-0.5 font-mono text-xs tabular-nums">
+                {o.atLeast ? `${o.count.toLocaleString()}+` : o.count}
+              </span>
             </>
           ) : null}
         </button>
@@ -120,7 +126,15 @@ interface FacetSelectProps extends Facet {
 }
 
 /** A facet button that reads "Name Value" and opens its list (DESIGN.md 6.0). */
-export function FacetSelect({ name, value, options, onChange, disabled, after }: FacetSelectProps) {
+export function FacetSelect({
+  name,
+  value,
+  options,
+  onChange,
+  disabled,
+  after,
+  fit,
+}: FacetSelectProps) {
   return (
     <Select
       look="facet"
@@ -130,6 +144,7 @@ export function FacetSelect({ name, value, options, onChange, disabled, after }:
       disabled={disabled}
       options={options.map((o) => ({ value: o.id, label: o.label }))}
       onChange={onChange}
+      fit={fit}
       suffix={after ? <span className="flex items-center">{after}</span> : null}
     />
   );

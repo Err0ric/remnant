@@ -100,22 +100,28 @@ CLAUDE_EVENTS = frozenset(
 )
 
 
-def decode_body(raw: bytes, encoding: str | None) -> Any:
-    """The request JSON, refusing anything over MAX_BODY even when compressed."""
+def decompress(raw: bytes, encoding: str | None, limit: int = MAX_BODY) -> bytes:
+    """The request body, refusing anything over `limit` even when compressed."""
     data = raw
     enc = (encoding or "").strip().lower()
     if enc == "gzip":
         try:
             d = zlib.decompressobj(16 + zlib.MAX_WBITS)
-            data = d.decompress(raw, MAX_BODY + 1)
-            if len(data) > MAX_BODY or d.unconsumed_tail:
+            data = d.decompress(raw, limit + 1)
+            if len(data) > limit or d.unconsumed_tail:
                 raise ParamInvalidError("The request is too large once decompressed")
         except (zlib.error, gzip.BadGzipFile) as exc:
             raise ParamInvalidError("The request body is not valid gzip") from exc
     elif enc not in ("", "identity"):
         raise ParamInvalidError("Use gzip or no compression")
-    if len(data) > MAX_BODY:
+    if len(data) > limit:
         raise ParamInvalidError("The request is too large")
+    return data
+
+
+def decode_body(raw: bytes, encoding: str | None) -> Any:
+    """The request JSON, refusing anything over MAX_BODY even when compressed."""
+    data = decompress(raw, encoding)
     try:
         return json.loads(data)
     except (ValueError, RecursionError) as exc:

@@ -59,10 +59,15 @@ def test_the_pinned_region_holds_at_most_five_links_apart_from_the_pages() -> No
 def test_every_page_and_every_tab_is_opened_at_its_own_address() -> None:
     paths = _script().pages()
     # Tabs have paths of their own (`/<page>/<tab>`); the first tab is the page itself.
-    for path in ("/alerts", "/alerts/rules", "/ai/people", "/agents/mcp", "/health/delivery",
-                 "/investigate/views/mail", "/audit/integrity"):  # fmt: skip
+    for path in ("/alerts", "/alerts/rules", "/ai/inventory", "/health/delivery",
+                 "/investigate/microsoft-365/mail", "/audit/integrity"):  # fmt: skip
         assert path in paths, path
-    assert "/ai/services" not in paths and not any("#monitor" in p for p in paths)
+    assert (
+        "/ai/activity" not in paths
+        and "/ai/services" not in paths
+        and "/agents" not in paths
+        and not any("#monitor" in p for p in paths)
+    )
     # A Record page: a person, an address, and a host.
     assert [p for p in paths if "#" in p] == [
         "/investigate/people#user=alice",
@@ -84,7 +89,7 @@ def test_nothing_found_where_something_must_be_fails() -> None:
 
 def test_the_pages_with_tabs_are_known() -> None:
     tabbed = _script().tabbed()
-    assert {"/ai", "/ai/people", "/agents", "/agents/mcp", "/health", "/audit/integrity"} <= tabbed
+    assert {"/ai", "/ai/inventory", "/health", "/audit/integrity"} <= tabbed
     assert "/dashboard" not in tabbed and "/alerts" not in tabbed
 
 
@@ -135,7 +140,7 @@ def test_a_hand_built_card_header_fails_on_the_card_pages_only() -> None:
         "card 'Needs you' has a header drawn by hand, not by Card"
     ]
     assert script.hand_built("/investigate/people#user=alice", ["What it did"]) != []
-    assert script.hand_built("/agents/mcp", []) == []
+    assert script.hand_built("/ai/inventory", []) == []
     # Pages not moved to the anatomy yet are not checked by this rule.
     assert script.hand_built("/sources", ["Configured sources"]) == []
     assert script.hand_built("/ai-settings", ["AI watch"]) == []

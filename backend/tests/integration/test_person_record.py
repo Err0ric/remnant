@@ -175,3 +175,34 @@ def test_timeline_sends_no_names_without_view_people(
     seen = lab["ana"].get("/api/people/erin/timeline", params={"days": 7}).json()
     assert seen["forms"] == [] and seen["forms_hidden"] == 2 and seen["maybe"] == []
     assert seen["rows"], "the rows themselves are identity data and stay"
+
+
+def test_browser_rows_are_left_out_without_view_people(
+    tmp_path: Path, pin_now: Callable[[datetime], None]
+) -> None:
+    """D242 and ADR-0056: the browser extension's rows name a person's AI use, so an
+    Analyst without View people in AI usage gets neither them nor their count on the
+    person page's record and timeline; someone with the permission gets both."""
+    pin_now(datetime(2026, 10, 30, 12, 0, tzinfo=UTC))
+    lab = _lab(tmp_path)
+    visit = _signin("lin_auth", "2026-10-29T08:05:00Z", "erin")
+    visit |= {"template_id": "browser_ai", "message": "browser.visit", "actor_user_name": "erin"}
+    LakeWriter(lab["app"].state.engine._lake).write(
+        [_signin("lin_auth", "2026-10-29T08:00:00Z", "erin"), visit]
+    )
+    params = {"days": 7, "tz": "UTC"}
+
+    def record(who: str) -> int:
+        days = lab[who].get("/api/people/erin/record", params=params).json()["days"]
+        return sum(d["events"] for d in days)
+
+    def timeline(who: str) -> str:
+        return str(lab[who].get("/api/people/erin/timeline", params={"days": 7}).json()["rows"])
+
+    res = lab["admin"].patch(
+        f"/api/users/{lab['ids']['bob']}", json={"view_ai_people": True}, headers=lab["h"]
+    )
+    assert res.status_code == 200, res.text
+    assert record("bob") == record("ana") + 1  # the same sources, one with the permission
+    assert "browser.visit" in timeline("bob") and "browser.visit" not in timeline("ana")
+    assert "browser.visit" in timeline("admin")

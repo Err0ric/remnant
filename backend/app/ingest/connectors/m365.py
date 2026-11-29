@@ -2,7 +2,9 @@
 
 One Entra app registration per tenant, read-only application permissions, client
 credentials with a certificate (preferred) or a client secret. Each record is stored as
-Microsoft's JSON, unmodified, as `raw`; templates map it.
+Microsoft's JSON, unmodified, as `raw`; templates map it. The one exception is a Copilot
+interaction, which keeps an allowlist of metadata fields and loses any text (D284,
+`connectors/copilot.py`), so prompts and answers never reach the lake.
 
 Feeds and the application permission each needs:
 
@@ -38,6 +40,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.ingest.connectors.base import ConnectorError, Https, Pull, Record, RetryLaterError
+from app.ingest.connectors.copilot import metadata_only
 
 ContentType = Literal[
     "Audit.AzureActiveDirectory", "Audit.Exchange", "Audit.SharePoint", "Audit.General", "DLP.All"
@@ -379,7 +382,8 @@ def _record_time(item: dict[str, Any]) -> datetime | None:
 
 
 def _line(item: dict[str, Any]) -> str:
-    return json.dumps(item, separators=(",", ":"), ensure_ascii=False)
+    # A Copilot interaction keeps its allowlisted metadata only (D284); others unchanged.
+    return json.dumps(metadata_only(item), separators=(",", ":"), ensure_ascii=False)
 
 
 class M365Connector:

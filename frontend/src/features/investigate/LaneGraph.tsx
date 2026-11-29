@@ -14,6 +14,7 @@ const GROUP_H = 22; // a group's heading inside its box
 const BOX_GAP = 12;
 const CARD_H = 52;
 const CARD_BADGE_H = 72;
+const LINE_H = 15; // a label's second line
 const CARD_GAP = 8;
 const RADIUS = 6;
 // Groups that are the point of a lane come before the leftovers in it.
@@ -61,6 +62,35 @@ export function clipMiddle(text: string, max: number): string {
   const tail = Math.min(TAIL, Math.max(0, max - 2));
   const head = chars.slice(0, Math.max(1, max - 1 - tail)).join("");
   return `${head}…${chars.slice(chars.length - tail).join("")}`;
+}
+
+/** A card's label on one line, or on two when it does not fit: broken at a word boundary
+ * (a space, then a dot or slash, then an underscore or hyphen, then a capital in a
+ * CamelCase name), never inside a word unless the name has no boundary at all; the rest
+ * is cut in the middle only if still too long. So two long names that differ in the
+ * middle stay told apart (polish pass, 2026-11-23); the card's `<title>` holds it whole. */
+export function labelLines(text: string, max: number): string[] {
+  const chars = characters(text);
+  if (chars.length <= max) return [text];
+  const at = (i: number) => chars[i] ?? "";
+  // Where a break may go: after a separator, or before a capital that follows a lowercase.
+  const kinds: ((i: number) => boolean)[] = [
+    (i) => /\s/.test(at(i - 1)),
+    (i) => /[./:@]/.test(at(i - 1)),
+    (i) => /[_-]/.test(at(i - 1)),
+    (i) => /\p{Lu}/u.test(at(i)) && /\p{Ll}/u.test(at(i - 1)),
+  ];
+  const last = (ok: (i: number) => boolean, from: number) => {
+    for (let i = max; i > from; i--) if (ok(i)) return i;
+    return 0;
+  };
+  const half = Math.floor(max / 2);
+  const cut =
+    kinds.reduce((c, ok) => c || last(ok, half), 0) ||
+    kinds.reduce((c, ok) => Math.max(c, last(ok, 0)), 0) ||
+    max;
+  const rest = chars.slice(cut).join("").trimStart();
+  return [chars.slice(0, cut).join("").trimEnd(), clipMiddle(rest, max)];
 }
 
 /** Cards reachable from `id` going left and going right: the path a click highlights. */
@@ -233,7 +263,9 @@ export function LaneGraph({ graph, selected, onSelect }: LaneGraphProps) {
         const top = y;
         y += BOX_PAD + (group ? GROUP_H : 0);
         for (const card of cards) {
-          const h = card.badges.length ? CARD_BADGE_H : CARD_H;
+          const h =
+            (card.badges.length ? CARD_BADGE_H : CARD_H) +
+            (labelLines(card.label, chars).length - 1) * LINE_H;
           placed.set(card.id, { card, x: x + BOX_PAD, y, h });
           y += h + CARD_GAP;
         }
@@ -244,7 +276,7 @@ export function LaneGraph({ graph, selected, onSelect }: LaneGraphProps) {
       bottoms.push(y + ((graph.more[lane] ?? 0) > 0 ? 18 : 0));
     });
     return { placed, boxes, bottoms, height: Math.max(160, ...bottoms) + PAD };
-  }, [graph, laneW]);
+  }, [graph, laneW, chars]);
 
   const lit = useMemo(() => (selected ? connected(graph, selected) : null), [graph, selected]);
   const width = 2 * PAD + n * laneW + (n - 1) * GUTTER;
@@ -340,6 +372,10 @@ export function LaneGraph({ graph, selected, onSelect }: LaneGraphProps) {
           const dim = lit !== null && !lit.has(card.id);
           const flagged = card.matches > 0 || card.badges.includes("Not approved");
           const detail = [card.sublabel, plural(card.events, "event")].filter(Boolean).join(" · ");
+          // Under its group's heading the card does not repeat it ("Authentication · ...").
+          const shown = card.sublabel === card.group ? plural(card.events, "event") : detail;
+          const lines = labelLines(card.label, chars);
+          const down = (lines.length - 1) * LINE_H;
           let bx = 46;
           return (
             <g
@@ -375,11 +411,13 @@ export function LaneGraph({ graph, selected, onSelect }: LaneGraphProps) {
               >
                 <GlyphPath glyph={glyphFor(graph, card)} />
               </g>
-              <text x={46} y={22} className="fill-text font-mono text-sm">
-                {clipMiddle(card.label, chars)}
-              </text>
-              <text x={46} y={39} className="fill-text-muted text-xs">
-                {clip(detail, chars + 6)}
+              {lines.map((line, i) => (
+                <text key={i} x={46} y={22 + i * LINE_H} className="fill-text font-mono text-sm">
+                  {line}
+                </text>
+              ))}
+              <text x={46} y={39 + down} className="fill-text-muted text-xs">
+                {clip(shown, chars + 6)}
               </text>
               {card.badges.slice(0, 2).map((b) => {
                 const label = clip(b, 18);
@@ -388,7 +426,7 @@ export function LaneGraph({ graph, selected, onSelect }: LaneGraphProps) {
                 bx += w + 4;
                 if (at + w > cardW - 6) return null;
                 return (
-                  <g key={b} transform={`translate(${at},48)`}>
+                  <g key={b} transform={`translate(${at},${48 + down})`}>
                     <rect width={w} height={16} rx={3} className={badgeClass(b)} />
                     <text x={6} y={11.5} className={`text-[11px] font-semibold ${badgeText(b)}`}>
                       {label}

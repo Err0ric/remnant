@@ -118,16 +118,16 @@ describe("Filter state in the address (useFilters)", () => {
   });
 
   it("stays on the tab the person is on, and keeps the query string", () => {
-    window.history.replaceState(null, "", "/agents/sessions?from=mail#session=s1");
+    window.history.replaceState(null, "", "/ai/inventory?from=mail#session=s1");
     const { result } = renderHook(() =>
       useFilters({ tool: "", flags: "" }, { flags: ["", "flagged"] }),
     );
     act(() => result.current.set("tool", "Bash"));
     expect(window.location.pathname + window.location.search + window.location.hash).toBe(
-      "/agents/sessions?from=mail#session=s1&tool=Bash",
+      "/ai/inventory?from=mail#session=s1&tool=Bash",
     );
     // A value outside the allowed list reads as the default.
-    window.history.replaceState(null, "", "/agents/sessions#flags=loud");
+    window.history.replaceState(null, "", "/ai/inventory#flags=loud");
     const second = renderHook(() =>
       useFilters({ tool: "", flags: "" }, { flags: ["", "flagged"] }),
     );

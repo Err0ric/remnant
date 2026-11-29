@@ -100,6 +100,7 @@ export function ResultsCard({
     }
   };
   const columns = (result?.columns ?? []).filter((c) => c !== "event_id");
+  const hasRows = Boolean(result?.rows.length);
   return (
     <section
       aria-label="Results"
@@ -109,10 +110,17 @@ export function ResultsCard({
         <span className="font-semibold">Results</span>
         <span className="text-sm text-text-secondary">
           {result
-            ? `${result.row_count.toLocaleString()}${result.truncated ? "+" : ""} ${result.row_count === 1 ? "item" : "items"}${result.truncated ? " (limit reached; narrow the search to see the rest)" : ""}${result.sources.length ? ` · ${result.sources.length} ${result.sources.length === 1 ? "source" : "sources"}` : ""}`
+            ? `${result.row_count.toLocaleString()}${result.truncated ? "+" : ""} ${result.row_count === 1 ? "item" : "items"}${result.truncated ? " (limit reached; narrow the search to see the rest)" : ""}`
             : pending
               ? "Running…"
               : ""}
+          {result?.sources.length ? (
+            // The sources the search read, as Ask's "Sources read" says it; Fields > Source
+            // lists only those with matching events, so the two can differ (owner, 2026-11-19).
+            <span title="Sources this search read. Fields > Source lists those with matching events.">
+              {` · ${result.sources.length} ${result.sources.length === 1 ? "source" : "sources"} read`}
+            </span>
+          ) : null}
         </span>
         <span className="ml-auto flex items-center gap-3">
           {explainable && result ? (
@@ -148,19 +156,22 @@ export function ResultsCard({
               Send {selected.size}
             </button>
           ) : null}
-          {view === "parsed" ? (
+          {/* The row controls only with rows: never a control that does nothing (owner,
+              2026-11-19). */}
+          {view === "parsed" && hasRows ? (
             <>
               <span className="text-sm text-text-muted">Click a row to expand it</span>
-              <button
-                type="button"
-                aria-pressed={choosing}
-                aria-expanded={choosing}
-                onClick={() => setChoosing(!choosing)}
-                disabled={!columns.length}
-                className="text-sm text-text-secondary hover:text-text disabled:opacity-40"
-              >
-                Columns{hidden.some((h) => columns.includes(h)) ? " (some hidden)" : ""}
-              </button>
+              {columns.length ? (
+                <button
+                  type="button"
+                  aria-pressed={choosing}
+                  aria-expanded={choosing}
+                  onClick={() => setChoosing(!choosing)}
+                  className="text-sm text-text-secondary hover:text-text"
+                >
+                  Columns{hidden.some((h) => columns.includes(h)) ? " (some hidden)" : ""}
+                </button>
+              ) : null}
               {hasGeo ? (
                 <button
                   type="button"
@@ -182,30 +193,32 @@ export function ResultsCard({
               </button>
             </>
           ) : null}
-          <span
-            role="group"
-            aria-label="Results view"
-            className="flex rounded border border-border-strong"
-          >
-            {(["parsed", "raw"] as const).map((v) => (
-              <button
-                key={v}
-                type="button"
-                aria-pressed={view === v}
-                onClick={() => setView(v)}
-                className={
-                  view === v
-                    ? "bg-accent-subtle px-2.5 py-0.5 text-sm font-semibold text-accent-text"
-                    : "px-2.5 py-0.5 text-sm text-text-secondary hover:text-text"
-                }
-              >
-                {v === "parsed" ? "Parsed" : "Raw"}
-              </button>
-            ))}
-          </span>
+          {hasRows ? (
+            <span
+              role="group"
+              aria-label="Results view"
+              className="flex rounded border border-border-strong"
+            >
+              {(["parsed", "raw"] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={view === v}
+                  onClick={() => setView(v)}
+                  className={
+                    view === v
+                      ? "bg-accent-subtle px-2.5 py-0.5 text-sm font-semibold text-accent-text"
+                      : "px-2.5 py-0.5 text-sm text-text-secondary hover:text-text"
+                  }
+                >
+                  {v === "parsed" ? "Parsed" : "Raw"}
+                </button>
+              ))}
+            </span>
+          ) : null}
         </span>
       </div>
-      {choosing && view === "parsed" && columns.length ? (
+      {choosing && view === "parsed" && hasRows && columns.length ? (
         <ColumnChooser columns={columns} hidden={hidden} onChange={setHidden} />
       ) : null}
       {sending ? (
@@ -232,6 +245,7 @@ export function ResultsCard({
           selected={explainable ? selected : undefined}
           onToggleSelect={explainable ? toggleSelect : undefined}
           emptyDetail={emptyDetail}
+          counted // the header says how many (DESIGN 6.0 Counts: not again under the rows)
         />
       ) : idle && !pending ? (
         <p className="px-3.5 py-3 text-sm text-text-muted">{idle}</p>

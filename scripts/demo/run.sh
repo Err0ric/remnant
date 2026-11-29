@@ -29,10 +29,11 @@ export APP__SERVER__HOST=127.0.0.1 APP__SERVER__PORT=$PORT \
   APP__SERVER__STATIC_DIR="$ROOT/frontend/dist" \
   APP__PATHS__DATA_DIR="$DEMO/state" APP__PATHS__ALLOWED_ROOTS="$DEMO/logs" \
   APP__ENRICHMENT__PLACE_DOCUMENTATION_RANGES=true
-uv run app-server >"$DEMO/server.log" 2>&1 &
+# As app-server, with a stand-in Microsoft 365 for the Copilot conversations (m365_fake.py).
+uv run python "$ROOT/scripts/demo/m365_fake.py" "$DEMO/logs/m365_connector/copilot.jsonl" >"$DEMO/server.log" 2>&1 &
 SERVER=$!
 echo "$SERVER" >"$DEMO/server.pid"
-if ! uv run python "$ROOT/scripts/demo/load.py" --url "$URL" --logs "$DEMO/logs"; then
+if ! uv run python "$ROOT/scripts/demo/load.py" --url "$URL" --logs "$DEMO/logs" --m365-connector; then
   kill "$SERVER" 2>/dev/null || true
   echo "load failed; server log: $DEMO/server.log" >&2
   exit 1

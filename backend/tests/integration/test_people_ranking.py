@@ -97,7 +97,7 @@ def app(tmp_path_factory: pytest.TempPathFactory) -> Any:
 
 
 def _rank(app: Any, allowed: list[str] | None = None) -> dict[str, Any]:
-    ranked, _, _, _ = entity_risk(
+    ranked, _, _, _, _ = entity_risk(
         app.state.engine, app.state.meta, allowed, QueryScope(allowed, START, END),
         IdentityMap(domains=["example.com"]), app.state.ai_usage,
     )  # fmt: skip
@@ -135,3 +135,28 @@ def test_only_the_callers_sources_count(app: Any) -> None:
     by = _rank(app, ["lin"])
     assert "host:ws-alpha" not in by and "user:erin@example.com" not in by
     assert by["host:bastion"].alerts == 0
+
+
+def test_new_mcp_is_one_rule_with_the_rollup_index(app: Any, monkeypatch: Any) -> None:
+    """New MCP server is first use ever inside the range (D283, `flags.new_mcp`): a server
+    the rollup's first-seen index saw before the range is not new, though no event before
+    the range is read."""
+    seen = app.state.ai_usage.first_seen
+    monkeypatch.setattr(
+        app.state.ai_usage, "first_seen",
+        lambda sources: {**seen(sources), "mcp:wiki": START.replace(year=2025)},
+    )  # fmt: skip
+    assert "new_mcp" not in _rank(app)["host:ws-alpha"].ai_flags
+
+
+def test_session_new_mcp_reads_the_index(app: Any) -> None:
+    """The session list and the session summary call one rule (`sessions.first_used`)."""
+    from app.ai.session_summary import summary
+    from app.ai.sessions import sessions
+
+    def new(index: dict[str, datetime]) -> tuple[list[str], list[str]]:
+        (s,) = sessions(app.state.engine, None, AT, 30, index=index)
+        return s.new_mcp, summary(app.state.engine, None, "s1", AT, 30, index=index).new_mcp
+
+    assert new({}) == (["wiki"], ["wiki"])
+    assert new({"mcp:wiki": START.replace(year=2025)}) == ([], [])

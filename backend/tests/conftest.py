@@ -1,5 +1,7 @@
 """Shared test setup."""
 
+import os
+import sys
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
@@ -8,6 +10,22 @@ from typing import Any
 import keyring
 import pytest
 from keyring.backends import fail
+
+GB = 1024**3
+
+
+def auto_workers(platform: str, cpus: int, memory_bytes: int) -> int | None:
+    """Workers for `-n auto` on a Mac: one per 2 GB of memory, at most one per CPU, at least
+    two (owner, 2026-11-27: the build Mac ran out of memory on 2026-11-26). None elsewhere:
+    CI's Linux runners keep xdist's own count."""
+    if platform != "darwin":
+        return None
+    return max(2, min(cpus, memory_bytes // (2 * GB)))
+
+
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
+    memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    return auto_workers(sys.platform, os.cpu_count() or 2, memory)
 
 
 @pytest.fixture(autouse=True, scope="session")

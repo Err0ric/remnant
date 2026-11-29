@@ -7,9 +7,9 @@ from pathlib import Path
 from app.ingest.writer import LakeWriter
 from app.search.identity import IdentityMap
 from app.search.timeline import timeline
-from tests.integration.test_agents_overview import _hook
 from tests.integration.test_around_event import _signin
 from tests.integration.test_m365_consents import _write
+from tests.integration.test_mcp_rows import _hook
 from tests.integration.test_schedules import make_lab
 
 START, END = datetime(2026, 10, 20, tzinfo=UTC), datetime(2026, 10, 30, tzinfo=UTC)

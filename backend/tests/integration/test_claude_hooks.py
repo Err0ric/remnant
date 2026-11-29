@@ -367,9 +367,9 @@ def test_the_script_sends_metadata_that_lands_as_a_session_timeline(
         by_tool["mcp__github__create_issue"]["mcp_tool"],
     ) == ("github", "create_issue")
     assert steps[1]["prompt_chars"] > 0 and steps[3]["output_chars"] > 0
-    agents = lab["admin"].get("/api/ai/agents").json()
-    cc = [a for a in agents if a["agent"] == "cc|dana@example.com"]
-    assert cc and cc[0]["kind"] == "Claude Code"
+    items = lab["admin"].get("/api/ai/inventory").json()["items"]
+    cc = [i for i in items if i["type"] == "agent" and i["key"] == "cc|dana@example.com"]
+    assert cc and cc[0]["where"] == ["Claude Code"]
     # Ana may not read the claude source: no sessions for her.
     assert lab["ana"].get("/api/ai/sessions").json() == []
     assert lab["ana"].get("/api/ai/sessions/s-77").status_code == 404

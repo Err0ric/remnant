@@ -20,7 +20,7 @@ Options the owner weighed:
 | 1 | Nav: **Dashboard** is the first item under General, before Overview, and leaves the Detect group (one place only) |
 | 2 | Landing: the root address, the product mark in the top bar, and sign-in open the Dashboard when the viewer sees at least one panel (a schedule they own, a shared one, or any as an admin), and Overview otherwise, including when the schedule list cannot be loaded. Unknown paths still open Overview. `/overview` and `/dashboard` are unchanged |
 | 3 | Health on the first screen either way: the Dashboard opens with one line from Overview's data (sources behind or quiet, paused schedules, failing alert targets, each a count) and a link to Overview. All clear says so in one phrase |
-| 4 | Option (b), a merged Home page, goes to `docs/BACKLOG.md` |
+| 4 | Option (b), a merged Home page, goes to `docs/proposals/BACKLOG.md` |
 
 ## Consequences
 

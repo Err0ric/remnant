@@ -21,7 +21,7 @@ BASE = "https://siem.example.internal"
 WIN_ID = "22222222-2222-4222-8222-222222222222"
 WIN = f"""title: Failed logon
 id: {WIN_ID}
-author: Jane Doe
+author: Jordan Doe
 logsource: {{product: windows, service: security}}
 detection:
   s: {{EventID: 4625}}

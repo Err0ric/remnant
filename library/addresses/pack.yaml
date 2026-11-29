@@ -1,7 +1,7 @@
 schema_version: 1
 id: addresses
 name: Addresses
-version: 1.0.1
+version: 1.0.2
 description: 'What one address did: the names it looked up in DNS, and its sign-ins and firewall
   traffic. The address page under People & devices shows these.'
 queries:
@@ -21,13 +21,22 @@ queries:
   suggested_schedule: null
   flag: null
   description: Queried names (class 4003, the name is in message) from one client address, with
-    queries and first and last seen; `names` is how many names it asked for in all.
+    queries (one lookup per client, name, and second, from the query lines the source logs, or its answers when it logs none) and first
+    and last seen; `names` is how many names it asked for in all.
   sql: |-
-    SELECT lower(rtrim(message, '.')) AS name, count(*) AS queries,
+    SELECT lower(rtrim(message, '.')) AS name,
+           count(DISTINCT (source_id, date_trunc('second', time))) AS queries,
            min(time) AS first_seen, max(time) AS last_seen, count(*) OVER () AS names,
            list(DISTINCT source_id ORDER BY source_id) AS sources
     FROM events
-    WHERE class_uid = 4003 AND src_endpoint_ip = {{ip}} AND time BETWEEN {{start}} AND {{end}}
+    WHERE class_uid = 4003
+      AND dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) <> 'onward'
+      AND (dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) = 'query'
+        OR NOT EXISTS (SELECT 1 FROM events k WHERE k.class_uid = 4003 AND k.source_id = events.source_id
+          AND dns_line(k.activity_id, k.src_endpoint_ip, k.src_endpoint_hostname, k.dst_endpoint_ip) = 'query'
+          AND CAST(k.time AS DATE) = CAST(events.time AS DATE)
+          AND k.time BETWEEN {{start}} AND {{end}}))
+      AND src_endpoint_ip = {{ip}} AND time BETWEEN {{start}} AND {{end}}
     GROUP BY 1
     ORDER BY queries DESC, name
     LIMIT 20

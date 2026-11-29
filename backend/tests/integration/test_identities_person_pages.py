@@ -1,4 +1,4 @@
-"""The person pages, AI usage, and alert filters use only the part of Identities the
+"""The person pages, AI usage's Inventory, and alert filters use only the part of Identities the
 caller's scope shows (T70, D219), and the whole map for an administrator (D223).
 
 ana (analyst, Linux group) reads lin_auth and a second hooks source, hooks_a, where she
@@ -8,7 +8,6 @@ example.com) and erin@example.com. Organization domains: example.com first, then
 example.net. Nothing from the claude side may reach her: not the alias, not that it is
 dana, not example.com (her events show no account in it)."""
 
-import time
 from typing import Any
 
 from tests.integration.test_claude_hooks import lab  # noqa: F401  # the fixture
@@ -118,19 +117,6 @@ def test_alerts_by_person(lab: dict[str, Any]) -> None:  # noqa: F811
     _grant(lab)
     assert len(_get(ana, "/api/alerts", state="all", person="dana").json()["items"]) == 1
     assert _get(ana, "/api/alerts", state="all", person=ALIAS).json()["items"] == []
-
-
-def test_ai_usage_people_get_no_unseen_domain(lab: dict[str, Any]) -> None:  # noqa: F811
-    """With the whole map, bare `dana` showed as dana@example.com and frank@example.net as
-    frank@example.com: the first organization domain, which ana's events never show."""
-    ana = _lab(lab)["ana"]
-    start = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 86400))
-    got = _get(ana, "/api/ai/usage", start=start)  # without the permission: machines (D242)
-    assert sorted(p["person"] for p in got.json()["people"]) == ["ws-alpha", "ws-beta"]
-    _grant(lab)
-    got = _get(ana, "/api/ai/usage", start=start)
-    _clean(got.text)
-    assert sorted(p["person"] for p in got.json()["people"]) == ["dana", "frank@example.net"]
 
 
 def test_inventory_and_accounts(lab: dict[str, Any]) -> None:  # noqa: F811

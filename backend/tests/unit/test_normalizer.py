@@ -79,7 +79,7 @@ def test_syslog_severity_maps_to_ocsf(pri: int, ocsf: int) -> None:
 
 
 def test_raw_is_never_modified() -> None:
-    text = "<85>Oct  9 20:41:12 bastion sudo[1]:     alex : TTY=pts/0 ;  "
+    text = "<85>Oct  9 20:41:12 bastion sudo[1]:     dave : TTY=pts/0 ;  "
     assert row(norm("syslog"), text)["raw"] == text
 
 

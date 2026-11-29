@@ -1,7 +1,7 @@
 schema_version: 1
 id: windows_snare
 name: Windows events via Snare
-version: 1.1.0
+version: 1.2.0
 author: starter-pack
 description: >-
   Snare for Windows (and NXLog to_snare) tab-delimited MSWinEventLog records, over syslog
@@ -39,16 +39,27 @@ transforms:
   - { field: log_name, op: join, args: { with: [event_id], into: eventid_key, sep: ":" } }
   - { field: user, op: replace, args: { pattern: '^N/A$', with: "" } }
   # The first "Account Name:" is the Subject; the last one is the target (the account
-  # logging on, or the account that was created or changed).
-  - { field: expanded, op: regex_extract, args: { pattern: '(?<!Network )Account Name:\s+(\S+)', into: subject_user, optional: true } }
-  # "Network Account Name:" (4624 on newer Windows) is not the account logging on.
-  - { field: expanded, op: regex_extract, args: { pattern: '(?s).*(?<!Network )Account Name:\s+(\S+)', into: target_user, optional: true } }
-  # Logon events: the client is "Source Network Address" and the "Source Port" after it.
-  - { field: expanded, op: regex_extract, args: { pattern: 'Source Network Address:\s+(\S+)', into: logon_ip, optional: true } }
+  # logging on, or the account that was created or changed). An empty name (a failed logon
+  # that named no account) is followed at once by the next label, which is not a name.
+  # A name is one word, except the three built-in accounts Windows writes as two.
+  - { field: expanded, op: regex_extract, args: { pattern: '(?<!Network )Account Name:\s+(?!Account Domain:)((?:ANONYMOUS LOGON|LOCAL SERVICE|NETWORK SERVICE)\b|\S+)', into: subject_user, optional: true } }
+  # "Network Account Name:" (4624 on newer Windows) is not the account logging on. The
+  # target is the last "Account Name:" only: where that one is empty there is no target
+  # (never the Subject's name, further up in the message; the atomic group keeps the
+  # pattern from going back to it).
+  - { field: expanded, op: regex_extract, args: { pattern: '(?s)^(?>.*(?<!Network )Account Name:)\s+(?!Account Domain:)((?:ANONYMOUS LOGON|LOCAL SERVICE|NETWORK SERVICE)\b|\S+)', into: target_user, optional: true } }
+  # Logon events: the client is "Source Network Address" and the "Source Port" after it;
+  # a logon with explicit credentials (4648) calls it "Network Address". An agent that
+  # leaves the value out is followed at once by the port's label, which is not an address.
+  - { field: expanded, op: regex_extract, args: { pattern: '(?<!Account )Network Address:\s+(?!(?:Source )?Port:)(\S+)', into: logon_ip, optional: true } }
   - { field: expanded, op: regex_extract, args: { pattern: 'Source Network Address:\s+\S+\s+Source Port:\s+(\d+)', into: logon_port, optional: true } }
-  # Kerberos (4768, 4769, 4771) names the client "Client Address" and "Client Port", kept
-  # as written (::ffff:10.0.0.5), the same value the JSON transports carry in IpAddress.
+  # Kerberos (4768, 4769, 4771) names the client "Client Address" and "Client Port".
   - { field: expanded, op: regex_extract, args: { pattern: 'Client Address:\s+(\S+)', into: client_ip, optional: true } }
+  # A dual-stack domain controller writes an IPv4 client as ::ffff:10.0.0.5 (Kerberos 4768,
+  # 4769, 4771). Stored as 10.0.0.5, the address every other source uses for that machine,
+  # so its sign-ins meet its firewall and DNS rows; raw keeps what Windows wrote.
+  - { field: client_ip, op: replace, args: { pattern: '^::ffff:(?=\d{1,3}(?:\.\d{1,3}){3}$)', with: "" } }
+  - { field: logon_ip, op: replace, args: { pattern: '^::ffff:(?=\d{1,3}(?:\.\d{1,3}){3}$)', with: "" } }
   - { field: expanded, op: regex_extract, args: { pattern: 'Client Port:\s+(\d+)', into: client_port, optional: true } }
   # 4776 names the account as "Logon Account:".
   - { field: expanded, op: regex_extract, args: { pattern: 'Logon Account:\s+(\S+)', into: logon_account, optional: true } }
@@ -121,4 +132,10 @@ tests:
     input: "<13>Oct  9 20:44:00 DC01 MSWinEventLog\t1\tSecurity\t4404\tFri Oct 09 20:44:00 2026\t4768\tMicrosoft-Windows-Security-Auditing\tN/A\tN/A\tFailure Audit\tDC01.corp.example\tKerberos Authentication Service\t\tA Kerberos authentication ticket (TGT) was requested.    Account Information:   Account Name:  dave    Network Information:   Client Address:  ::ffff:10.20.2.14   Client Port:  49812\t1024"
     expect:
       parse_status: ok
-      fields: { src_endpoint_ip: '::ffff:10.20.2.14', src_endpoint_port: 49812, status_id: 2 }
+      fields: { src_endpoint_ip: 10.20.2.14, src_endpoint_port: 49812, status_id: 2 }
+
+changes:
+  - version: 1.2.0
+    note: "A client address Windows writes as ::ffff:10.0.0.5 (Kerberos on a dual-stack domain controller) is stored as 10.0.0.5. A logon with explicit credentials (4648) fills src_endpoint_ip from its Network Address line. A failed logon that names no account stores no user (it stored the word Account). ANONYMOUS LOGON, LOCAL SERVICE, and NETWORK SERVICE are stored whole (they were cut at the space)."
+    summary: "Sign-ins recorded from ::ffff:10.0.0.5 store 10.0.0.5. The users ANONYMOUS, LOCAL, NETWORK, and Account are no longer stored: built-in accounts keep their whole name, and an empty name stores none."
+    fields: [src_endpoint_ip, actor_user_name]

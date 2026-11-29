@@ -18,7 +18,7 @@ from typing import Literal
 
 from app.ai.test_records import HOOKS
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.identity import IdentityMap, is_person
+from app.search.identity import IdentityMap, is_person, shown
 
 TIMEOUT_S = 10.0
 MAX_HOSTS = 200
@@ -83,12 +83,6 @@ def _at(v: object) -> datetime:
     return v if isinstance(v, datetime) else datetime.fromisoformat(str(v))
 
 
-def _shown(names: set[str]) -> str:
-    """One name for a person: an email form when there is one, else the first in order."""
-    mail = sorted(n for n in names if "@" in n)
-    return (mail or sorted(names))[0]
-
-
 def resolve(
     seen: list[Seen], ident: IdentityMap, device: str, start: datetime, end: datetime
 ) -> DevicePerson | None:
@@ -105,12 +99,12 @@ def resolve(
     if not people:
         return None
     joined = any(len({n.lower() for n in p.names}) > 1 for p in people.values())
-    shown = sorted(_shown(p.names) for p in people.values())
+    names = sorted(shown(p.names) for p in people.values())
     return DevicePerson(
         device=device,
-        level="attributed" if len(shown) == 1 else "possible",
-        people=shown[:MAX_NAMES],
-        count=len(shown),
+        level="attributed" if len(names) == 1 else "possible",
+        people=names[:MAX_NAMES],
+        count=len(names),
         how="hooks_identities" if joined else "hooks",
     )
 

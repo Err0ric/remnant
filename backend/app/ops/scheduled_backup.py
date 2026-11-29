@@ -388,7 +388,7 @@ class BackupScheduler:
             detail=(
                 f"The last successful backup was {ok.started_at[:16]} UTC." if ok
                 else "No scheduled backup has succeeded yet."
-            ) + why + " See Health, Backups.",
+            ) + why + " An administrator sees the last run on Settings > System.",
             severity="medium",
         )  # fmt: skip
 

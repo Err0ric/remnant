@@ -14,10 +14,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from app.core.errors import ParamInvalidError
+from app.engine.admin_changes import OP
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.signin_classes import REAL_FAILURE
 from app.search import drill, mail_rules
-from app.search.admin_changes import DIR, OP
+from app.search.admin_changes import DIR
 from app.search.dashboard import zone
 from app.search.identity import IdentityMap
 from app.search.timeline import AI_TELEMETRY, _mine, _signins
@@ -67,7 +68,7 @@ def m365_sql(ident: IdentityMap, person: str, name: str) -> str:
     if name == "mail":
         return drill.events(
             f"{mail_rules.WHERE} AND {mine}",
-            f"time, actor_user_name, {mail_rules.OP} AS operation, src_endpoint_ip, event_id",
+            f"time, actor_user_name, {OP} AS operation, src_endpoint_ip, event_id",
         )
     if name == "admin":
         return drill.events(

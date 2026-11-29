@@ -67,6 +67,9 @@ interface SelectProps {
   className?: string;
   /** Extra classes for each row of the list (font-mono for data values). */
   optionClassName?: string;
+  /** "value": as wide as the chosen label, not the longest option, for a facet whose
+   * options are long names (AI usage's Service) and whose value is mostly "All". */
+  fit?: "longest" | "value";
 }
 
 const GAP = 4;
@@ -93,6 +96,7 @@ export function Select({
   emptyReason = "Nothing to choose",
   className,
   optionClassName,
+  fit = "longest",
 }: SelectProps) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -292,7 +296,8 @@ export function Select({
       >
         {prefix ? <span className="shrink-0">{prefix}</span> : null}
         {/* Every label is measured in one cell, so the button is as wide as its longest
-            option, as a native select was, and does not change width with the value. */}
+            option, as a native select was, and does not change width with the value
+            (unless `fit` is "value"). */}
         <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)]">
           {/* First, so the button's baseline is its text's, as a native select's is. */}
           <span
@@ -303,13 +308,13 @@ export function Select({
           >
             {shown}
           </span>
-          {placeholder !== undefined ? (
+          {placeholder !== undefined && fit === "longest" ? (
             <span
               data-select-sizer={placeholder}
               className="col-start-1 row-start-1 overflow-hidden"
             />
           ) : null}
-          {options.map((o) => (
+          {(fit === "longest" ? options : []).map((o) => (
             <span
               key={o.value}
               data-select-sizer={o.label}

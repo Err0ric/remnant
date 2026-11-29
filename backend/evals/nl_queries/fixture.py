@@ -302,15 +302,15 @@ def _edr(g: _Gen) -> None:
 
 
 # Cloud identity provider sign-ins, where people appear as email addresses in mixed case
-# and a Windows form, so questions that name a person ("for Steve") test name matching.
+# and a Windows form, so questions that name a person ("for Jordan") test name matching.
 IDP_PEOPLE = {
-    "steve.jones@example.com": (
-        "steve.jones@example.com",
-        "Steve.Jones@example.com",
-        "CORP\\steve.jones",
+    "jordan.doe@example.com": (
+        "jordan.doe@example.com",
+        "Jordan.Doe@example.com",
+        "CORP\\jordan.doe",
     ),
     "alice@example.com": ("alice@example.com", "Alice@Example.com"),
-    "priya.n@example.com": ("priya.n@example.com",),
+    "heidi@example.com": ("heidi@example.com",),
 }
 IDP_APPS = ("Office 365 Exchange Online", "Azure Portal", "Microsoft Teams")
 
@@ -318,9 +318,9 @@ IDP_APPS = ("Office 365 Exchange Online", "Azure Portal", "Microsoft Teams")
 def _idp(g: _Gen, seed: int) -> None:
     rng = random.Random(seed + 2)  # noqa: S311  # its own stream: earlier events stay identical
     for person, forms in IDP_PEOPLE.items():
-        for i in range(30 if person.startswith("steve") else 20):
+        for i in range(30 if person.startswith("jordan") else 20):
             t = START + timedelta(seconds=rng.randrange(int((END - START).total_seconds())))
-            failed = rng.random() < (0.4 if person.startswith("steve") else 0.15)
+            failed = rng.random() < (0.4 if person.startswith("jordan") else 0.15)
             name = forms[i % len(forms)]
             app = rng.choice(IDP_APPS)
             ip = rng.choice(OTHER_EXTERNAL)
@@ -358,10 +358,10 @@ CONSENT_SCOPES = (
 
 def _consents(g: _Gen, seed: int) -> None:
     rng = random.Random(seed + 3)  # noqa: S311  # its own stream: earlier events stay identical
-    people = ("alice@example.com", "priya.n@example.com", "steve.jones@example.com")
+    people = ("alice@example.com", "heidi@example.com", "jordan.doe@example.com")
     for n in range(12):
         t = START + timedelta(seconds=rng.randrange(int((END - START).total_seconds())))
-        who = people[n % 3] if n < 9 else "steve.jones@example.com"
+        who = people[n % 3] if n < 9 else "jordan.doe@example.com"
         app_id = rng.choice(list(CONSENT_APPS))
         blocked = n % 4 == 3
         scopes = rng.choice(CONSENT_SCOPES)

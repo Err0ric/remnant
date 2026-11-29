@@ -50,7 +50,7 @@ Settings
 | 5 | **Detect folds into Alerts** (Rules and Schedules tabs): rules and schedules exist to raise alerts | Keeps the rail at 7 areas with M365 and Agents added (asked: about 6) |
 | 6 | **Agents** is its own area; AI usage keeps services, people, and inventory | Sessions and tools are a daily list for the pilot; under AI usage they were three tabs deep |
 | 7 | Below 1100px the rail collapses to icons with labels on hover and focus; the tab row scrolls sideways | DESIGN 5 already collapses below 1100px |
-| 8 | Breadcrumbs go, except on entity pages (`Investigate › dana.k@example.com`) | Area plus tab is the "where am I"; a crumb repeating it costs a row. Amends DESIGN 1 and 8 |
+| 8 | Breadcrumbs go, except on entity pages (`Investigate › dana@example.com`) | Area plus tab is the "where am I"; a crumb repeating it costs a row. Amends DESIGN 1 and 8 |
 
 ### 2. Top bar
 
@@ -140,7 +140,7 @@ Settings
 |---|---|
 | 27 | The entity page for a person gets tabs: Summary, **Timeline**, Sessions, Sign-ins, Alerts |
 | 28 | Timeline: one row per action, newest first, grouped by day, across sources (sign-ins, sessions as one row each, AI first uses, consents, alerts), M365 counted once; each row opens its events; "Open in Search" gives the SQL |
-| 29 | The person is resolved across forms (`dana.k@example.com`, `DANA\dana.k`, devices bound to them), stated under the title |
+| 29 | The person is resolved across forms (`dana@example.com`, `EXAMPLE\dana`, devices bound to them), stated under the title |
 
 ## Design critique (before and after)
 

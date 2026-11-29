@@ -130,7 +130,7 @@ HAND_JS = """() => {
 }"""
 
 # The pages already on the one card anatomy (D254); the others move to it page by page.
-CARD_PAGES = ("/dashboard", "/ai", "/agents", "/investigate/people")
+CARD_PAGES = ("/dashboard", "/ai", "/ai/inventory", "/investigate/people")
 
 CLEAR = {"rgba(0, 0, 0, 0)", "transparent", ""}
 

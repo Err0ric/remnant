@@ -2,11 +2,13 @@
 person and machine behind DNS queries that carry only an address."""
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from app.engine.duckdb import QueryScope
 from app.search.addresses import OBS_SQL
 from tests.integration.test_ai_usage import lab as ai_lab  # noqa: F401  # fixture
 
@@ -77,12 +79,14 @@ def test_observations_come_from_logons_and_user_id(lab: dict[str, Any]) -> None:
 
 
 def test_ai_usage_names_people_behind_addresses(lab: dict[str, Any]) -> None:
-    services = lab["admin"].get("/api/ai/usage", params={"start": "2026-10-09T00:00:00Z"}).json()
-    got = {u["service"]["id"]: u for u in services["services"]}
-    assert got["chatgpt"]["top_people"] == ["example\\carol"]
-    assert got["claude"]["top_people"] == ["bob"] and got["claude"]["top_machines"] == ["WS-0042"]
+    # The rule the Inventory, Activity, and AI Watch read (`Usage.all_services`).
+    start = datetime(2026, 10, 9, tzinfo=UTC)
+    found, _ = lab["app"].state.ai_usage.all_services(QueryScope(None, start, None))
+    got = {u.service.id: u for u in found}
+    assert got["chatgpt"].people == ["example\\carol"]
+    assert got["claude"].people == ["bob"] and got["claude"].top_machines == ["WS-0042"]
     # The 10.20.1.7 mapping is older than 12 hours, so DeepSeek stays an address.
-    assert got["deepseek"]["top_people"] == [] and got["deepseek"]["top_machines"] == ["10.20.1.7"]
+    assert got["deepseek"].people == [] and got["deepseek"].top_machines == ["10.20.1.7"]
 
 
 def test_ai_flow_and_one_person(lab: dict[str, Any]) -> None:
@@ -134,3 +138,38 @@ def test_ip_entity_names_who_had_it(lab: dict[str, Any]) -> None:
     )
     root = next(c for c in g["cards"] if c["lane"] == 0)
     assert root["sublabel"] == "IP address · bob, WS-0042"
+
+
+def test_a_kerberos_ticket_from_a_dual_stack_controller_names_the_ipv4_address(
+    lab: dict[str, Any], tmp_path: Path
+) -> None:
+    """A domain controller that listens on IPv6 writes an IPv4 client as ::ffff:10.20.1.9.
+    Stored like that, the sign-in named nobody behind 10.20.1.9, the address the firewall
+    and DNS rows of the same machine carry."""
+    ticket = {
+        **LOGON,
+        "EventTime": "2026-10-10T10:50:00.000000+00:00",
+        "EventID": 4768,
+        "TargetUserName": "heidi",
+        "IpAddress": "::ffff:10.20.1.9",
+        "IpPort": "49812",
+    }
+    del ticket["WorkstationName"], ticket["SubjectUserName"], ticket["LogonType"]
+    folder = tmp_path / "logs" / "dc_kerberos"
+    folder.mkdir()
+    (folder / "a.log").write_text(json.dumps(ticket) + "\n")
+    body = {
+        "source_id": "dc_kerberos",
+        "format": "json",
+        "path": str(folder),
+        "template_id": "windows_nxlog_json",
+    }
+    assert lab["admin"].post("/api/sources", json=body, headers=lab["h"]).status_code == 201
+    lab["app"].state.ingest.run_once()
+    res = lab["admin"].post(
+        "/api/query",
+        json={"sql": f"WITH {OBS_SQL} SELECT ip, who FROM addr_ev WHERE who = 'heidi'"},
+        headers=lab["h"],
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["rows"] == [["10.20.1.9", "heidi"]]

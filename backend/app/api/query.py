@@ -23,6 +23,7 @@ from app.engine.views import permitted_sources, scope_sources
 from app.enrich.geoip import GeoIP
 from app.enrich.intel import ThreatIntel
 from app.meta.db import MetaDB
+from app.search.entities import CLASS_NAMES
 from app.search.facet_days import Newest, newest_with_matches
 from app.search.identity import identity_values
 from app.search.newest import newest_first
@@ -292,6 +293,10 @@ FACET_WHOLE_S = 7.0
 _TRAILING = re.compile(r"[\s;]+$")
 
 
+# Event class names by the value as counted (text), from the app's one list.
+_CLASS_LABELS = {str(uid): name for uid, name in CLASS_NAMES.items()}
+
+
 class FacetRequest(BaseModel):
     # Either a Simple search (`text`, compiled here over every column) or the SQL on
     # screen (`sql`, with the result's `columns`; only fixed facet columns among them).
@@ -309,6 +314,8 @@ class FacetRequest(BaseModel):
 class FacetValue(BaseModel):
     value: str | None
     count: int
+    # The value in words where the app names it (an event class), the one list of names.
+    label: str | None = None
 
 
 class Facet(BaseModel):
@@ -460,7 +467,8 @@ async def search_facets(body: FacetRequest, request: Request, user: SqlUser) -> 
     grouped: dict[str, list[FacetValue]] = {"intel": []} if with_intel else {}
     grouped |= {c: [] for c in wanted}
     for facet, value, n in result.rows if result else []:
-        grouped[str(facet)].append(FacetValue(value=value, count=int(n)))
+        named = _CLASS_LABELS.get(value) if facet == "class_uid" and value else None
+        grouped[str(facet)].append(FacetValue(value=value, count=int(n), label=named))
     return FacetResponse(
         facets=[Facet(field=c, values=v) for c, v in grouped.items() if v],
         elapsed_ms=result.elapsed_ms if result else 0,

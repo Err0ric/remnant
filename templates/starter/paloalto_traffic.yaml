@@ -1,7 +1,7 @@
 schema_version: 1
 id: paloalto_traffic
 name: Palo Alto Networks traffic
-version: 1.1.0
+version: 1.2.0
 author: starter-pack
 description: >-
   PAN-OS TRAFFIC logs over syslog (BSD or IETF), CSV in the documented field order
@@ -91,6 +91,9 @@ transforms:
   - { field: generated_time, op: timestamp, args: { format: "%Y/%m/%d %H:%M:%S" } }
   - { field: source_port, op: to_int }
   - { field: destination_port, op: to_int }
+  # The one list of actions: each becomes allowed, denied, or other, and both status_id
+  # and severity read that, so a denied session is always status 2 and severity low.
+  - { field: action, op: map, args: { values: { allow: allowed, deny: denied, drop: denied, drop ICMP: denied, drop-icmp: denied, reset both: denied, reset-both: denied, reset client: denied, reset-client: denied, reset server: denied, reset-server: denied }, default: other } }
 
 mapping:
   class_uid: 4001          # Network Activity
@@ -104,13 +107,10 @@ mapping:
     actor_user_name: { from: source_user }
     message: { from: application }
     activity_id: { from: subtype, map: { start: 1, end: 2, deny: 5, drop: 5 }, default: 6 }
-    status_id:
-      from: action
-      map: { allow: 1, deny: 2, drop: 2, drop ICMP: 2, drop-icmp: 2, reset both: 2, reset-both: 2, reset client: 2, reset-client: 2, reset server: 2, reset-server: 2 }
-      default: 0
+    status_id: { from: action, map: { allowed: 1, denied: 2 }, default: 0 }
   severity:
     from: action
-    map: { allow: 1, deny: 2, drop: 2, reset-both: 2, reset-client: 2, reset-server: 2 }
+    map: { allowed: 1, denied: 2 }
 
 tests:
   - name: allowed session end, BSD header
@@ -129,3 +129,69 @@ tests:
     expect:
       parse_status: ok
       fields: { activity_id: 1, dst_endpoint_port: 53, status_id: 1 }
+  - name: denied action drop ICMP
+    input: "<14>Oct  9 20:44:00 pa-fw01 1,2026/10/09 20:44:00,012345678901,TRAFFIC,drop,2561,2026/10/09 20:44:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,block-outbound,example\\alice,,ping,vsys1,trust,untrust,ethernet1/2,,default,,0,1,0,0,0,0,0x0,icmp,drop ICMP,98,98,0,1,2026/10/09 20:44:00,0,any,,7290000004,0x0,10.0.0.0-10.255.255.255,United States,,1,0,policy-deny,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 2, severity_id: 2, activity_id: 5 }
+  - name: denied action drop-icmp
+    input: "<14>Oct  9 20:45:00 pa-fw01 1,2026/10/09 20:45:00,012345678901,TRAFFIC,drop,2561,2026/10/09 20:45:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,block-outbound,example\\alice,,ping,vsys1,trust,untrust,ethernet1/2,,default,,0,1,0,0,0,0,0x0,icmp,drop-icmp,98,98,0,1,2026/10/09 20:45:00,0,any,,7290000005,0x0,10.0.0.0-10.255.255.255,United States,,1,0,policy-deny,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 2, severity_id: 2, activity_id: 5 }
+  - name: denied action reset both
+    input: "<14>Oct  9 20:46:00 pa-fw01 1,2026/10/09 20:46:00,012345678901,TRAFFIC,deny,2561,2026/10/09 20:46:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,block-outbound,example\\alice,,ssl,vsys1,trust,untrust,ethernet1/2,,default,,0,1,51240,443,0,0,0x0,tcp,reset both,98,98,0,1,2026/10/09 20:46:00,0,any,,7290000006,0x0,10.0.0.0-10.255.255.255,United States,,1,0,policy-deny,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 2, severity_id: 2, activity_id: 5 }
+  - name: denied action reset client
+    input: "<14>Oct  9 20:47:00 pa-fw01 1,2026/10/09 20:47:00,012345678901,TRAFFIC,deny,2561,2026/10/09 20:47:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,block-outbound,example\\alice,,ssl,vsys1,trust,untrust,ethernet1/2,,default,,0,1,51241,443,0,0,0x0,tcp,reset client,98,98,0,1,2026/10/09 20:47:00,0,any,,7290000007,0x0,10.0.0.0-10.255.255.255,United States,,1,0,policy-deny,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 2, severity_id: 2, activity_id: 5 }
+  - name: denied action reset server
+    input: "<14>Oct  9 20:48:00 pa-fw01 1,2026/10/09 20:48:00,012345678901,TRAFFIC,deny,2561,2026/10/09 20:48:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,block-outbound,example\\alice,,ssl,vsys1,trust,untrust,ethernet1/2,,default,,0,1,51242,443,0,0,0x0,tcp,reset server,98,98,0,1,2026/10/09 20:48:00,0,any,,7290000008,0x0,10.0.0.0-10.255.255.255,United States,,1,0,policy-deny,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 2, severity_id: 2, activity_id: 5 }
+  - name: an action the template does not know
+    input: "<14>Oct  9 20:49:00 pa-fw01 1,2026/10/09 20:49:00,012345678901,TRAFFIC,end,2561,2026/10/09 20:49:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,allow-web,,,ssl,vsys1,trust,untrust,ethernet1/2,,default,,0,1,51243,443,0,0,0x0,tcp,future-action,98,98,0,1,2026/10/09 20:49:00,0,any,,7290000009,0x0,10.0.0.0-10.255.255.255,United States,,1,0,n/a,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 0, severity_id: 1, activity_id: 2 }
+  - name: denied action drop
+    input: "<14>Oct  9 20:50:00 pa-fw01 1,2026/10/09 20:50:00,012345678901,TRAFFIC,deny,2561,2026/10/09 20:50:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,block-outbound,example\\alice,,ssl,vsys1,trust,untrust,ethernet1/2,,default,,0,1,51240,443,0,0,0x0,tcp,drop,98,98,0,1,2026/10/09 20:50:00,0,any,,7290000010,0x0,10.0.0.0-10.255.255.255,United States,,1,0,policy-deny,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 2, severity_id: 2, activity_id: 5 }
+  - name: denied action reset-both
+    input: "<14>Oct  9 20:51:00 pa-fw01 1,2026/10/09 20:51:00,012345678901,TRAFFIC,deny,2561,2026/10/09 20:51:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,block-outbound,example\\alice,,ssl,vsys1,trust,untrust,ethernet1/2,,default,,0,1,51240,443,0,0,0x0,tcp,reset-both,98,98,0,1,2026/10/09 20:51:00,0,any,,7290000011,0x0,10.0.0.0-10.255.255.255,United States,,1,0,policy-deny,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 2, severity_id: 2, activity_id: 5 }
+  - name: denied action reset-client
+    input: "<14>Oct  9 20:52:00 pa-fw01 1,2026/10/09 20:52:00,012345678901,TRAFFIC,deny,2561,2026/10/09 20:52:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,block-outbound,example\\alice,,ssl,vsys1,trust,untrust,ethernet1/2,,default,,0,1,51240,443,0,0,0x0,tcp,reset-client,98,98,0,1,2026/10/09 20:52:00,0,any,,7290000012,0x0,10.0.0.0-10.255.255.255,United States,,1,0,policy-deny,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 2, severity_id: 2, activity_id: 5 }
+  - name: denied action reset-server
+    input: "<14>Oct  9 20:53:00 pa-fw01 1,2026/10/09 20:53:00,012345678901,TRAFFIC,deny,2561,2026/10/09 20:53:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,block-outbound,example\\alice,,ssl,vsys1,trust,untrust,ethernet1/2,,default,,0,1,51240,443,0,0,0x0,tcp,reset-server,98,98,0,1,2026/10/09 20:53:00,0,any,,7290000013,0x0,10.0.0.0-10.255.255.255,United States,,1,0,policy-deny,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 2, severity_id: 2, activity_id: 5 }
+  - name: a number in the action cell is an unknown action, not a severity
+    input: "<14>Oct  9 20:54:00 pa-fw01 1,2026/10/09 20:54:00,012345678901,TRAFFIC,end,2561,2026/10/09 20:54:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,allow-web,,,ssl,vsys1,trust,untrust,ethernet1/2,,default,,0,1,51243,443,0,0,0x0,tcp,3,98,98,0,1,2026/10/09 20:54:00,0,any,,7290000014,0x0,10.0.0.0-10.255.255.255,United States,,1,0,n/a,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 0, severity_id: 1, activity_id: 2 }
+  - name: denied action on a line with no syslog priority
+    input: "Oct  9 20:55:00 pa-fw01 1,2026/10/09 20:55:00,012345678901,TRAFFIC,deny,2561,2026/10/09 20:55:00,10.20.1.5,203.0.113.9,0.0.0.0,0.0.0.0,block-outbound,example\\alice,,ssl,vsys1,trust,untrust,ethernet1/2,,default,,0,1,51240,443,0,0,0x0,tcp,reset both,98,98,0,1,2026/10/09 20:55:00,0,any,,7290000015,0x0,10.0.0.0-10.255.255.255,United States,,1,0,policy-deny,0,0,0,0,,pa-fw01,from-policy"
+    expect:
+      parse_status: ok
+      fields: { status_id: 2, severity_id: 2 }
+
+changes:
+  - version: 1.2.0
+    note: "severity_id is 2 (low) for every action status_id counts as denied: drop-icmp, drop ICMP, reset both, reset client, and reset server were stored with the syslog line's own level (1, informational, for the firewall's usual priority; none when the line has no priority). One list of actions now feeds both columns. Earlier events keep the severity they were stored with."
+    summary: "Sessions the firewall dropped with an ICMP reply or reset were stored at the syslog line's level, usually informational, and are now low like other denied sessions. Earlier records keep theirs."
+    fields: [severity_id]

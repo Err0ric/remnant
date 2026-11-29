@@ -12,7 +12,7 @@ from tests.scale_lake import write_dns, write_identity
 
 def _services(usage, scope: QueryScope) -> dict[str, tuple[int, tuple[str, ...]]]:  # type: ignore[no-untyped-def]  # test helper
     found, _ = usage.all_services(scope)
-    return {u.service.id: (u.events, tuple(sorted(u.top_people))) for u in found}
+    return {u.service.id: (u.events, tuple(u.people)) for u in found}
 
 
 def test_today_so_far_matches_events(tmp_path: Path) -> None:
@@ -70,9 +70,9 @@ def test_prefilter_keeps_every_form_of_a_name(tmp_path: Path) -> None:
     from app.search.timeline import _mine
 
     ident = IdentityMap(domains=["example.com"])
-    keys = ident.keys_for("robin.okafor")
-    names = ["robin.okafor", "ROBIN.OKAFOR@example.com", "CORP\\Robin.Okafor", " robin.okafor ",
-             "robin.okafor@other.example", "robin", "okafor", None]  # fmt: skip
+    keys = ident.keys_for("jordan.doe")
+    names = ["jordan.doe", "JORDAN.DOE@example.com", "CORP\\Jordan.Doe", " jordan.doe ",
+             "jordan.doe@other.example", "jordan", "doe", None]  # fmt: skip
     con = duckdb.connect()
     con.execute("CREATE TABLE events (actor_user_name VARCHAR)")
     con.executemany("INSERT INTO events VALUES (?)", [(n,) for n in names])
@@ -86,4 +86,4 @@ def test_prefilter_keeps_every_form_of_a_name(tmp_path: Path) -> None:
     want = {
         r[0] for r in con.execute(f"SELECT actor_user_name FROM events WHERE {full}").fetchall()
     }
-    assert got == want and "CORP\\Robin.Okafor" in got and "robin" not in got
+    assert got == want and "CORP\\Jordan.Doe" in got and "jordan" not in got

@@ -166,6 +166,11 @@ class EnvelopeParser:
         if ts_raw != "-":
             timestamp = self._rfc3339(ts_raw, errors, require_full=True)
         sd, msg = _parse_structured_data(line[m.end() :], errors)
+        # rsyslog keeps the space after a 3164 tag in its msg property, so the lines its
+        # RSYSLOG_SyslogProtocol23Format writes for 3164 senders carry one space more than
+        # the separator. Dropped here (never in `raw`), or no payload pattern anchored at
+        # the start of the message matches them.
+        msg = msg.removeprefix(" ")
         return Envelope(
             rfc="5424",
             msg=msg.removeprefix("﻿"),

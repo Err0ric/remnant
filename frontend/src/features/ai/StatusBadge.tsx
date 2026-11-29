@@ -44,7 +44,8 @@ export function StatusPicker({ label, value, onChange }: StatusPickerProps) {
         value: s,
         label: STATUS_LABEL[s],
       }))}
-      className="h-7 text-sm"
+      // As wide as its longest option in a squeezed table cell too ("Not approved").
+      className="h-7 w-max text-sm"
     />
   );
 }

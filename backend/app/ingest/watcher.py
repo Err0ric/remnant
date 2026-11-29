@@ -504,7 +504,7 @@ class IngestService:
         for rec in records:
             data = rec.text.encode("utf-8", "replace")
             frame = Frame(data=data[:MAX_LINE], truncated=len(data) > MAX_LINE)
-            row = normalizer.normalize(decode_frame(frame))
+            row = normalizer.normalize(replace(decode_frame(frame), connector=True))
             if row is None:
                 continue
             if row.get("time") is None and rec.time is not None:
@@ -622,8 +622,8 @@ class IngestService:
 
     def _is_text(self, source: SourceConfig) -> bool:
         """A source whose files `_ingest_text` reads line by line: file sources and OTLP
-        spools, but not a syslog spool and not .evtx."""
-        return source.kind in ("file", "otlp") and self._framing(source) != "evtx"
+        and browser spools, but not a syslog spool and not .evtx."""
+        return source.kind in ("file", "otlp", "browser") and self._framing(source) != "evtx"
 
     def _restart_warning(self, source_id: str, now: datetime) -> tuple[str, ...]:
         """For a day after a file was emptied and refilled in place: what happened, which

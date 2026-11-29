@@ -53,7 +53,15 @@ def test_requests_work_again_after_thread_creation_recovers(
 def test_too_many_queries_at_once_is_busy_with_retry_after(data_dir: Path) -> None:
     config = load_config(
         Path("missing.yaml"),
-        {"APP__PATHS__DATA_DIR": str(data_dir), "APP__SERVER__MAX_CONCURRENT_QUERIES": "1"},
+        {
+            "APP__PATHS__DATA_DIR": str(data_dir),
+            "APP__SERVER__MAX_CONCURRENT_QUERIES": "1",
+            # The one slot is the test's: scheduled jobs (AI Watch, quiet checks) and
+            # maintenance would take it at startup and make the last query busy (CI flake,
+            # PR 690).
+            "APP__SCHEDULES__ENABLED": "false",
+            "APP__MAINTENANCE__ENABLED": "false",
+        },
     )
     app = create_app(config)
     c = TestClient(app, base_url="http://127.0.0.1", raise_server_exceptions=False)

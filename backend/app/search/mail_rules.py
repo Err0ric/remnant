@@ -23,10 +23,10 @@ called.
 
 from __future__ import annotations
 
-from app.search.dashboard import forwarding, mail_rules
+from app.engine.admin_changes import OP, forwarding
+from app.search.dashboard import mail_rules
 
 TS = "coalesce(time, time_observed)"
-OP = "lower(rtrim(trim(message), '.'))"
 _PAIRS = '[{"Name":"VARCHAR","Value":"VARCHAR"}]'
 # Name and value pairs of the record, from either shape Microsoft writes.
 _PS = (

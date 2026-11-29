@@ -14,6 +14,7 @@ from app.alerts.items import AlertItems
 from app.alerts.render import Alert, email_parts, slack_payload, teams_payload, webhook_body
 from app.meta.audit import AuditLog
 from app.meta.db import MetaDB
+from app.search.identity import IdentityMap
 from tests.integration.test_ai_people_masking import _audit, ai_lab  # noqa: F401  # fixture
 from tests.integration.test_ai_usage import lab  # noqa: F401  # the fixture ai_lab uses
 from tests.integration.test_alert_grouping import NOW, Clock
@@ -38,7 +39,7 @@ def _watch(meta: MetaDB, items: AlertItems, rows: dict[str, list[Any]]) -> Any:
     dispatch = _Dispatch()
     w = watch_mod.AiWatch(
         meta, Engine(), None, dispatch, AuditLog(meta), "https://siem.example.com",  # type: ignore[arg-type]  # fakes with only what is used
-        clock=Clock(), items=items, domains=lambda: ["example.com"], blocked_burst=10,
+        clock=Clock(), items=items, identities=lambda: IdentityMap(["example.com"]), blocked_burst=10,
     )  # fmt: skip
     return w, dispatch
 

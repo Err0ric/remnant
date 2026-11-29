@@ -24,12 +24,14 @@ from app.ai import consents
 from app.core import clock
 from app.core.errors import RuleRejectedError
 from app.detect.rules import compile_rule
+from app.engine.admin_changes import ADMIN_CHANGE, OP, admin_change_key
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.signin_classes import BLOCKED_CODE, CODE_SQL, class_sql
 from app.enrich.geoip import GeoInfo, is_public
 from app.enrich.networks import Network, Places, is_internal, parse_address
 from app.meta.db import MetaDB
 from app.search import drill
+from app.search.identity import IdentityMap, by_person, page_map, people, shown
 
 Window = Literal["24h", "7d", "30d"]
 TIMEOUT_S = 20.0
@@ -71,25 +73,8 @@ def mail_rules(op: str = "op") -> str:
     return f"{op} IN {MAIL_RULE_OPS}"
 
 
-def forwarding(op: str = "op") -> str:
-    return f"{op} = 'set-mailbox' AND raw ILIKE '%Forwarding%'"
-
-
-MAIL_RULES = mail_rules()
-FORWARDING = forwarding()
-_EXCHANGE = f"({MAIL_RULES} OR {FORWARDING})"
-
-_CHANGE_KIND = f"""CASE
-    WHEN {MAIL_RULES} THEN 'inbox'
-    WHEN {FORWARDING} THEN 'inbox'
-    WHEN op IN ('add member to role', 'add eligible member to role') THEN 'role'
-    WHEN op LIKE '%conditional access policy' THEN 'ca'
-  END"""
-# The key one change is counted by: D122's, except Exchange records (one each).
-_CHANGE_KEY = f"""CASE WHEN {_EXCHANGE} THEN event_id ELSE
-    coalesce(metadata_correlation_uid,
-             coalesce(lower(actor_user_name), '') || '|' || strftime(ts, '%Y-%m-%d %H:%M'))
-  END"""
+# Admin changes (role grants, Conditional Access, mail security, ...) are the engine's one
+# rule, `admin_change` (owner, 2026-11-18).
 _M365_AUDIT = "template_id IN ('m365_directory_audit', 'm365_management_activity')"
 
 
@@ -154,7 +139,7 @@ class History:
     """Whether the window before can be compared: every source that counts toward the
     section has data for at least MIN_COVERAGE of it. `since`: the latest first event
     among those sources, for "sources start Oct 21". `starts`: while not compared, when the
-    window before will be covered ("Comparisons start Nov 23"; `settle`)."""
+    window before will be covered ("comparisons start Nov 23"; `settle`)."""
 
     compared: bool
     since: datetime | None = None
@@ -529,23 +514,38 @@ def outside_where(templates: list[str], approved: tuple[str, ...]) -> str:
     )
 
 
-def changes_drill(kind: str) -> str:
-    """One row per change, as CHANGES_SQL counts them, with the events behind each."""
-    # Fixed SQL text; the kind is a quoted literal and the page fills the bounds.
+def changes_drill(*kinds: str) -> str:
+    """One row per admin change of these kinds (every kind when none is given), as the
+    change facts count them, with the events behind each."""
+    # Fixed SQL text; the kinds are quoted literals and the page fills the bounds.
+    which = f"kind IN ({', '.join(drill.lit(k) for k in kinds)})" if kinds else "kind IS NOT NULL"
     return (
-        "WITH r0 AS (\n"  # noqa: S608
-        f"  SELECT {_TS} AS ts, lower(rtrim(trim(message), '.')) AS op, raw,\n"
-        "         actor_user_name, event_id, metadata_correlation_uid\n"
+        "WITH c AS (\n"  # noqa: S608
+        f"  SELECT {_TS} AS ts, {OP} AS op, actor_user_name,\n"
+        f"         event_id, metadata_correlation_uid, {ADMIN_CHANGE} AS kind\n"
         f"  FROM events\n  WHERE {_M365_AUDIT}\n),\n"
-        f"r AS (SELECT ts, op, raw, actor_user_name AS who, event_id, {_CHANGE_KEY} AS k"
-        " FROM r0),\n"
-        f"c AS (SELECT *, {_CHANGE_KIND} AS kind FROM r)\n"
-        "SELECT min(ts) AS time, any_value(who) AS person, op AS operation,"
-        " list(event_id) AS event_ids\n"
-        f"FROM c\nWHERE kind = {drill.lit(kind)}\nGROUP BY k, op\n"
+        f"k AS (SELECT *, {admin_change_key('kind', 'ts')} AS k FROM c WHERE {which})\n"
+        "SELECT min(ts) AS time, any_value(actor_user_name) AS person, op AS operation,"
+        " any_value(kind) AS change, list(event_id) AS event_ids\n"
+        "FROM k\nGROUP BY k, op\n"
         "HAVING min(ts) >= TIMESTAMPTZ '{from}' AND min(ts) < TIMESTAMPTZ '{to}'\n"
         "ORDER BY time DESC"
     )
+
+
+def top_people(rows: list[Any], ident: IdentityMap, role: str | None) -> list[Row]:
+    """The TOP people of (name, count, last) rows, one row per Identities key with the
+    names' counts added up, shown by one of the names (`identity.shown`)."""
+    seen = page_map(ident, role, (r[0] for r in rows))
+    groups = by_person((r[0] for r in rows), seen)
+    per = {str(r[0]): r for r in rows}
+    out = []
+    for names in groups.values():
+        last = max((per[n][2] for n in names if per[n][2] is not None), default=None)
+        n = sum(int(per[n][1]) for n in names)
+        out.append(Row(shown(names), n, kind="user", last=_iso(last)))
+    out.sort(key=lambda r: (-r.count, r.label))
+    return out[:TOP]
 
 
 def _identity(
@@ -558,6 +558,8 @@ def _identity(
     first: dict[str, datetime],
     rollup: Any = None,
     tz: str = "UTC",
+    ident: IdentityMap | None = None,
+    role: str | None = None,
 ) -> Identity:
     """From the Microsoft 365 facts (ADR-0041): closed days from the rollup when it has
     them, the rest from events, with the same definitions as Microsoft 365 > Overview."""
@@ -567,7 +569,7 @@ def _identity(
     start, before, _ = bounds(window, now, tz)
     frun, use = fact_run(run, m365, rollup)
     frun.params["tz"] = zone(tz).key
-    names = ["signins", "failed_trend", "top_failing", "changes", "consents", "mail"]
+    names = ["signins", "failed_trend", "top_failing", "changes", "consents", "mail", "fed"]
     if places.approved_countries:
         names.append("ok_by_ip")
     got = facts.run_facts(frun, m365, names, use, unit=unit)
@@ -575,9 +577,7 @@ def _identity(
         run.read |= frun.read
     total, _, failed, failed_before, _, _, apart, _, _, other = (got["signins"] or [[0] * 10])[0]
     trend = _trend(got["failed_trend"], points, start - before, tz)
-    top = [
-        Row(str(who), int(n), kind="user", last=_iso(last)) for who, n, last in got["top_failing"]
-    ]
+    top = top_people(got["top_failing"], ident or IdentityMap(), role)
     outside = None
     if places.approved_countries:
         outside, _ = _outside(got["ok_by_ip"], geo, set(places.approved_countries))
@@ -622,13 +622,13 @@ def _identity(
             drill=consents.drill_sql(blocked=False),
             extra_drill=consents.drill_sql(blocked=True),
         ),
-        role_grants=change("role"),
-        ca_edits=change("ca"),
+        role_grants=change("role grant"),
+        ca_edits=change("conditional access"),
         sign_ins=int(total),
         failed_other=int(other),
         failed_trend=trend,
         top_failing=top,
-        history=_history(first, m365, start, before),
+        history=_history(first, facts.fed_sources(got["fed"]), start, before),
     )
 
 
@@ -867,6 +867,8 @@ def _detections(
     buckets: list[datetime],
     window: Window,
     first: dict[str, datetime],
+    ident: IdentityMap | None = None,
+    role: str | None = None,
 ) -> Detections | None:
     matches, enabled = _matches(meta, allowed, start, before)
     if not enabled and not matches:
@@ -885,6 +887,9 @@ def _detections(
     ranked = sorted(by_rule.items(), key=lambda kv: (-sum(kv[1]), kv[0]))[:SMALL_MULTIPLES]
     involved_rows = involved_events(run, readable, now, start)
     per_event = {str(e): (who, host) for e, who, host in involved_rows}
+    # People by Identities key (`identity.people`), over the names these rows show.
+    seen = page_map(ident or IdentityMap(), role, (who for _, who, _ in involved_rows))
+    names_of: dict[str, set[str]] = defaultdict(set)
     hosts: Counter[str] = Counter()
     users: Counter[str] = Counter()
     # Per host or person: the rules that matched, and when the last match was. Rules are
@@ -893,7 +898,10 @@ def _detections(
     last_of: dict[tuple[str, str], datetime] = {}
     for title, _, eid, when, _, _ in now:
         who, host = per_event.get(eid, (None, None))
-        for kind, name, tally in (("host", host, hosts), ("user", who, users)):
+        person = next(iter(people([who], seen)), None)
+        if person is not None:
+            names_of[person].add(str(who))
+        for kind, name, tally in (("host", host, hosts), ("user", person, users)):
             if not name:
                 continue
             key = (kind, str(name))
@@ -905,8 +913,8 @@ def _detections(
     def row(kind: str, name: str, n: int) -> Row:
         last = last_of.get((kind, name))
         return Row(
-            name, n, kind=kind, last=last.isoformat() if last else None,
-            rules=len(rules_of[(kind, name)]),
+            shown(names_of[name]) if kind == "user" else name, n, kind=kind,
+            last=last.isoformat() if last else None, rules=len(rules_of[(kind, name)]),
         )  # fmt: skip
 
     involved = [row("host", h, n) for h, n in hosts.most_common(TOP)]
@@ -954,7 +962,7 @@ def _detections(
             len({m[0] for m in now}), len({m[0] for m in prior}), extra=enabled
         ),
         hosts=Kpi(len(hosts), drill=drill.grouped(now_where, _HOST, "host")),
-        users=Kpi(len(users), drill=drill.grouped(now_where, _WHO, "person")),
+        users=Kpi(len(users), drill=drill.people(now_where)),
         by_rule=[Series(t, c, level=levels.get(t), drill=on_rule(t)) for t, c in ranked],
         involved=involved[: TOP * 2],
         history=_history(first, {m[4] for m in now}, start, before),
@@ -987,10 +995,14 @@ def sections(
     parts: Collection[str] = PARTS,
     tz: str = "UTC",
     auth_rollup: Any = None,
+    ident: IdentityMap | None = None,
+    role: str | None = None,
 ) -> Sections:
     """The sections for the caller (`parts`: any of identity, attacks, detections; each
     loads on its own). `sources` is the install's (id, kind, template); only those the
-    caller may read are used."""
+    caller may read are used. People are counted by Identities key over `ident` as the
+    caller's `role` may use it (`identity.page_map`)."""
+    ident = ident or IdentityMap()
     start, before, buckets = bounds(window, now, tz)
     mine = [s for s in sources if allowed is None or s[0] in set(allowed)]
     m365 = [sid for sid, kind, tpl in mine if kind == "m365" or (tpl or "").startswith("m365_")]
@@ -1013,15 +1025,18 @@ def sections(
     )
     first = first_events(run, [s[0] for s in mine])
     if m365 and "identity" in parts:
-        out.identity = _identity(run, m365, places, geo, window, now, first, m365_rollup, tz)
+        out.identity = _identity(
+            run, m365, places, geo, window, now, first, m365_rollup, tz, ident, role
+        )
     if "attacks" in parts:
         out.attacks = _attacks(
             run, other, vpn, places, geo, buckets, first, start, before, auth_rollup
         )
     if "detections" in parts:
         out.detections = _detections(
-            run, meta, allowed, [s[0] for s in mine], start, before, buckets, window, first
-        )
+            run, meta, allowed, [s[0] for s in mine], start, before, buckets, window, first,
+            ident, role,
+        )  # fmt: skip
         out.no_rules = out.detections is None and bool(mine)
     for part in (out.identity, out.attacks, out.detections):
         if part is not None:

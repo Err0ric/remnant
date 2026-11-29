@@ -31,8 +31,7 @@ HOOK = "a failed tool call from the Windows plugin names the Claude account"
 
 # Routes that answer with person-level AI data, by the surface name their audit row uses.
 ROUTES = {
-    "ai.usage": "/api/ai/usage",
-    "ai.agents": "/api/ai/agents",
+    "ai.activity": "/api/ai/activity",
     "ai.sessions": "/api/ai/sessions",
     "ai.session": "/api/ai/sessions/s-0042",
     "ai.session_summary": "/api/ai/sessions/s-0042/summary",
@@ -54,7 +53,7 @@ REFUSED = {
 }
 # Counts only, never a name, for any viewer: a regression guard, not pending.
 COUNTS_ONLY = {
-    "agents.overview": "/api/agents/overview",
+    "ai.inventory_count": "/api/ai/inventory/count",
 }
 
 
@@ -203,27 +202,6 @@ def test_an_admin_never_carries_the_flag_into_a_demotion(ai_lab: dict[str, Any])
     assert flag == 0
 
 
-# The AI usage page (ai.usage): machines in place of names, everything else alike. ana and
-# bob are both in the group that reads the AI sources, so they ask the cache one question.
-
-
-def _usage(client: Any) -> dict[str, Any]:
-    res = client.get("/api/ai/usage", params={"start": (NOW - timedelta(days=1)).isoformat()})
-    assert res.status_code == 200, res.text
-    body: dict[str, Any] = res.json()
-    return body
-
-
-def _counts(body: dict[str, Any]) -> dict[str, Any]:
-    """Everything but who: the numbers every viewer must see alike."""
-    people = [
-        {**{k: v for k, v in p.items() if k not in ("person", "key", "maybe")}, "network": None}
-        for p in body["people"]
-    ]
-    services = [{**u, "top_people": []} for u in [*body["services"], *body["non_usage"]]]
-    return {**body, "people": people, "services": services, "non_usage": [], "masked": None}
-
-
 def _grant(ai_lab: dict[str, Any], who: str) -> None:
     res = ai_lab["admin"].patch(
         f"/api/users/{ai_lab['ids'][who]}", json={"view_ai_people": True}, headers=ai_lab["h"]
@@ -231,93 +209,17 @@ def _grant(ai_lab: dict[str, Any], who: str) -> None:
     assert res.status_code == 200, res.text
 
 
-def test_ai_usage_shows_machines_and_the_same_counts(ai_lab: dict[str, Any]) -> None:
-    named, masked = _usage(ai_lab["admin"]), _usage(ai_lab["ana"])
-    assert named["masked"] is False and masked["masked"] is True
-    assert [p["key"] for p in named["people"] if p["person"] == PERSON] == [PERSON]
-    assert [(p["person"], p["key"]) for p in masked["people"]] == [("ws-0042", "row-0")]
-    assert all(u["top_people"] == [] for u in [*masked["services"], *masked["non_usage"]])
-    assert NAME not in json.dumps(masked)
-    _grant(ai_lab, "bob")  # same sources as ana, with the permission
-    named = _usage(ai_lab["bob"])
-    assert named["masked"] is False and named["people"][0]["person"] == PERSON
-    assert _counts(_usage(ai_lab["ana"])) == _counts(named)
-
-
-def test_ai_usage_audits_names_only_when_shown(ai_lab: dict[str, Any]) -> None:
-    start = (NOW - timedelta(days=1)).replace(second=0, microsecond=0)
-    _usage(ai_lab["ana"])
-    (row,) = [r for r in _audit(ai_lab, "ai.view") if r.get("surface") == "ai.usage"]
-    assert row["start"] == start.isoformat() and row["end"] is None
-    assert row["sources_in_scope"] == ["claude", "dns"]
-    assert _audit(ai_lab, "ai.view_people") == []
-    _grant(ai_lab, "ana")
-    assert _usage(ai_lab["ana"])["people"][0]["person"] == PERSON
-    (row,) = _audit(ai_lab, "ai.view_people")
-    assert row["surface"] == "ai.usage" and row["sources_in_scope"] == ["claude", "dns"]
-    _usage(ai_lab["ana"])  # kept 60 s, and still audited as names
-    assert _audit(ai_lab, "ai.view_people")[-1]["cached"] is True
-
-
-def _lookup(who: str, machine: str, minutes: int) -> dict[str, Any]:
-    """A DNS lookup of claude.ai with the person and machine on the record."""
-    row = _hook("claude_hooks.session_start", minutes)
-    row.update(
-        event_id=str(uuid.uuid4()), source_id="dns", template_id="dns_bind", class_uid=4003,
-        message=None, unmapped=None, actor_user_name=who, src_endpoint_hostname=machine,
-        dst_endpoint_hostname="claude.ai", device_hostname=None,
-    )  # fmt: skip
-    return row
-
-
-def test_network_people_on_one_machine_stay_two_rows(ai_lab: dict[str, Any]) -> None:
-    LakeWriter(ai_lab["app"].state.engine._lake).write([
-        _lookup("dana", "ws-0099", 20), _lookup("dana", "ws-0099", 19),
-        _lookup("dana", "ws-0100", 18), _lookup("dave", "ws-0099", 17),
-    ])  # fmt: skip
-    named = {p["person"]: p for p in _usage(ai_lab["admin"])["people"]}
-    assert named["dana"]["network"]["devices"] == 2 and named["dave"]["seen_through"] == "network"
-    body = _usage(ai_lab["ana"])
-    rows = [(p["person"], p["key"], p["network"] and p["network"]["who"]) for p in body["people"]]
-    # dana (more lookups) before dave, each as the machine used most; keys never names.
-    assert rows == [
-        ("ws-0042", "row-0", None),
-        ("ws-0099", "row-1", "ws-0099"),
-        ("ws-0099", "row-2", "ws-0099"),
-    ]
-    assert [p["network"]["lookups"] for p in body["people"][1:]] == [3, 1]
-    assert "dana" not in json.dumps(body) and "dave" not in json.dumps(body)
-    assert body["claude_seen"] == _usage(ai_lab["admin"])["claude_seen"]
-
-
-def test_a_named_ai_usage_answer_is_never_served_masked_from_the_cache(
+def test_a_named_activity_answer_is_never_served_masked_from_the_cache(
     ai_lab: dict[str, Any],
 ) -> None:
+    """ana and bob read the same sources, so they ask the cache one question (D242)."""
+    q = {"start": (NOW - timedelta(days=1)).isoformat()}
     _grant(ai_lab, "bob")
-    assert _usage(ai_lab["bob"])["people"][0]["person"] == PERSON
+    assert NAME in ai_lab["bob"].get("/api/ai/activity", params=q).text
     for _ in range(2):  # computed, then kept: masked both times
-        body = _usage(ai_lab["ana"])
-        assert body["masked"] is True and NAME not in json.dumps(body)
-    rows = [r for r in _audit(ai_lab, "ai.view") if r.get("surface") == "ai.usage"]
-    assert [r.get("cached", False) for r in rows] == [False, True]
-
-
-def test_a_both_row_shows_the_machine_its_lookups_name(ai_lab: dict[str, Any]) -> None:
-    """Seen through the plugin, with no machine on its records, and on the network, whose
-    lookups name one: masked, the row is that machine, not "Hidden"."""
-    hook = _hook("claude_hooks.session_start", 30, session_id="s-0077", seq="9001",
-                 claude_account_email="carol@example.com", os_user="carol")  # fmt: skip
-    hook.update(event_id=str(uuid.uuid4()), actor_user_name="carol@example.com",
-                device_hostname=None)  # fmt: skip
-    LakeWriter(ai_lab["app"].state.engine._lake).write(
-        [hook, _lookup("carol@example.com", "ws-0077", 20)]
-    )
-    named = {p["person"]: p for p in _usage(ai_lab["admin"])["people"]}
-    assert named["carol@example.com"]["seen_through"] == "both"
-    assert named["carol@example.com"]["network"]["devices"] == 1
-    body = _usage(ai_lab["ana"])
-    assert [p["person"] for p in body["people"] if p["seen_through"] == "both"] == ["ws-0077"]
-    assert "carol" not in json.dumps(body)
+        body = ai_lab["ana"].get("/api/ai/activity", params=q).json()
+        assert body["rows"] and all(r["masked"] for r in body["rows"])
+        assert NAME not in json.dumps(body)
 
 
 # Sessions and Claude accounts: machines in place of names (D242).
@@ -403,34 +305,19 @@ def test_person_refusals_are_audited_and_read_nothing(ai_lab: dict[str, Any]) ->
     assert row["surface"] == "ai.person_activity" and row["person"] == PERSON
 
 
-# Agents and the AI inventory: machines in place of owners (D242).
+# The AI inventory: machines in place of agents' owners and Claude accounts (D242).
 
 
-def _agents(client: Any) -> list[dict[str, Any]]:
-    res = client.get("/api/ai/agents")
-    assert res.status_code == 200, res.text
-    return [a for a in res.json() if a["kind"] == "Claude Code"]
-
-
-def _inventory_agents(client: Any) -> list[dict[str, Any]]:
+def _inventory_agents(client: Any, kind: str = "agent") -> list[dict[str, Any]]:
     res = client.get("/api/ai/inventory")
     assert res.status_code == 200, res.text
-    return [i for i in res.json()["items"] if i["type"] == "agent" and "Claude" in i["name"]]
+    items = res.json()["items"]
+    return [i for i in items if i["type"] == kind and (kind != "agent" or "Claude" in i["name"])]
 
 
 def test_agents_and_inventory_show_machines(ai_lab: dict[str, Any]) -> None:
     ana, admin = ai_lab["ana"], ai_lab["admin"]
-    (named,) = _agents(admin)
-    assert named["owners"] == [PERSON] and PERSON in named["label"] and not named["masked"]
-    (masked,) = _agents(ana)
-    assert (masked["owners"], masked["label"], masked["agent"], masked["masked"]) == (
-        [], "Claude Code: ws-0042", "cc|row-0", True,
-    )  # fmt: skip
-    assert masked["owners_hidden"] == 1 and named["owners_hidden"] == 0
-    keep = ("kind", "machine", "machines", "first_seen", "last_seen", "events_24h", "state")
-    assert {k: masked[k] for k in keep} == {k: named[k] for k in keep}
-    assert _agents(ana) == [masked]  # the same key on every request
-
+    assert _inventory_agents(ana) == _inventory_agents(ana)  # the same key on every request
     (item,) = _inventory_agents(ana)
     (full,) = _inventory_agents(admin)
     assert (item["key"], item["name"]) == ("cc|row-0", "Claude Code: ws-0042")
@@ -444,6 +331,25 @@ def test_agents_and_inventory_show_machines(ai_lab: dict[str, Any]) -> None:
     assert res.status_code == 200, res.text
     (item,) = _inventory_agents(ana)
     assert item["key"] == "cc|row-0" and item["excluded"]["reason"] == "expected"
+
+
+def test_claude_accounts_in_the_inventory_show_machines(ai_lab: dict[str, Any]) -> None:
+    """ADR-0054 row 8: the accounts list is an Inventory type, masked as the accounts API
+    masks it: the first device for the email, a key by place; counts and tiers alike."""
+    ana, admin = ai_lab["ana"], ai_lab["admin"]
+    (named,) = _inventory_agents(admin, "claude_account")
+    (masked,) = _inventory_agents(ana, "claude_account")
+    assert (named["name"], named["key"]) == (PERSON, PERSON)
+    assert (masked["name"], masked["key"]) == ("ws-0042", "row-0")
+    keep = ("people", "devices", "first_seen", "last_seen", "where", "tier", "status")
+    assert {k: masked[k] for k in keep} == {k: named[k] for k in keep}
+    assert named["tier"] == "not_checked" and named["status"] is None
+    # An exclusion is by the account's own key, and shows on the masked row too.
+    body = {"type": "claude_account", "key": PERSON, "reason": "expected"}
+    res = admin.put("/api/ai/inventory/exclusions", json=body, headers=ai_lab["h"])
+    assert res.status_code == 200, res.text
+    (masked,) = _inventory_agents(ana, "claude_account")
+    assert masked["key"] == "row-0" and masked["excluded"]["reason"] == "expected"
 
 
 def test_inventory_export_shows_machines_without_the_permission(ai_lab: dict[str, Any]) -> None:
@@ -461,20 +367,14 @@ def test_inventory_export_shows_machines_without_the_permission(ai_lab: dict[str
 
 def test_agents_and_inventory_audit_names_only_when_shown(ai_lab: dict[str, Any]) -> None:
     at = NOW + timedelta(hours=1)
-    for path in ("/api/ai/agents", "/api/ai/inventory"):
-        assert ai_lab["ana"].get(path).status_code == 200
+    assert ai_lab["ana"].get("/api/ai/inventory").status_code == 200
     rows = {r["surface"]: r for r in _audit(ai_lab, "ai.view") if "surface" in r}
-    assert rows["ai.agents"]["start"] == (at - timedelta(days=30)).isoformat()
-    assert rows["ai.agents"]["end"] == at.isoformat()
-    assert rows["ai.agents"]["sources_in_scope"] == ["claude", "dns"]
     assert rows["ai.inventory"]["start"] == (at - timedelta(days=30)).isoformat()
+    assert rows["ai.inventory"]["end"] == at.isoformat()
     assert _audit(ai_lab, "ai.view_people") == []
     _grant(ai_lab, "ana")
-    assert _agents(ai_lab["ana"])[0]["owners"] == [PERSON]
     assert NAME in ai_lab["ana"].get("/api/ai/inventory").text
-    assert [r["surface"] for r in _audit(ai_lab, "ai.view_people")] == [
-        "ai.agents", "ai.inventory",
-    ]  # fmt: skip
+    assert [r["surface"] for r in _audit(ai_lab, "ai.view_people")] == ["ai.inventory"]
 
 
 def test_tied_agents_are_ordered_by_a_keyed_hash(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -908,3 +808,33 @@ def test_an_ai_watch_alert_counted_on_a_person_is_a_named_answer(ai_lab: dict[st
     counted = any(u["alerts"] for u in res.json()["users"])
     assert counted and len(named) == 1
     assert not _audit(ai_lab, "investigate.risk")  # that row is the load's only one
+
+
+def test_an_ai_watch_alert_counted_on_an_account_is_a_named_answer(ai_lab: dict[str, Any]) -> None:
+    """A service account is listed apart from people (D292), but an AI Watch alert counted
+    on its row is still AI usage by name: the load is an `ai.view_people` row (G3)."""
+    app = ai_lab["app"]
+    then = NOW - timedelta(days=20)
+    clock, app.state.auth.clock = app.state.auth.clock, lambda: then
+    try:
+        app.state.alert_items.raise_item(
+            "ai_watch", "sensitive:svc_build", "Sensitive data to AI: svc_build",
+            people=["svc_build"], sources=["claude"],
+        )  # fmt: skip
+    finally:
+        app.state.auth.clock = clock
+    attr = {"event_name": "claude_hooks.session_start", "session_id": "s-svc",
+            "os_user": "svc_build", "cwd": "/srv/app"}  # fmt: skip
+    LakeWriter(app.state.engine._lake).write([
+        _row("claude_hooks", HOOK, "claude", time=then.isoformat(),
+             event="claude_hooks.session_start", attr=attr,
+             resource={"service_name": "claude-hooks", "host_name": "ws-0098"}),
+    ])  # fmt: skip
+    window = {"start": (then - timedelta(hours=1)).isoformat(),
+              "end": (then + timedelta(hours=1)).isoformat()}  # fmt: skip
+    res = ai_lab["admin"].get("/api/entities/risk", params=window)
+    assert res.status_code == 200, res.text
+    assert not any(u["alerts"] or u["ai_flags"] for u in res.json()["users"])
+    assert [(a["value"], a["alerts"]) for a in res.json()["accounts"]] == [("svc_build", 1)]
+    named = [d for d in _audit(ai_lab, "ai.view_people") if d["surface"] == "investigate.risk"]
+    assert len(named) == 1 and not _audit(ai_lab, "investigate.risk")

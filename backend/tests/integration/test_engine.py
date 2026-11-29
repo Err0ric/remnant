@@ -29,7 +29,7 @@ def lake(tmp_path: Path) -> Path:
         "linux_auth",
         b"<38>Oct  9 20:41:12 bastion sshd[1]: Accepted publickey for jordan\n"
         b"<38>Oct  9 21:00:00 bastion sshd[2]: Failed password for admin\n"
-        b"<38>Oct 10 09:00:00 bastion sshd[3]: Accepted publickey for kelly\n",
+        b"<38>Oct 10 09:00:00 bastion sshd[3]: Accepted publickey for judy\n",
     )
     load(lake, "hr_vpn", b"<38>Oct  9 22:00:00 vpn01 vpnd[1]: payroll user login\n")
     (tmp_path / "secret.txt").write_text("do not read")

@@ -64,6 +64,7 @@ from app.ingest.compaction import (
     new_part,
     write_manifest,
 )
+from app.ingest.connectors.registry import API_KINDS
 from app.ingest.durable import publish
 from app.ingest.integrity import LakeEvents
 from app.ingest.lakelock import lake_lock
@@ -280,6 +281,7 @@ class Reparser:
                 text=old["raw"],
                 bytes_invalid=bool(old["raw_bytes_invalid"]),
                 truncated="truncated" in errors,
+                connector=self._kind in API_KINDS,
             )
             row = normalizer.normalize(line)
             if NO_NEWLINE in errors:  # stored without its newline: still so with a template

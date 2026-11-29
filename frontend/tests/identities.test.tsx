@@ -46,14 +46,14 @@ describe("Identities (ADR-0018)", () => {
     expect(await within(sug).findByText("ws-0311")).toBeVisible();
     await userEvent.click(within(sug).getByRole("button", { name: "Accept" }));
     const form = screen.getByRole("form", { name: "Add an alias" });
-    await userEvent.type(within(form).getByLabelText("Name as logged"), "jdoe");
-    await userEvent.type(within(form).getByLabelText("Person"), "jane.doe@example.com");
+    await userEvent.type(within(form).getByLabelText("Name as logged"), "dana2");
+    await userEvent.type(within(form).getByLabelText("Person"), "dana@example.com");
     await userEvent.click(within(form).getByRole("button", { name: "Add alias" }));
-    await userEvent.click(screen.getByRole("button", { name: "Remove alias jsmith" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove alias jdoe" }));
     expect(puts(spy, "/api/identities/aliases")).toEqual([
       { alias: "carol", person: "carol@example.com" },
-      { alias: "jdoe", person: "jane.doe@example.com" },
-      { alias: "jsmith", person: null },
+      { alias: "dana2", person: "dana@example.com" },
+      { alias: "jdoe", person: null },
     ]);
   });
 

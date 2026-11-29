@@ -36,7 +36,7 @@ afterEach(() => {
 
 describe("Rail: the current page's tabs (D268)", () => {
   it("covers every page with tabs", () => {
-    expect(TABBED.map((a) => a.id)).toEqual(["alerts", "logs", "ai", "agents", "health"]);
+    expect(TABBED.map((a) => a.id)).toEqual(["alerts", "logs", "m365", "ai", "health"]);
   });
 
   it.each(TABBED.map((a) => [a.label, a] as const))(
@@ -72,11 +72,11 @@ describe("Rail: the current page's tabs (D268)", () => {
   );
 
   it("opens a tab from the rail", async () => {
-    const nav = await rail("/ai/services", ADMIN);
+    const nav = await rail("/ai", ADMIN);
     const list = within(nav).getByRole("list", { name: "AI usage tabs" });
-    await userEvent.click(within(list).getByRole("link", { name: "People" }));
-    expect(window.location.pathname).toBe("/ai/people");
-    expect(within(list).getByRole("link", { name: "People" })).toHaveAttribute(
+    await userEvent.click(within(list).getByRole("link", { name: "Inventory" }));
+    expect(window.location.pathname).toBe("/ai/inventory");
+    expect(within(list).getByRole("link", { name: "Inventory" })).toHaveAttribute(
       "aria-current",
       "page",
     );
@@ -105,7 +105,7 @@ describe("Rail: the current page's tabs (D268)", () => {
 
 describe("Rail: one description per entry (D268)", () => {
   it("gives every entry a plain one-line description, never its name", async () => {
-    const nav = await rail("/ai/people", ADMIN);
+    const nav = await rail("/ai/inventory", ADMIN);
     const entries = [...nav.querySelectorAll<HTMLElement>("[data-rail-entry]")];
     expect(entries.map((e) => e.dataset.railEntry)).toEqual([
       "dashboard",
@@ -113,8 +113,8 @@ describe("Rail: one description per entry (D268)", () => {
       "logs",
       "ask",
       "people",
+      "m365",
       "ai",
-      "agents",
       "health",
       "settings",
     ]);
@@ -147,7 +147,7 @@ describe("Rail: the tooltip waits for the pointer, not the keyboard (D268)", () 
     link.parentElement!.querySelector<HTMLElement>('[role="tooltip"]')!;
 
   it("opens 150 ms after hover, off the rail, and closes at once on leave", async () => {
-    const nav = await rail("/ai/people", ADMIN);
+    const nav = await rail("/ai/inventory", ADMIN);
     const alerts = nav.querySelector<HTMLElement>('[data-rail-entry="alerts"]')!;
     // 8px off the rail's right edge, not the link's.
     vi.spyOn(nav.closest("#primary-nav")!, "getBoundingClientRect").mockReturnValue({
@@ -175,7 +175,7 @@ describe("Rail: the tooltip waits for the pointer, not the keyboard (D268)", () 
   });
 
   it("opens at once on keyboard focus and closes on blur", async () => {
-    const nav = await rail("/ai/people", ADMIN);
+    const nav = await rail("/ai/inventory", ADMIN);
     const dashboard = nav.querySelector<HTMLElement>('[data-rail-entry="dashboard"]')!;
     await userEvent.tab();
     while (document.activeElement !== dashboard) await userEvent.tab();

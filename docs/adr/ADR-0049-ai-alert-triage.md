@@ -66,7 +66,7 @@ Storage and retention: the pack is stored as **element IDs, per-element hashes, 
 - An element whose underlying data is past retention shows "Evidence aged out (retention)", and the verdict keeps that label from then on.
 - An element that rebuilds with a different hash (for example an administrator corrected an identity match, D107, or an aggregate recomputes differently) shows "Changed since triage". The verdict is not recomputed.
 
-The Triage button always builds and shows the pack. The verdict appears only when a provider is enabled (rule 1). No per-alert-type pivot profiles in Phase 1; admin-approved YAML triage profiles go to `docs/BACKLOG.md`.
+The Triage button always builds and shows the pack. The verdict appears only when a provider is enabled (rule 1). No per-alert-type pivot profiles in Phase 1; admin-approved YAML triage profiles go to `docs/proposals/BACKLOG.md`.
 
 **History bias rule.** Prior closures are context, not a verdict. When pivot 3 holds prior closures, the answer must say what is new this time (`whats_new`, from the first-seen flags) before it may suggest `likely_benign`; code enforces this (3.3).
 

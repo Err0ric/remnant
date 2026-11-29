@@ -1,4 +1,4 @@
-"""Owner 2026-10-31: the top search listed "robin" and her organization email as two
+"""Owner 2026-10-31: the top search listed "jordan" and her organization email as two
 people. Forms with one key merge, with the others listed; names on the same devices that
 read as one person are suggested, never merged without an administrator."""
 
@@ -8,28 +8,28 @@ from app.search.timeline import related
 
 
 def test_forms_of_one_person_are_one_row() -> None:
-    ident = IdentityMap(domains=["example.com"], aliases={"robin": "robin.okafor"})
+    ident = IdentityMap(domains=["example.com"], aliases={"jordan": "jordan.doe"})
     hits = [
-        Hit("user", "robin.okafor@example.com", "robin.okafor@example.com", 40, "2026-10-30"),
-        Hit("user", "ROBIN", "ROBIN", 5, "2026-10-31"),
-        Hit("user", "CORP\\robin.okafor", "CORP\\robin.okafor", 2, None),
-        Hit("user", "sam@example.com", "sam@example.com", 1, None),
+        Hit("user", "jordan.doe@example.com", "jordan.doe@example.com", 40, "2026-10-30"),
+        Hit("user", "JORDAN", "JORDAN", 5, "2026-10-31"),
+        Hit("user", "CORP\\jordan.doe", "CORP\\jordan.doe", 2, None),
+        Hit("user", "mallory@example.com", "mallory@example.com", 1, None),
         Hit("host", "ws-01", "ws-01", 3, None),
     ]
     out = merge_people(hits, ident)
     users = [h for h in out if h.kind == "user"]
-    assert [h.value for h in users] == ["robin.okafor@example.com", "sam@example.com"]
-    robin = users[0]
-    assert robin.aliases == ["CORP\\robin.okafor", "ROBIN"]
-    assert (robin.events, robin.last_seen) == (47, "2026-10-31")
+    assert [h.value for h in users] == ["jordan.doe@example.com", "mallory@example.com"]
+    jordan = users[0]
+    assert jordan.aliases == ["CORP\\jordan.doe", "JORDAN"]
+    assert (jordan.events, jordan.last_seen) == (47, "2026-10-31")
     assert [h.kind for h in out].count("host") == 1
 
 
 def test_likely_aliases() -> None:
-    assert related("robin.okafor", "robin")
-    assert related("robin", "robin.okafor@example.com")
-    assert related("robin.okafor", "rokafor")
-    assert not related("robin.okafor", "emma")
+    assert related("jordan.doe", "jordan")
+    assert related("jordan", "jordan.doe@example.com")
+    assert related("jordan.doe", "jdoe")
+    assert not related("jordan.doe", "heidi")
     assert not related("al.x", "al")  # too short to guess
 
 

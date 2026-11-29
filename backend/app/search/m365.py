@@ -18,6 +18,7 @@ from typing import Any, Protocol
 
 from app.ai import consents
 from app.core.timing import in_context
+from app.engine.admin_changes import ADMIN_CHANGE, MAIL_SECURITY, OP, admin_change_key
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.signin_classes import BLOCKED_CODE, CODE_SQL, INTERACTIVE_SQL
 from app.enrich.networks import Places
@@ -25,8 +26,6 @@ from app.search import drill, mail_rules
 from app.search.admin_changes import ADMIN_SQL
 from app.search.buckets import bucket_sql
 from app.search.dashboard import (
-    _CHANGE_KEY,
-    _CHANGE_KIND,
     _M365_AUDIT,
     BLOCKED,
     EXPIRED,
@@ -50,13 +49,14 @@ from app.search.dashboard import (
     trend_points,
     zone,
 )
+from app.search.identity import IdentityMap, page_map, people
 
 TOP = 5
 PARALLEL = 4  # Overview queries running at once
 TS = drill.TS
 SIGNIN = "template_id = 'm365_signin'"
 RISKY = f"{SIGNIN} AND severity_id >= 3"
-_OP = "lower(rtrim(trim(message), '.'))"
+_OP = OP
 _ACTIVITY = "template_id = 'm365_management_activity'"
 
 # The counts row: Exchange, DLP, SharePoint, and Copilot operations come only from the
@@ -152,14 +152,14 @@ GROUP BY ALL"""  # noqa: S608  # fixed SQL text
 # CHANGES_SQL's rows before the count: a change per kind, key, and operation.
 _CHANGE_FROM = f"""
 FROM (
-  SELECT source_id, ts, op, {_CHANGE_KEY} AS k, {_CHANGE_KIND} AS kind
+  SELECT source_id, ts, op, {admin_change_key("kind", "ts")} AS k, kind
   FROM (
-    SELECT source_id, {TS} AS ts, {_OP} AS op, raw, event_id, metadata_correlation_uid,
-           actor_user_name
+    SELECT source_id, {TS} AS ts, {_OP} AS op, event_id, metadata_correlation_uid,
+           actor_user_name, {ADMIN_CHANGE} AS kind
     FROM events WHERE {_M365_AUDIT}
   )
+  WHERE kind IS NOT NULL
 )
-WHERE kind IS NOT NULL
 GROUP BY source_id, k, op, kind"""  # noqa: S608  # fixed SQL text
 _CONSENT_FROM = f"""
 FROM events WHERE {consents.WHERE}
@@ -327,7 +327,8 @@ _APPS = f"""
 SELECT app, sum(n) AS n FROM f WHERE t >= $start
 GROUP BY 1 ORDER BY n DESC, app LIMIT {TOP}"""  # noqa: S608  # fixed SQL text
 _OUTSIDE = f"""
-SELECT ip_country(ip) AS country, sum(n) AS n, count(DISTINCT who) AS people
+SELECT ip_country(ip) AS country, sum(n) AS n,
+       list(DISTINCT who) FILTER (WHERE who IS NOT NULL) AS people
 FROM f
 WHERE outcome = 'ok' AND t >= $start AND NOT list_contains($approved, ip_country(ip))
 GROUP BY 1 ORDER BY n DESC, country LIMIT {TOP}"""  # noqa: S608  # fixed SQL text
@@ -371,10 +372,11 @@ SELECT ip, coalesce(sum(n) FILTER (WHERE t >= $start), 0),
        coalesce(sum(n) FILTER (WHERE t < $start), 0)
 FROM f WHERE outcome = 'ok' AND nullif(ip, '') IS NOT NULL
 GROUP BY 1 ORDER BY 2 + 3 DESC LIMIT {MAX_IPS}"""  # noqa: S608  # fixed SQL text
+# Per name: the card adds a person's names up (`dashboard.top_people`).
 _TOP_FAILING = f"""
 SELECT nullif(trim(who), '') AS who, sum(n) AS n, max(last_t) AS last FROM f
 WHERE outcome = 'failed' AND t >= $start AND nullif(trim(who), '') IS NOT NULL
-GROUP BY 1 ORDER BY n DESC, who LIMIT {TOP}"""  # noqa: S608  # fixed SQL text
+GROUP BY 1 ORDER BY n DESC, who LIMIT {MAX_IPS}"""  # noqa: S608  # fixed SQL text
 
 # Overview query -> (fact kind, body).
 QUERIES: dict[str, tuple[str, str]] = {
@@ -396,10 +398,41 @@ QUERIES: dict[str, tuple[str, str]] = {
 }
 
 
-OVERVIEW = [n for n in QUERIES if n not in ("failed_trend", "top_failing", "ok_by_ip")]
+OVERVIEW = [
+    *(n for n in QUERIES if n not in ("failed_trend", "top_failing", "ok_by_ip")),
+    "fed_overview",
+]
+
+
+# The kinds of fact each page counts: the Dashboard's Identity card counts sign-ins, admin
+# changes, consents, and inbox rules; Overview also counts its counts row's operations
+# (Copilot interactions among them).
+FED: dict[str, tuple[str, ...]] = {
+    "fed": ("signin_n", "change", "consent", "mailrule"),
+    "fed_overview": ("signin_n", "change", "consent", "mailrule", "activity"),
+}
+
+
+def _fed(rollup: bool, kinds: tuple[str, ...]) -> str:
+    """The sources with a fact of one of `kinds`: only these say when a page's numbers can
+    be compared (`dashboard._history`), as Attacks and access takes only the sources of its
+    failures. A source of Copilot interactions alone feeds no Identity number."""
+    ctes = ",\n".join(f"f_{k} AS (\n{facts(k, rollup)}\n)" for k in kinds)
+    picks = "\nUNION\n".join(
+        f"SELECT source_id FROM f_{k}"  # noqa: S608  # fixed SQL text
+        for k in kinds
+    )
+    return f"WITH {ctes}\n{picks}"
+
+
+def fed_sources(rows: list[list[Any]]) -> set[str]:
+    """A `fed` query's answer as source ids."""
+    return {str(r[0]) for r in rows}
 
 
 def query(name: str, rollup: bool) -> str:
+    if name in FED:
+        return _fed(rollup, FED[name])
     kind, body = QUERIES[name]
     return _with(kind, body, rollup)
 
@@ -480,6 +513,7 @@ class M365:
     risky: Kpi | None = None
     consents: Kpi | None = None  # extra: blocked attempts
     admin_changes: Kpi | None = None
+    mail_security: Kpi | None = None  # Exchange admin cmdlets, a kind of admin change
     counts: list[Count] = field(default_factory=list)
     outcome: Outcome | None = None
     reasons: list[Row] = field(default_factory=list)
@@ -563,9 +597,13 @@ def overview(
     now: datetime,
     rollup: Covers | None = None,
     tz: str = "UTC",
+    ident: IdentityMap | None = None,
+    role: str | None = None,
 ) -> M365:
     """With `rollup`, closed days come from the Microsoft 365 rollup where it has them and
-    the rest from events (ADR-0041)."""
+    the rest from events (ADR-0041). People are counted by Identities key over `ident` as
+    the caller's `role` may use it (`identity.page_map`)."""
+    ident = ident or IdentityMap()
     start, before, _ = bounds(window, now, tz)
     m365 = source_ids([s for s in sources if allowed is None or s[0] in set(allowed)])
     approved = tuple(sorted(c.upper() for c in places.approved_countries))
@@ -590,7 +628,7 @@ def overview(
     run, r = fact_run(base, m365, rollup)
     got = run_facts(run, m365, [n for n in OVERVIEW if n != "outside" or approved], r)
     first = {str(s): t for s, at in got["first"] if (t := _utc(at)) is not None}
-    out.history = _history(first, m365, start, before)
+    out.history = _history(first, fed_sources(got["fed_overview"]), start, before)
 
     total, total_b, failed, failed_b, risky, risky_b, apart, blocked, blocked_b, other = (
         got["signins"] or [[0] * 10]
@@ -611,6 +649,7 @@ def overview(
     if approved:
         where = outside_where(["m365_signin"], approved)
         rows = got["outside"]
+        seen = page_map(ident, role, (w for r in rows for w in r[2] or []))
         now_n = sum(int(r[1]) for r in rows)
         out.outside = Kpi(now_n, None, drill=drill.events(where, SIGNIN_COLUMNS))
         out.outside_top = [
@@ -618,7 +657,7 @@ def overview(
                 str(c),
                 int(n),
                 kind="country",
-                detail=str(p),
+                detail=str(len(people(p or [], seen))),
                 drill=drill.events(
                     f"{where}\n  AND ip_country(src_endpoint_ip) = {drill.lit(str(c))}",
                     SIGNIN_COLUMNS,
@@ -635,8 +674,13 @@ def overview(
         extra_drill=consents.drill_sql(blocked=True),
     )
     changes = {str(k): (int(a), int(b)) for k, a, b in got["changes"]}
-    role, ca = changes.get("role", (0, 0)), changes.get("ca", (0, 0))
-    out.admin_changes = Kpi(role[0] + ca[0], role[1] + ca[1], drill=_admin_drill())
+    out.admin_changes = Kpi(
+        sum(a for a, _ in changes.values()),
+        sum(b for _, b in changes.values()),
+        drill=changes_drill(),
+    )
+    mail = changes.get(MAIL_SECURITY, (0, 0))
+    out.mail_security = Kpi(*mail, drill=changes_drill(MAIL_SECURITY))
     c = (got["counts"] or [[0] * (2 * len(COUNTS))])[0]
     out.counts = [
         Count(
@@ -722,11 +766,6 @@ def overview(
     settle(out, start, before, now, window, tz)
     out.read = sorted(run.read)
     return out
-
-
-def _admin_drill() -> str:
-    """Role grants and Conditional Access edits, one row per change (D122)."""
-    return changes_drill("role").replace("WHERE kind = 'role'", "WHERE kind IN ('role', 'ca')")
 
 
 def to_dict(m: Any) -> dict[str, Any]:

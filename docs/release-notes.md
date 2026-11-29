@@ -4,6 +4,585 @@
 
 <!-- unreleased:start -->
 
+<!-- unreleased:end -->
+
+## v0.4.0 (2026-11-28)
+
+### What you will notice
+
+**Look and navigation**
+- **A new look.** New colors and typeface on every page, calmer badges (only Critical and High are filled), and every dropdown follows the light and dark theme.
+- **A shorter left menu.** It lists the open page's tabs, explains each entry on hover, and keeps your Pinned saved searches and dashboards (up to five) and the people, hosts, and addresses you opened Recently.
+- **Times and names read the same everywhere.** Times show in your time zone with UTC on hover, and long names are cut in the middle with the whole value on hover.
+- **Old links keep working.** Bookmarks open the page that now holds their content, and a mistyped address says "Page not found".
+
+**Dashboard**
+- **One list of what needs you.** Sources that stopped or lost their parser come first, then High alerts, other alerts, and AI services waiting for review, with one row of key numbers under it.
+- **Numbers that count what they say.** Detections counts each matched event once, Failed sign-ins counts real failures only (not expired sessions or sign-in prompts the person then completed), and "alice" and "alice@example.com" are counted as one person once Identities links them.
+- **Nothing jumps while it loads.** Every section shows in its final place with grey placeholders until its numbers arrive.
+- **Clear comparisons.** A section without enough earlier data says "No comparison yet" and the date comparisons start, and every number has an (i) that says how it is counted.
+
+**AI usage**
+- **Two tabs, Activity and Inventory.** Agents is now part of AI usage. Activity lists Claude Code sessions, each person's hourly use of each AI service, Microsoft 365 Copilot conversations, and browser sessions in one table.
+- **A DNS lookup counts once,** per client, name, and second, from whichever kind of line the DNS server logs, so servers that log answers or forward no longer count a lookup two to four times. The Dashboard's AI Watch and AI usage show the same numbers. After the update, a note says the AI numbers are being recalculated until the corrected daily summary is in place.
+- **A score on every row** from plain flags (Not approved, Unreviewed, New MCP server, First seen, Volume outlier, After hours); hover a score to see why. Working hours are set in Settings > AI watch.
+- **Review in the Inventory.** It opens on what waits for review, lists Claude accounts with their tier, and shows the same "to review" number as the header and the left menu.
+- **A clearer agent session.** A session opens beside the list with its numbers at the top, a colored timeline of its steps, and every step in order or by turn.
+
+**Browser extension**
+- **AI website use seen from the browser.** A Chrome and Edge extension, installed by browser policy from this server, records visits to the AI websites in the catalog: time on the site, how many prompts and uploads, and paste sizes.
+- **Never the content.** It never records what was typed or pasted, file contents, page titles, or any other website.
+- **Browser sessions on AI usage > Activity,** with the same flags and score as other rows; the charts above still count each visit once.
+- **Settings > Browser extension** (administrators) gives the values to copy into Group Policy or Intune and creates and revokes one token per device. Nothing changes until an administrator deploys it.
+
+**Microsoft 365**
+- **Back in the left menu** under Investigate, with Sign-ins, Mail, and Admin tabs.
+- **Copilot conversations** on AI usage and the Dashboard, read through the Microsoft 365 connector as metadata only (never prompt or answer text), with Microsoft's jailbreak and cross-prompt injection flags shown.
+- **Admin changes in plain words.** Expanding an Entra or Exchange admin change says who changed what and when, each setting's old and new value, and warnings for known weak patterns.
+- **A Mail security changes tile,** and Admin changes now also counts role removals, admin password resets, app credential changes, and domain changes.
+- **Sign-ins by outcome** (Real failures, Interrupted, Expired, Other, All) on the Sign-ins tab and on person, host, and address pages.
+
+**Investigate and People & devices**
+- **A person's page is one scrolling page** with activity per day, Microsoft 365 sign-ins, mail and admin rows, AI use, and what the person did.
+- **Address pages say who had the address,** what it looked up, how it signed in, and which AI services it reached; typing an address in the top bar opens its page.
+- **Better matches.** An address is matched to the machine that held it at the time, a machine names its person when sign-ins show one, and Proxmox guests are named by address, MAC, or a unique name.
+- **Sprayed usernames apart.** Names only ever tried in failed sign-ins (root, ubuntu, and the like) move to a Targeted usernames tab.
+- **Machine and service accounts are not people.** `DC01$`, SYSTEM, ANONYMOUS LOGON, `svc` accounts, and role names such as administrator leave the Users list and its count; a new Accounts filter on the Users tab lists them. On AI usage and the Dashboard, use recorded under such an account counts for the person who had its address, or for its machine.
+- **Loopback is not an address.** `127.0.0.1` and `::1` from logons on the machine itself are no longer listed under IP addresses, on a person's page, or as AI devices.
+
+**Logs and Ask AI**
+- **Search is now Logs,** with Filters, SQL, a Library of ready-made queries, and Saved searches; Ask AI is its own page. Time is five choices everywhere: 1 hour, 24 hours, 7 days, 30 days, or Custom.
+- **Easier results.** Previous, Next, and Rows per page sit beside the count, Copy copies the raw event exactly, and an arrow shows when a wide table has more columns.
+- **Ask AI answers sooner.** Questions that match a library query answer in seconds without the AI model, a bare address answers at once with a link to its page, and the table shows before the summary.
+- **No more "Can't reach the server"** when a slow model sits behind a proxy, and an administrator can set Ask's time limit in Settings > AI providers.
+
+**Alerts**
+- **Queue, Rules, Schedules, and Handling.** Open, Closed, and Muted are a filter, and the new Handling tab shows time to close, overdue alerts, and alerts opened against closed per day.
+- **Simpler closing.** Close as Expected, Approved, False positive, or Resolved, several at once, or mute similar alerts for 7 or 30 days.
+- **Fewer, grouped alerts,** one per agent, rule, and day, with repeats added to the open one.
+- **New detections:** an MCP call followed by failures, a Claude Code session over 2 million tokens, contact with a paste site, four Copilot cases (jailbreak, cross-prompt injection, a sensitivity-labeled file, an unapproved connector), and alerts sent by your other security tools.
+- **SigmaHQ rules in one click.** An administrator can import the SigmaHQ core rules (they start off), and Recommended rules lists the ones that fit your sources.
+- **"Detection stopped" messages** tell your alert targets when a source, connector, check, or schedule stops on its own, and when it runs again.
+
+**Health and Settings**
+- **Health has three tabs** (Sources, Collectors, Delivery) and uses the same status words as Settings > Sources and the Dashboard ("Flowing", "Idle", "Quiet 5 d").
+- **Quiet is normal.** A source that sends only while people work, such as Claude Code, can be marked so a quiet evening reads "Idle", not a problem.
+- **Nothing lost or doubled.** Rotated log files keep their last lines, two sources reading one file store it once (one says "Read by"), and a source whose parser is missing keeps its events so they can be parsed again later.
+- **Daily backups by the server** at 02:15, keeping 14: administrators set them on Settings > About and licenses and see the last run, with page speed, on Settings > System.
+- **New sources and helpers:** a Proxmox VE guest inventory, a Claude plugins page that says why a token was refused and sends a test record, and whether a local model runs on GPU or CPU.
+
+**Firewall, DNS, and collector logs**
+- **A guide to getting more data in.** `docs/sources/README.md` gives the setup for Palo Alto firewalls, Windows events, DNS servers, and Linux sign-ins: the setting on the device, the source to add, the pages it shows up on, and how to check on Health that it arrives. Palo Alto firewalls that send through rsyslog should use the IETF syslog format; the guide says why.
+- **Lines collected by rsyslog show their own fields.** New lines from DNS servers, sshd, sudo, and the other programs a template is chosen for by name are parsed by that template, where a collector set up from the rsyslog guide had them stored as message text only.
+- **New Palo Alto URL Filtering records name the website.** For records received after the update, Logs, the top bar lookup, and the summaries on address, device, and person pages show the website reached instead of the firewall or an address. AI usage numbers do not change.
+- **Palo Alto traffic: every new denied session is low severity,** also sessions dropped with an ICMP reply or reset, which showed the syslog line's level (usually informational). Records already stored keep the severity they have.
+- **Automatic reads NXLog, Snare, and Vault files.** A source set to Automatic that reads Windows events NXLog wrote to a file as JSON, Snare's file output, or Vault's audit file now parses new lines with their own parser (user, address, event), where they kept only their text.
+- **Windows Kerberos sign-ins count for the machine's IPv4 address.** A domain controller that also listens on IPv6 writes the client as `::ffff:10.0.0.5`; new sign-ins are stored as `10.0.0.5`, so the person shows behind that address on firewall, DNS, and AI rows. Snare also reads the address of a logon with explicit credentials and whole built-in account names.
+- **Windows DNS and Unbound.** Answers for your own domain's names parse instead of failing, a forwarder no longer appears as a machine using an AI service, and Unbound servers that tag their lines show the name and client of each query.
+
+**Who sees what**
+- **View people in AI usage** is a new per-user permission. Without it, AI pages, AI Watch alerts, People & devices, and the audit log show the machine or "a person" in place of names; counts stay the same.
+- **Auditors** review without SQL, Ask AI, or running saved searches, unless an administrator allows it.
+- **Alert messages carry no names.** AI Watch messages to Teams, Slack, email, or webhooks hold only the kind, severity, count, and a link.
+- **Sign-in is always required,** also on the server itself.
+
+**Speed**
+- **Person, address, and host pages** open in about a second instead of several.
+- **Logs** searches over long ranges return about twice as fast, and the Fields panel no longer times out.
+- **People & devices, AI usage, the Dashboard, and Alerts** open faster on large installs, with no pause at midnight UTC and no slowdown while Claude Code is in use.
+
+### Before you upgrade
+
+- **Take a snapshot first.** Upgrading from v0.3.0 runs the v0.3.0 update script, which does not record a version to roll back to, so the one-command rollback is not available for this update (see Rolling back). Take a VM or container snapshot if your platform supports it.
+- **File integrity checks (AIDE).** This update is run by the v0.3.0 update script, which writes its own older rules (without the spool and nightly backup files) and is the one whose check runs. 1) Update: `sudo sh /opt/remnant/scripts/update-systemd.sh --aide`. Its check can stop on the spool folder: review its list, and if it shows only the spool, run it again with `--aide-accept`. 2) After the update, write the new rules from the v0.4.0 script: `sudo sh -c 'sh /opt/remnant/scripts/update-systemd.sh --print-aide-rules > /etc/aide/aide.conf.d/90_aide_remnant'`. 3) Re-baseline once: `sudo sh /opt/remnant/scripts/update-systemd.sh --aide-accept` (nothing to update, so it only re-baselines). Keep any rules file you added yourself for backups until step 2 is done; after it, that file can be deleted. From then on the rules skip the spool and nightly backups.
+- **Database.** The update applies 29 database changes automatically at the first start. They only add tables and columns.
+- **Installs that opened without a sign-in page** now show the setup page. Run `app-admin setup-link` on the server (or read the link from the server log), open it, and create the administrator; ingest, schedules, and alerts keep running meanwhile, and saved searches, schedules, and dashboards move to that account.
+- **Grant View people in AI usage.** Every existing analyst and auditor starts without it and stops seeing names on AI pages, AI Watch alerts, and People & devices. Turn it on per person on the Users page for those who need names.
+- **Auditors lose SQL** (Logs, exports of results, running saved searches, Ask AI, the command line `query`, and the MCP server). To keep it, turn on Let Auditors run SQL in Settings > Users and access.
+- **Check saved searches.** A search that names `$id_...`, `{{id_org}}`, `{{id_from}}`, or `{{id_to}}` stops running: rewrite it with `{{person:<column>}}`. Searches using `json_serialize_sql`, `json_execute_serialized_sql`, `parquet_kv_metadata` or another `parquet_*` function, or `load_aws_credentials` fail with "Function not allowed". A parameter named `org_domains` must be renamed. Copies of library queries saved before the update keep their own SQL and show as updated in Library.
+- **Ask AI runs its query right away** and shows the rows. To keep click-to-run, set `ask.auto_run: false` in `config/app.yaml`. Ask's time limit stays 90 seconds (`ask.model_timeout_s`) until an administrator changes it in Settings > AI providers; CPU-only local models may need 240 seconds or more.
+- **Backups turn on by themselves.** The first runs at the next 02:15 after the update, never at once, and 14 are kept in the data folder's `backups/`. Check the disk space, set `APP__BACKUP__DIR` to keep them elsewhere, or turn them off or change the time and count on Settings > About and licenses; Settings > System shows the last run. Hand-made backups are never deleted.
+- **Download the Claude hooks plugin again** from Settings > Claude plugins and reinstall it to get version 2.2.0 with its one-step installer and doctor check. Plugins already installed keep sending until their token is revoked.
+- **Claude Code sources.** Mark existing ones Quiet is normal for 7 days on Settings > Sources (new ones start that way). At the first start the server turns off the 1-hour quiet alert on OpenTelemetry sources that still have it exactly as added; turn it back on for a collector that sends all the time.
+- **Log rotation.** If a logrotate rule uses `copytruncate`, change it to `create` (`docs/ingest/README.md`, "Rotating log files"). At the first start the server moves its read positions to a new table; a folder that is not mounted yet keeps its old position for up to 7 days. Do not delete and re-add a source to change its file pattern: a re-added source reads its files from the start.
+- **Two sources on one file.** One now stops storing it and says "Read by" with the other's name; remove the extra source. Lines already stored twice stay until retention removes them.
+- **Alerts change at the first start.** AI Watch alerts are rewritten to store codes in place of names (after a copy of the settings database in `backups/meta-before-alert-rewrite-<time>.sqlite`), duplicate agent alerts are merged into the oldest, open alerts that current rules no longer raise close as "Superseded by rule change", source gap alerts without a severity become Medium, and idle Claude hooks machines no longer raise alerts. Open AI Watch alerts take their new counts, time range, and device order at the next hourly review.
+- **Some numbers change.** Failed sign-ins drops to real failures, also for stored events, and the Microsoft 365 page and Dashboard rebuild their daily summaries once, so their first loads can be slower. The Detections headline is lower, some people counts go down (one person per name), Admin changes can be higher, failed-only usernames move to Targeted usernames, Windows DNS lookups of AI services count from new days on, and Microsoft Copilot can add one item to review. Users on People & devices and some AI people counts go down (machine, service, and built-in accounts are not people), and "devices not matched to a person" can go up by the same accounts; AI usage counts for DNS sources go down to one per lookup (about half for a server that logs queries and answers, about a quarter for a forwarding Windows DNS server). To count a personal Claude account as its owner's, link it in Identities.
+- **AI numbers are recalculated in the background.** The daily AI summary is built again with the new DNS rule, up to 60 source days at each hourly maintenance run, and swapped in at once when every day is built (about 3 hours on a 30-day install of 10 million events). Until then AI usage and the Dashboard keep the earlier counts for days before today, load as fast as before, and say "AI numbers are being recalculated after the update." Settings > System > Page rollups shows how many days are left. Nothing to do.
+- **Copilot records** count only when they come through the Microsoft 365 connector; Copilot lines read from a file or syslog no longer show on AI usage. Copilot records stored before the update lack the new details, so conversations and Copilot alerts start from the update.
+- **New AI detections are on** with their defaults (MCP failures, the token limit, the paste-site list) and only show on Alerts. The sensitivity-labeled file alert stays quiet until you choose labels, and the allowed connector list starts with Copilot's web search only (Settings > AI watch). Working hours start at Monday to Friday, 08:00 to 18:00.
+- **New settings with defaults** (change them only if needed, then restart): overdue days for alerts under `alerts:` (1 day Critical, 3 High, 7 Medium, 30 Low), `agents.learning_days` (14), `agents.blocked_burst` (10), `agents.session_idle_minutes` (2 hours), `agents.queue_stuck_days` (3), and `m365.signin_classes`. Messages for alerts sent by other security tools stay off until an administrator turns them on for the source.
+- **Alert messages.** AI Watch messages to Teams, Slack, email, and webhooks no longer list names or items. Anyone who relied on that text reads the alert in the app.
+- **Scripts and audit reviews.** An analyst's or auditor's token now gets no backup or page summary state from `/api/health-checks` (use an administrator's token), API times sent without a zone are read as UTC, the app's own lists are audited as `query.view` instead of `query.run`, and the audit log gets one entry per Dashboard visit.
+- **Watched devices listed by a short name.** On Health, a device listed as `mail` is no longer kept healthy by someone opening `mail.example.com`: a destination name now counts by its whole name only. If a watched device shows as silent after the update that was healthy before, edit it and give its full host name or its address.
+- **Parser updates apply to new records.** The Palo Alto traffic and threat parsers (both 1.2.0), the Windows parsers (NXLog, EVTX, and Snare 1.2.0, Winlogbeat 1.1.0), the Unbound, Windows DNS, and Vault parsers (1.1.0), and the rsyslog fix change records received after the update; records already stored are not parsed again. For 30 days, Sources shows administrators each parser update and names any saved search that filters on severity, on the destination host, on a source or destination address, or (for Snare) on the user name, to check before comparing with earlier days. A saved search or rule that looks for `::ffff:` in the source address of Windows events finds no new records: search for the IPv4 address. On Snare sources, a saved search or rule for the users ANONYMOUS, LOCAL, NETWORK, or Account finds no new records either: search for the whole account name (ANONYMOUS LOGON, LOCAL SERVICE, NETWORK SERVICE). A Windows DNS forwarder already listed on AI usage leaves it once the AI numbers are recalculated (today at once, earlier days at the swap), on a server that logs queries and answers; on a server that logs answers only, it stays until its records age out. On address, device, and person summaries the Hosts number rises for addresses that browse through the firewall.
+- **Templates of your own with an optional syslog header.** Automatic now tries such a template (with a match pattern) on lines without a header too, before the shipped ones, as it already did on lines with one. If an Automatic source that reads files starts naming it under "Parsed by" where you do not want it, make its match pattern stricter.
+- **Templates of your own behind rsyslog.** A pattern written to match the extra space rsyslog put before the message (it starts with a space, or with `\s+`) no longer matches: start it with `\s*`, which matches before and after this update. The shipped templates need no change.
+- **The browser extension** does nothing until you deploy it: follow `docs/install/browser-extension.md` (one token per device, force-install by Group Policy or Intune, private windows off).
+
+### Rolling back
+
+- **systemd install.** `sudo sh /opt/remnant/scripts/update-systemd.sh --rollback` (add `--aide` with AIDE) goes back one update only, and refuses with nothing changed when no previous version is recorded or files in `/opt/remnant` were edited by hand. Because the update from v0.3.0 runs the old script, it reports "No previous version is recorded" for this update: restore your snapshot, or go back by hand with the steps in `docs/install/team-vm.md` ("Updating" and "Rolling back"), using `git checkout --detach <v0.3.0 commit>` in place of `git pull --ff-only`. To find that commit, run `git -C /opt/remnant reflog -n 5`: it is the commit on the line just below `merge refs/remotes/origin/main: Fast-forward` (the v0.3.0 script moves the checkout with a fast-forward merge). From v0.4.0 on, every update records its rollback target.
+- **Docker Compose.** Check out the version before the update and rebuild: `cd /opt/remnant`, `git reflog -n 5`, `git checkout --detach <commit>`, then `GIT_COMMIT=$(git rev-parse HEAD) docker compose up -d --build --force-recreate app` (`docs/install/team-vm.md`, Docker Compose). `git checkout main` and the update command roll forward.
+- **Single user from source.** Check out the earlier commit and run the build commands again (`docs/install/single-user.md`, Updating and rolling back).
+- **Before going back,** remove from `config/app.yaml` every section this version added that you set (`agents:`, `alerts:`, `ask:`, `backup:`, `browser:`, `m365:`, `sources:`), and from the environment every `APP__AGENTS__`, `APP__ALERTS__`, `APP__ASK__`, `APP__BACKUP__`, `APP__BROWSER__`, `APP__M365__`, and `APP__SOURCES__` variable: v0.3.0 refuses to start with settings it does not know (this includes `ask.auto_run: false` and `APP__BACKUP__DIR` from Before you upgrade). Remove `empty:` from your own query packs and `emits:` and `alert:` lines from your own templates, and pick another parser for a source that uses "CEF security alerts". For v0.3.0 also remove Proxmox VE and Browser extension sources first: v0.3.0 stops ingest for every source when it meets a kind it does not know.
+- **AI Watch alerts keep their codes.** After going back, the older version shows codes such as `{p:3f2a9c0b1d4e5f60}` in place of names and its person mutes stop matching. Copy `scripts/restore_alert_text.py` out before rolling back and run it afterwards, as the note "A script that turns AI watch alert codes back into names" describes.
+- **What a rollback does not undo.** It changes the code only (`docs/install/team-vm.md`, "What rolling back does to your data"): the database changes stay and are ignored by the older version, events stay searchable, closed and merged alerts stay closed, files moved to `data/quarantine/` stay there, and scheduled backup files stay. A backup made on v0.4.0 is refused by the older version's restore. Two sources that share one file both store it again, so its lines are counted twice.
+- **Browser extension.** Remove it from the force-install list in Group Policy or Intune (browsers uninstall it at their next policy refresh), revoke its device tokens, and set private windows back to Not configured (`docs/install/browser-extension.md`, Rolling back). An older server stops serving its updates, so installed copies keep the version they have.
+
+### All changes since v0.3.0
+
+Each note below as it was written when its change was merged, newest first; pointers to the development backlog were updated on 2026-11-28, when it stopped being published.
+
+### For developers: examples use the documentation names (2026-11-28)
+
+- People named in examples, tests, and test fixtures now use the names set aside for documentation (alice, bob, carol, dave, erin, frank, grace, heidi, ivan, judy, mallory, ana, dana, jordan, j.doe), and forms built from them where a test needs a login, an alias, or a short name (`jdoe`, `a.doe`, `dana2`, `jd`, Jordan Doe).
+- The Ask accuracy test data and its questions name jordan (`jordan.doe@example.com`) and heidi, and so do the two Ask prompt versions that are only used in those tests (`ask.v5`, `ask.v6`). The prompt the app uses is unchanged.
+- The decision log, two design records, and one older release note use the same names in their examples.
+- Settings > Identities: the example under Aliases, and the hints in its two fields, read `jdoe` and `jordan.doe@example.com`.
+- What you will notice: the example on Settings > Identities names jordan.
+- What changes for existing installs: nothing.
+
+### For developers: the backlog is no longer published, and the docs compare with no named product (2026-11-28)
+
+- The ranked backlog of planned work is no longer published. Pointers to it in the published pages are updated, and three earlier notes that named it now say "the development backlog (not published)" or "(planned)".
+- The design direction, the spec's non-goals and its decision rows D24 and D35, and the decision records on simple search (ADR-0009) and investigation (ADR-0016) describe what they compare with in general words ("established security consoles", "Lucene-style syntax") instead of naming commercial products. The query languages Ask accepts (Kusto KQL and SPL) are still named.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### A DNS lookup counts once (2026-11-27)
+
+- AI usage counted every DNS record as one use. A DNS server that logs queries and answers writes two records per lookup, and a forwarding Windows DNS server four (the client's question, its own question to the forwarder, the forwarder's answer, and its answer to the client), so their lookups were counted two or four times, the forwarder's part with no machine.
+- Now a lookup is one per client, queried name, and second, read from whichever kind of line the source logs: its queries from clients when it logged any that day, or its answers when it logs only answers (Unbound with only `log-replies`). A server's own question to a forwarder never counts. A record that names who asked by host name, with no address, is a query too, not the server's own.
+- Questions in the same second count once: the same name asked twice, or an A and an AAAA question for one name (two BIND or PowerDNS lines, four Unbound lines). So BIND, PowerDNS, and Sysmon DNS counts (event 22, the machine's own record of a lookup) can go down too, by up to half where clients ask A and AAAA together.
+- The same rule counts DNS on AI usage, the Dashboard's AI Watch tiles, AI watch alerts, the AI flow graph, the address page's **Names looked up**, and the library's DNS queries (Addresses: Names one address looked up; DNS and AI services 1.1.1), so the Dashboard and AI usage show the same numbers. A count's link to Logs, and Show events on a library row, open the records the count was read from: the counted kind of line only, so two records in one second can open for one lookup. Logs and Search show every DNS record; Ask counts DNS records when it writes its own SQL, and counts lookups when it answers from these library queries.
+- Known limits: two sources that log the same lookup (a Windows DNS server forwarding to an Unbound server that is also a source, or Sysmon on the client beside the server's log) still count it once in each. A Windows DNS log of answers only (Response ticked alone) knows no client address, so its lookups are counted per name and second with the DNS server as the machine (and named in AI watch alerts): two clients asking one name in one second are one, and a forwarded lookup whose two answers fall in different seconds is two. Which kind of line counts is decided over the rows a page reads, so a range that starts or ends inside a day decides on that part of it.
+- What you will notice: AI usage counts for DNS sources go down, to one per lookup, and the Dashboard's AI Watch numbers agree with AI usage. For a while after the update, AI usage and the Dashboard's AI Watch say "AI numbers are being recalculated after the update. Until that finishes, days before today show the old counts.", and Settings > System > Page rollups says how many days are left to recalculate.
+- What changes for existing installs: nothing to do. AI usage counts for DNS sources go down for the days in view: to about half for a server that logs queries and answers (Unbound, Windows DNS), to about a quarter for a forwarding Windows DNS server, and lower again where clients ask several questions for one name in the same second; a source that logs only answers keeps about one per lookup; records stay as they were stored. The daily AI summary is built again in the background, out of the pages' sight, up to 60 source days at each hourly maintenance run, and swapped in at once when every day is built. Until then the pages keep reading the summary from before the update, so they load as fast as before and say so; meanwhile earlier days show the old counts and today shows the new ones, so the two do not add up the same way until the swap. A day that gets late events, and a day that closes, is built by the new rule at once. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`); the older version then rebuilds the summary once with its own counts, reading events meanwhile.
+
+### Loopback addresses are no longer listed as addresses (2026-11-27)
+
+- A logon on the machine itself (a Windows sign-in at the console, a service starting) records `127.0.0.1` or `::1` as where it came from. These were listed under IP addresses on People & devices and under Addresses on a person's page. They name no place, so they are now left out of those lists and their counts, as are `0.0.0.0` and `-`.
+- An address count on a person's or a host's page leaves them out too, so it agrees with the list.
+- On AI usage and the AI Watch tiles, use that a log records only as coming from one of these values no longer appears as a device named `127.0.0.1`.
+- Not changed: Logs and search results still show every event with its address, and the address page for `127.0.0.1` still opens when you search for it.
+- What you will notice: on installs that collect Windows sign-ins, `127.0.0.1` and `::1` no longer appear under IP addresses or a person's Addresses, and those counts can be lower by one or two.
+- What changes for existing installs: nothing to do. No stored record changes; the lists and counts change for every day in view as soon as the update is installed. To go back, see Rolling back in `docs/install/team-vm.md` (`update-systemd.sh --rollback`).
+
+### For developers: one example name follows the documentation names (2026-11-27)
+
+- A made-up first-and-last name used as the example for "names that read as the same person" (in three code comments, two test files, and one earlier release note) is now one of the documentation names the project allows, as `CLAUDE.md` section 6 asks. Found by the check before the v0.4.0 publish; the name was at `example.com` and named no one.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### Machine and service accounts are no longer counted as people (2026-11-27)
+
+- People & devices listed `DC01$`, SYSTEM, ANONYMOUS LOGON, and service accounts among its Users whenever they had a successful sign-in, which they have on every Windows machine. They are not people, so they are no longer in the Users list or its count. The Users tab has a new filter, **Accounts**, with two choices: People (the default) and Machine and service accounts, which lists them ranked the same way, with their count. A row opens the same page as before.
+- An account is left out when its name, without its `DOMAIN\` prefix and without its `@domain` (so `WS01$@CORP.EXAMPLE` and `admin@example.com` too), ends in `$` (a machine account), starts with `svc`, or is a built-in or role name: system, anonymous logon, local service, network service, administrator, admin, root, guest, and a few more. An administrator who signs in as Administrator and is linked to their own name in Identities stays one person with both names.
+- On the Dashboard's AI Watch tiles, AI usage, the Inventory, and the AI flow on People & devices, use that a firewall or proxy recorded under such an account is read as use with no name: it belongs to the person who had its address at the time, or counts for its machine ("devices not matched to a person"). On these pages a link in Identities from such a name to a person is not read; People & devices reads it. The numbers and their Logs queries agree, for days already summarized too. An account's own page lists no AI services: that use is shown for its machine.
+- People & devices reads the busiest 1,000 names per load. People and accounts are now cut apart, so the machine accounts of a large domain cannot push people out of the list.
+- A service account's logon from an address no longer makes that account "the person" behind the address.
+- Not changed: the page of one host or one address still lists every name that signed in there, and so do the lists of names tried in sign-ins (Targeted usernames, Top failing users, users involved in detections). On the AI pages, the owners of agents and MCP servers (the operating system account that ran the tool, `root` included) and the accounts of Microsoft 365 Copilot conversations are counted as before. Names like root and administrator are what an attacker tries, so they stay visible there.
+- What you will notice: fewer rows under Users on People & devices and a lower Users count on installs that collect Windows sign-ins, and a new Accounts filter on that tab. People counts on AI usage can go down and "devices not matched to a person" up by the same accounts.
+- What changes for existing installs: nothing to do. Logs gains one function, `person_name(name)`, which gives a name back when it is a person's and nothing otherwise. No stored record changes; the counts change for every day in view as soon as the update is installed. To go back, see Rolling back in `docs/install/team-vm.md` (`update-systemd.sh --rollback`).
+
+### For developers: the merge queue stops a release fold that another note overtook (2026-11-27)
+
+- A release fold is a PR that moves the Unreleased notes under a version heading and removes their files. When another PR's note merged first, the queue took main's release notes page for the conflict and built the Unreleased section again from the note files, so the moved notes ended up on neither side. The queue now stops such a PR at the rebase, before it changes anything, and says to redo the fold on the current main.
+- A PR that only adds a note, as nearly every PR does, is rebased as before.
+- What you will notice: nothing visible. Development tooling only; nothing in the app or in an install changes.
+- What changes for existing installs: nothing.
+
+### Windows templates checked at volume: Kerberos sign-ins count for the IPv4 address (2026-11-27)
+
+- The Windows parsers (NXLog, Winlogbeat, Snare, and EVTX files) were checked with 100,000 synthetic events each in the mix a domain controller writes: logons of people, machine accounts, services, and the anonymous logon; Kerberos tickets; special privileges; process starts; the filtering platform; System, Sysmon, and PowerShell events; whole rendered messages; addresses as Windows writes them (`-`, `::1`, `::ffff:10.0.0.5`, IPv6); and each collector's forms (NXLog as a file and behind BSD, IETF, relayed, and rsyslog-collector headers; Winlogbeat 7 and 8; Snare over syslog and as a file). Every line parses.
+- A domain controller that also listens on IPv6 writes an IPv4 client in Kerberos events (4768, 4769, 4771) as `::ffff:10.0.0.5`. The parsers stored it like that, so those sign-ins belonged to an address no other source uses: they named nobody behind `10.0.0.5` on firewall, DNS, and AI rows, were missing from that address's page, and listed a second address in People & devices. All four parsers now store `10.0.0.5` (`windows_nxlog_json`, `windows_winlogbeat`, `windows_evtx`, `windows_snare`). The original line keeps what Windows wrote.
+- Snare, three more fixes: a logon with explicit credentials (4648) now has its client address; a failed logon that names no account stores no user, where it stored the word "Account" (which then showed as a targeted username); and the built-in accounts Windows writes as two words (ANONYMOUS LOGON, LOCAL SERVICE, NETWORK SERVICE) are stored whole, where they were users called ANONYMOUS, LOCAL, and NETWORK.
+- Speed on one core of the build machine, per 100,000 events: NXLog 5.9 seconds, Winlogbeat 4.8, Snare 11.3 (it reads its fields out of the message text); through the Automatic parser 11.6, 8.0, and 16.0. The changes add no measurable time.
+- Known limits, not changed in this version: machine accounts (`DC01$`), SYSTEM, the anonymous logon, and service accounts are listed as people on People & devices when they have a successful logon (37% of the successful logons in the test's mix, which follows a domain controller's); loopback addresses (`::1`, `127.0.0.1`) are listed as addresses; and on an Automatic source, the test's NXLog System events sent behind a BSD syslog header with a space in the program name ("Service Control Manager", 0.9% of its lines) stay with the generic parser, where the Windows parser chosen by hand reads them.
+- What you will notice: for new Kerberos sign-ins from a domain controller, the person shows behind the machine's usual IPv4 address on firewall, DNS, and AI rows, and the sign-ins appear on that address's page. For 30 days, Sources shows administrators the parser updates and names any saved search that filters on the source address.
+- What changes for existing installs: a saved search or rule that looks for `::ffff:` in the source address of Windows events finds no new records; search for the IPv4 address instead. On Snare sources, a saved search for the users ANONYMOUS, LOCAL, NETWORK, or Account finds no new records either: search for the whole account name (ANONYMOUS LOGON, LOCAL SERVICE, NETWORK SERVICE). Records already stored keep the address they were stored with. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### DNS templates checked at volume: Unbound tagged queries, Windows DNS answers and forwarders (2026-11-27)
+
+- The four DNS parsers were checked with 100,000 synthetic lines each, in the shapes the servers write: BIND with and without the object id, a view, the category prefix, and a client-subnet note; Unbound with and without tagged lines; the Windows DNS debug log with queries and answers, clients and forwarders, and four date forms; PowerDNS in its three forms; names in mixed case, with service labels, and reverse zones; IPv4 and IPv6 clients; BSD, IETF, relayed, and rsyslog-collector headers. BIND and PowerDNS parse every query line and needed no change.
+- Unbound (`dns_unbound` 1.1.0): with `log-tag-queryreply: yes` the server writes `query:` and `reply:` in place of `info:`. The parser read the tagged replies but not the tagged queries, which kept only their syslog header (a sixth of the test's lines). Both are read now.
+- Windows DNS (`dns_windows` 1.1.0), three fixes. Answers for the server's own zones carry an authoritative flag (`[8085 A DR  NOERROR]`) whose inner space made the line fail to parse; they parse now. An answer the server received from another DNS server (a forwarder) was stored with that server as the source address, so AI usage listed the forwarder as a machine using the AI service and its address page listed the names as looked up by it; that server is now the destination, and the source address is only ever the machine that asks. Dotted day-first dates (`27.11.2026 14:02:11`) are read.
+- Results on 100,000 lines each, before and after: BIND 97,000 of 97,000 query lines parsed (the other 3,000 are other lines the server writes, kept with their header) with no change; PowerDNS 100,000 with no change; Unbound 82,333 of 99,000, now 99,000; Windows DNS 78,233 of 99,900, now 94,900 (the rest are the day-first dates with slashes below). Speed on one core of the build machine, per 100,000 lines: BIND 3.3 seconds, Unbound 2.8, Windows DNS 3.7, PowerDNS 3.2; through the Automatic parser 4.0 to 4.6.
+- Known limits, not changed in this version: a server that logs both queries and answers gives two records per lookup, and AI usage counts both; a Windows DNS server that forwards also logs its own question to the forwarder and the answer it gets, which count as use with no machine. Windows DNS servers that write day-first dates with slashes (en-GB and similar) are still not read right: with a 24-hour clock their records keep no time, and with AM/PM they look like US dates, so days 1 to 12 are stored with day and month swapped and days 13 to 31 keep no time. The template says how to copy it for such a server.
+- What you will notice: on Windows DNS sources, answers for your own domain's names now show as DNS records instead of failed lines, and forwarders no longer appear as machines on AI usage or with names looked up on their address page. On Unbound servers that tag their lines, queries show their name and client. For 30 days, Sources shows administrators the two parser updates and names any saved search that filters on source or destination address.
+- What changes for existing installs: nothing to do. New lines only; records already stored keep what they were stored with, so a forwarder already listed stays until its records age out. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### For developers: one heavy job at a time on the build machine (2026-11-27)
+
+- The build Mac ran out of memory on 2026-11-26 while several heavy jobs ran at once. `scripts/dev/heavy.sh` now lets one heavy job run at a time: a second one is refused (exit code 75) or, with `--wait`, waits, and the merge queue waits for a running heavy job before it starts a PR. A heavy job may still start its own steps through `heavy.sh`. The lock is removed when the job ends, and a lock left by a killed shell does not count once its process is gone or its number belongs to a process started at another time (the queue's own lock follows the same rule now).
+- `pytest -n auto` on a Mac starts one worker per 2 GB of memory, at most one per CPU (9 on the 18 GB build Mac, where it started 12). CI's Linux runners are unchanged.
+- The speed check, the smoke test, and the README screenshots stop the servers they started when their run is stopped, also when the stop arrives while a server is still starting (a speed-check server had been left running for ten days). Their Chromium already closed with the run.
+- `python3 scripts/dev/peak.py -- <command>` runs a command and reports the most memory it and its child processes held at once.
+- What you will notice: nothing visible. Development tooling only; nothing in the app or in an install changes.
+- What changes for existing installs: nothing.
+
+### Automatic reads NXLog, Snare, and Vault files without a syslog header (2026-11-27)
+
+- A source set to Automatic sent every line without a syslog header to the generic parser, also for the three shipped templates that read such lines: Windows events NXLog writes to a file as JSON, Snare's file output, and Vault's file audit device. Those lines kept only their text (on a syslog source) or generic JSON fields. Automatic now tries these three templates on a line without a header, and they parse it as they do when chosen by hand.
+- So that other files are not mistaken for them, two of the templates recognize their records more strictly (`windows_nxlog_json` 1.1.0, `vault_audit` 1.1.0): an NXLog record has its `EventTime`, a numeric `EventID`, and the channel's name; a Vault audit entry has its request with the operation it names. JSON that only looks similar stays with the generic parser, with its time and message, also over syslog, where the looser patterns took it before.
+- Checked on every sample and malformed line of all shipped templates through Automatic, as written and with the syslog header cut off (6,304 lines, syslog and JSON sources): the only lines that changed parser are the headerless NXLog, Snare, and Vault lines, and malformed lines shaped like them.
+- The guide "Getting more data in" no longer tells you to choose the Windows parser by hand for NXLog file output.
+- What you will notice: on an Automatic source that reads NXLog JSON files, Snare files, or Vault audit files, new lines show their own fields (user, address, event) and the source's "Parsed by" line names the template. For 30 days, Sources shows administrators the two parser updates.
+- What changes for existing installs: nothing to do. New lines only; lines already stored keep the parser they were read with. If such a source was set to its Windows or Vault parser by hand, it reads as before. The same now holds for a template of your own that says its syslog header is optional and has a match pattern: Automatic tries it on lines without a header too, before the shipped templates, as it already did on lines with one. If an Automatic source that reads files starts naming such a template under "Parsed by" where you do not want it, make its match pattern stricter. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Palo Alto URL Filtering records store the website's name (2026-11-26)
+
+- The Palo Alto threat parser (`paloalto_threat` 1.2.0) fills the destination host of URL Filtering records (subtype `url`) with the host of the logged URL, as the firewall wrote it, without scheme, port, path, or trailing dot. The other subtypes (virus, spyware, vulnerability, file, WildFire) write a file name or a path in the same field, which names no host, so they leave it empty. The whole URL stays in the record's `url_filename` field, as before.
+- AI usage counts what it counted before, the same service for every record and each record once: it already worked the host out from the URL, and for new records it reads the stored host instead of opening the record (in a 100,000-record test its summary build took 1.7 seconds instead of 3.5).
+- Everything that reads the destination host now has the website's name for these records, where it had the firewall's own name or only the destination address: the Destination host filter in Logs, the top bar lookup, the threat intelligence match on domain names, and the summary on address, device, and person pages. On those summaries the Hosts number and its list of ten now count each website these records name, where they counted the firewall once, so for an address that browses through the firewall the number rises from the day of the update.
+- Event view, "Around this event": the hint for a destination "not reached in the 30 days before" now also looks for the site's address in earlier records that stored no name. Without this, every website would have looked new for 30 days after the update, because earlier records hold the same site as an address. A website at an address the person or device had not reached is still pointed out, and so is a new name at an address they reached only under another name. Where earlier records hold the address with no name, which is also how firewall traffic records hold every destination, the hint goes by the address, as it did before this change.
+- Health, watched devices: a device listed by a short name (`mail`) is matched by the first part of a name only where the device itself logs or connects (the device and source host name columns). A destination host name now counts by its whole name only. Before, anyone opening `mail.example.com` kept a silent device listed as `mail` looking healthy; Windows DNS query records and the browser extension already fed that match, and URL Filtering records would have fed it far more.
+- Checked at volume with synthetic lines (BSD, IETF, and relayed headers; plain, `DOMAIN\user`, and `user@domain` users; IPv6; quoted cells; up to 40 added columns): 100,000 threat lines parse with none partial or failed. Parsing them takes about 7.2 seconds where it took about 6.5 (one core of the build machine, same lines): the host is now worked out once when a record arrives, instead of by AI usage each time it builds its summary.
+- What you will notice: for new Palo Alto URL Filtering records, pages name the website reached instead of the firewall or an address, and the Hosts number on an address, device, or person summary counts those websites. AI usage numbers do not change. For 30 days, Sources shows administrators the parser update and names any saved search that filters on the destination host. A watched device listed by a short name that was only ever seen as the first part of a destination name shows as silent; list it by its full name.
+- What changes for existing installs: nothing to do unless Health shows a watched device as silent after the update that was healthy before: edit it and give its full host name or its address. The new parser version applies to records received after the update (Sources shows the day it started); records already stored are not parsed again, keep an empty destination host, and are counted in AI usage as before. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`); records stored in between keep the host they were stored with.
+
+### Palo Alto traffic: every denied session is stored as low severity (2026-11-26)
+
+- The Palo Alto traffic parser (`paloalto_traffic` 1.2.0) stores every denied session as low severity. Sessions dropped with an ICMP reply (`drop-icmp`, `drop ICMP`) and resets written with a space (`reset both`, `reset client`, `reset server`) were already counted as denied but stored with the level of the syslog line (informational for the firewall's usual priority, none for a line with no priority, higher if the firewall is set to send a higher one); they are now low, like `deny`, `drop`, and the hyphenated resets.
+- The parser had two lists of actions, one for allowed or denied and one for severity, and the second was missing these five. It now has one list that both read, so the two cannot differ again. Nothing else in a stored traffic record changes: allowed and denied, addresses, ports, the user, and the other fields are as before.
+- Allowed and denied counts, alerts, AI usage, and the Dashboard do not read the severity of traffic records and do not change. The Severity column and filter in Logs, and saved searches that filter on severity, see low instead of the syslog line's level (usually informational) for these records.
+- Both Palo Alto parsers were checked at volume with synthetic lines (BSD, IETF, and relayed headers; plain, `DOMAIN\user`, and `user@domain` users; IPv6; port 0; quoted cells; up to 40 added columns): 100,000 traffic lines and 100,000 threat lines parse with none partial or failed. Traffic takes about 7.5 seconds per 100,000 lines with its parser set and 12.8 with the Automatic parser; threat about 8.2 and 13.2 (one core of the build machine). The threat parser is unchanged.
+- What you will notice: new Palo Alto traffic records for sessions dropped with an ICMP reply or reset show as low severity instead of the syslog line's level, usually informational. For 30 days, Sources shows administrators the parser update and names any saved search that filters on severity, to check before comparing with earlier days.
+- What changes for existing installs: nothing to do. The new parser version applies to records received after the update (Sources shows the day it started); records already stored are not parsed again and keep the severity they have. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`); records stored in between keep the severity they were stored with.
+
+### Guide: getting more data in (2026-11-26)
+
+- A new guide, `docs/sources/README.md`, gives the setup for each common source: Palo Alto firewalls (traffic, threat and URL Filtering, GlobalProtect, User-ID, system), Windows events through NXLog or Winlogbeat, DNS (BIND, Unbound, Windows DNS), and Linux sign-ins. For each: the setting on the device, what the collector needs, the source to add, the pages it shows up on, and how to check on Health that it arrives.
+- The rsyslog and syslog-ng guides were run again in containers and two steps corrected: the rsyslog guide now gives the log folder to rsyslog's user (on Ubuntu rsyslog could not create the sender folders), and the syslog-ng configuration no longer includes a file the stock configuration already includes (syslog-ng did not start).
+- Guides that said a working source shows "Reading" now say "Flowing", the word the pages use.
+- What you will notice: nothing in the app. Palo Alto firewalls that send through rsyslog should use the IETF syslog format; the guide says why.
+- What changes for existing installs: nothing. Documentation only.
+
+### Lines collected by rsyslog parse with their template (2026-11-26)
+
+- A collector set up from the rsyslog guide writes each line from an older-format (RFC 3164) sender with one space too many before the message. The reader kept that space, so templates chosen by program name (DNS servers, sshd, sudo, PAM, systemd, OpenLDAP, OpenVPN, TACACS+, Vault) did not match and those lines were stored by the generic parser. The reader now drops the extra space. The stored original line is unchanged.
+- Checked with rsyslog 8.2312.0 in a container running the guide's configuration: the sample lines of the BIND, Unbound, PowerDNS, sshd, sudo, PAM, and systemd templates parse the same after rsyslog as when sent directly. The OpenLDAP, OpenVPN, TACACS+, and Vault templates are covered by a test that rewrites their sample lines the way rsyslog does. syslog-ng 4.3.1 writes no extra space and was not affected.
+- What you will notice: on a source fed by rsyslog, new lines from these programs show their own fields (user, address, query name) instead of only the message text, and the source's "Parsed by" line names the template. Lines already stored stay as they are.
+- What changes for existing installs: a template of your own whose pattern was written to match that extra space (it starts with a space, or with `\s+`) no longer matches lines in RFC 5424 form, and its lines go to the generic parser. Start the pattern with `\s*` instead; that matches before and after this update. The shipped templates need no change. To go back, see `docs/install/` (`update-systemd.sh --rollback`).
+
+### Browser session drill says it reads the whole device (2026-11-26)
+
+- Opening a browser session's records from AI usage > Activity now says on the Logs page: "Includes all activity from this device in this time." ("these devices" when one person's session was on more than one) The drill names no person, so on a device two accounts used in the same session it shows both accounts' records (owner, 2026-11-26; the drill itself is unchanged).
+- What you will notice: one more sentence under the query when Logs opens from a browser session.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Browser sessions on AI usage Activity (2026-11-23)
+
+- The browser extension's records show on AI usage > Activity as their own kind, Browser session (ADR-0056 row 6, D291): one person's (or device's) use of one AI website, from its visits' own start and end times, with visits under 30 minutes apart in one session, with the active time while the tab had focus, prompts (count and characters), uploads (count and size), and pastes (count and characters). Never what was typed, the files' names, or their content; a row with an upload shows the chip Files uploaded, not scored.
+- Browser sessions follow the rules of every other row: only the sources the viewer may read, machines in place of names without View people in AI usage, the same flags and score (Not approved, Unreviewed, First seen, After hours; never a volume outlier, as the browser's report is kept out of the volume baseline), the same row cap, and an Activity number that opens the row's records in Logs (on a device two accounts used in the same window, the other account's records too, as for Activity by hour rows, since the drill names no person). The Source column says Browser extension, with the address the report came from on hover.
+- The Activity panels (Use over time, Services, Approval) do not count browser records: the same visit is already counted there from DNS, proxy, or firewall rows, so the panels keep the Dashboard's AI Watch numbers (ADR-0056 row 6, D283). Browser records also stay out of Activity by hour, the hourly rollup, AI Watch, and the entity pages, as before.
+- What you will notice: browser sessions on AI usage Activity once the browser extension is deployed; nothing changes before that.
+- What changes for existing installs: nothing to do; no data, configuration, or update step changes. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Settings > Browser extension (2026-11-23)
+
+- A new Settings page, **Browser extension** (administrators only), for the extension deployed by policy (ADR-0056 row 2): the extension id, version, and update URL, and each browser's force-install and private window values, each with a Copy link.
+- **Create device token** asks for the device name and, optionally, the person who uses it (their work account, which wins over the browser profile's own account; left out on a shared device), and shows the token once, with that device's managed settings filled in to copy as JSON, as Group Policy registry values, or as an Intune platform script. The token is never shown again.
+- Each device token shows when it was created, when it was last seen and from which device, its last refusal, and Revoke with a confirmation; a revoked device stops alone. Creating and revoking are audited (`source.otlp_token`, with the user id, never the token).
+- Browser tokens stay off Settings > Claude plugins, and Claude plugin tokens stay off this page. The admin guide (`docs/install/browser-extension.md`) now uses this page; the API calls remain as an alternative.
+- What you will notice: administrators see Browser extension under Settings, AI; others see nothing new.
+- What changes for existing installs: nothing to do; no migration and no new setting. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`); tokens made on this page keep working, managed with the API calls in `docs/install/browser-extension.md`.
+
+### Claude Code telemetry no longer slows the kept pages (2026-11-23)
+
+- Posts from Claude Code and other OTLP senders no longer empty the page cache (D290). They arrived about every 5 seconds per user and made every Dashboard, AI usage, AI Watch, and Microsoft 365 load compute again; the records only wait in the spool until ingest reads them.
+- New data still shows within each page's normal interval: the default views refresh every minute, and any other kept page is computed again after 60 seconds. A change made in the app (a review, a closed alert, a setting) still empties the cache at once.
+- The browser extension's account order in ADR-0056 now matches the extension (D289): the administrator's managed `user` first, then the profile's signed-in account.
+- What you will notice: pages load from the cache more often while Claude Code is in use; numbers update within a minute as before.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Browser extension built, signed, and served for policy installs (2026-11-23)
+
+- The server builds the browser extension for this install (ADR-0056 row 2): its manifest names this server and the AI website hosts of the current AI service catalog, it is signed as a CRX with a key generated on the server and kept encrypted with the install key, and managed Chrome and Edge browsers install and update it from `/browser/extension/update.xml`. A catalog change gives a new version at the browsers' next update check.
+- `GET /api/browser-extension` (administrators) gives the extension id, version, update URL, and the policy values to copy; the first read generates the key. Key creation and each signing are audited. The receiver accepts this build's own extension id without setting `browser.extension_ids`.
+- A new guide, `docs/install/browser-extension.md`: one token per device, force-install and managed settings with Group Policy or Intune, Incognito and InPrivate off, checks in `chrome://policy` and `edge://policy`, revoking a device, and rolling back.
+- What you will notice: nothing until an administrator deploys the extension by policy; then browsers install it from this server.
+- What changes for existing installs: one database migration adds the key and the last build's stamp (empty until an administrator reads the extension's settings). To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`); browsers keep the extension version they have, and removing it from the force-install list uninstalls it (`docs/install/browser-extension.md`, Rolling back).
+
+### Browser extension for AI websites, metadata only (2026-11-23)
+
+- A Manifest V3 extension for Chrome and Edge (ADR-0056), in `extension/`: on the AI websites in the AI service catalog only, it records visits (start, end, and active seconds), prompts sent (count and length; a prompt counts only when the page's composer empties after Enter or a send button), files uploaded (name, type by extension, and size), and pastes (count and length), and sends them every 5 minutes to the browser receiver with the device's token and no cookies.
+- It never records prompt or pasted text, file contents, keystrokes, page content or titles, or the address beyond the site's host. Its permissions are storage, alarms, identity and identity.email (both needed to read the browser profile's account, used only when policy names no person), and the catalog's AI website hosts; no access to tabs, cookies, history, or other websites.
+- Settings come from browser policy only (server address, device token, and optionally the person and device name); without them it records nothing. Offline, up to 5,000 records wait and are retried.
+- What you will notice: nothing visible until an administrator deploys it by browser policy; the settings page and deployment guide come next.
+- What changes for existing installs: nothing
+
+### Investigate and Microsoft 365: labels no longer cut (2026-11-23)
+
+- Outcome badges ("Interrupted or expired") stay on one line, in What it did on host and address pages and everywhere else they appear.
+- In How it connects, a card whose name does not fit takes a second line instead of being cut in the middle, so two names such as `claude_hooks.pre_tool_use` and `claude_hooks.post_tool_use` no longer read the same; the whole name is still on hover. A card under a group heading no longer repeats the heading ("20 events", not "Entity management · 20 events").
+- Microsoft 365 > Sign-ins: the list fits at 1440px with App and Reason whole. An address's place moves to its hover (the Country column still says where), the device is in each open row (as on a person's page), and Outcome, Interactive, and Severity show only when they differ between rows (under Real failures every row says "failed"). The Failure reasons card wraps a reason to two lines, with the whole reason on hover.
+- On a host or address page, What it did's outcome column is as wide as the widest badge on it. On Microsoft 365, each sign-in class has one color in the Sign-in outcomes bar, the class chart, and both legends; Interrupted is gray in all of them, no longer blue (Succeeded's color) in the chart.
+- What you will notice: full names on the lane cards, full apps and reasons on Microsoft 365 > Sign-ins, and badges on one line.
+- What changes for existing installs: nothing
+
+### AI usage and Dashboard: labels that say what they count, nothing cut off (2026-11-23)
+
+- AI usage > Activity: the Service, Status, and Kind filters are as wide as the value chosen, not their longest choice. Under the Services donut, one line says that the Copilot slice counts events, not the table's conversations; the card's (i) says it counts Copilot's interactions and the DNS, proxy, and other events that name its sites. The table's count reads "404 Activity by hour rows" instead of "404 Activity by hour".
+- "Devices" on Activity are devices not matched to a person, and now say so, in the Dashboard's words: the Approval column reads "Devices not matched" and the donut legend "1 device not matched", on its own full-width line. The Dashboard's Top services and the Inventory count every device; their Devices column says so on hover.
+- AI usage > Inventory: a row's review status picker keeps the width of "Not approved" instead of cutting it short.
+- Dashboard: the blocked consent attempt under App consent grants wraps to three lines with the whole on hover, and the line under Risky mail rules shows in full, instead of ending in "..." after two; and the line under Failed sign-ins is left-aligned like the others. In the top row, "No earlier data" sits on its own line under the number, as the other tiles' lines do.
+- What you will notice: clearer labels on AI usage and the Dashboard, and no cut-off text there; every number is the same.
+- What changes for existing installs: nothing
+
+### Logs fields name every class in words (2026-11-23)
+
+- The Fields list on Logs names every event class in words ("Entity management" and every other class the app names elsewhere), in place of a bare number.
+- A class row shows its name only, on one line. The longest names ("User access management") can still be cut at the end when the panel is narrow; hovering a value shows its full name and class number.
+- The names come from the server's one list of class names, which now also names class 3003 ("Authorize session"), so Investigate shows that name where it said "Class 3003".
+- Class, severity, and status names in the Fields list are in the body font; raw values stay in the mono font.
+- What you will notice: Fields on Logs shows every event class by name, with its number on hover.
+- What changes for existing installs: nothing
+
+### Browser extension receiver, ahead of the extension (2026-11-23)
+
+- A receiver for the coming browser extension (ADR-0056): `POST /browser/v1/events`, on its own path apart from the OpenTelemetry receiver and the app's API. It never reads a cookie or session, accepts only the token of one device for a browser extension source (named, revoked alone, last use and refusals recorded, as OpenTelemetry tokens are), is rate-limited per token, answers CORS only for the extension ids set in `browser.extension_ids` (`APP__BROWSER__EXTENSION_IDS`, empty by default) and refuses any other browser Origin, and caps a request at 64 KB and 500 records.
+- It keeps metadata only: the site, the account the browser shows, prompt count and length, attachment names, types, and sizes, and paste sizes. Any other field, such as prompt text, page titles, or file contents, is dropped before anything is written; the address a report came from is kept with it.
+- A new source kind, Browser extension, parsed by the new `browser_ai` template. Its rows are the browser's own report and are left out of AI usage's hourly use rows and the AI rollup, so a visit is never counted twice beside DNS, proxy, and firewall rows. Showing them on AI usage comes later.
+- An OpenTelemetry token no longer works at the browser receiver, nor a browser token at the OpenTelemetry receiver.
+- What you will notice: nothing visible yet; the extension itself and its settings page come in later releases.
+- What changes for existing installs: one database migration allows the new source kind; nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`); a browser extension source added meanwhile is skipped by the older version and kept.
+
+### Dashboard Identity keeps its place while it loads, and compares once its own sources allow (2026-11-23)
+
+- When Microsoft 365 sign-ins began part way through the Dashboard's window, the Failed sign-ins chart added "no data before" a date to its caption, which then wrapped to a second line at 1280 px and pushed Attacks and access and Detections down by one line as the answer arrived.
+- The date now sits in the chart's legend, beside a hatched swatch that matches the chart's empty stretch ("No data before Nov 21"), so the caption stays one line and the section keeps the height it had while loading.
+- The Identity section waited for every Microsoft 365 source to cover the window before, including one that carries only Copilot conversations, which none of its numbers count. Adding such a source turned its comparisons off ("Comparisons start ...") and marked the days before it as having no sign-in data. It now waits only for the sources of the sign-ins, admin changes, consents, and inbox rules it counts, as Attacks and access does for its own. Microsoft 365 > Overview picks its sources the same way and also counts Copilot interactions, so after a Copilot-only source is added it waits for that source before comparing while the Dashboard's Identity section does not.
+- What you will notice: on a narrower screen, the Dashboard no longer jumps down by one line when the Identity section loads; where sign-ins began within the window, its start date is in the chart's legend; adding a Copilot-only Microsoft 365 source no longer turns off the Identity section's changes against the window before.
+- What changes for existing installs: nothing
+
+### Settings > AI watch and catalog, tidied (2026-11-23)
+
+- The AI watch, MCP server rules, and AI service catalog cards use the same card header as the rest of the app (no filled header strip), with each card's description as the first line of the card.
+- With no alert targets, "Send to" now leads its note ("Send to: no alert targets yet; ...") instead of standing alone over it.
+- The Save button on AI watch stays a blue button while there is nothing to save, in a lighter blue with "No changes" beside it, so it is easy to read in the dark theme and does not look like the other buttons on the page.
+- The add-service row gives Domains more room, so its "Domains (llm.corp.example)" hint is no longer cut off.
+- What you will notice: the AI watch and catalog page looks like the other settings pages, and nothing is cut off or hard to see on it.
+- What changes for existing installs: nothing
+
+### Sign-in counts that agree, one person per machine, and comparison dates (2026-11-23)
+
+- On a host, person, or address page, How it connects puts every Microsoft 365 sign-in on its outcome card (Sign-in succeeded, Sign-in failed, Sign-in interrupted or expired), so Sign-in failed holds what Failed counts and Sign-in interrupted or expired what What it did shows as Interrupted or expired. "User-ID login" and other fixed lines keep their own words and cards, so Succeeded is Sign-in succeeded plus those cards' successes, and the page says how many: "3 succeeded (2 of them on cards named by their own line, such as User-ID login)". Before, sign-ins to an app whose name has no digit ("Microsoft Teams") sat on a card named after the app with every outcome mixed, so a host read "Failed sign-ins 3" beside "Sign-in failed, 2 events".
+- The Sign-ins by outcome filter (Real failures, Interrupted, Expired, Other, All) now shows on person, host, and address pages: the page had it, but the server never sent its numbers.
+- On a host or address page, each Users row says what its number counts ("12 sign-ins") and each Hosts row too ("40 events").
+- A machine whose only clue to its person is Microsoft 365 sign-ins on it names that person when the names share one Identities key: "alice" and "alice@example.com" are one person once example.com is an organization domain, as on every other people count. Two different people still name nobody. An alias is not applied here; that machine still shows as several people when only an alias links the names.
+- A section that cannot compare yet reads "No comparison yet: comparisons start Dec 4, once the 7 days before have data" instead of "Comparisons start Dec 4, when the window before has data", so a date after today reads as the future date it is. The Dashboard's Failed sign-ins and outside-countries tiles say "No comparison yet" with that line on hover, in place of "No earlier data".
+- What you will notice: on host and address pages How it connects has no cards named after Microsoft 365 apps and its sign-in cards add up to the numbers above, the Sign-ins by outcome filter shows on person, host, and address pages, and Users and Hosts rows say "sign-ins" and "events"; AI usage, AI Watch, and person pages name a person on some machines that showed none before; and the comparison line on the Dashboard (its tiles too), AI Watch, and Microsoft 365 is worded differently.
+- What changes for existing installs: nothing to do. Nothing stored changes and no rollup is rebuilt: the rollups keep who signed in on each machine, and the person is chosen when a page is read. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### One person, one count, on the Dashboard, Microsoft 365, and People & devices (2026-11-22)
+
+- The pages that count people now count a person once under every form of their name, as Identities links them, as the AI pages already do: "alice" and "alice@example.com" are one person once example.com is an organization domain.
+- This covers the Dashboard's Detections (People involved, its Logs list, which shows one row per person with the names they were seen under, and the people rows of Hosts and people involved) and Identity card (Top failing users, one row per person with their names' failures added up), the people of each country on Microsoft 365 > Overview's sign-ins outside approved countries, the Users and Users tried numbers and lists on host and address pages, and the Users tab count on People & devices.
+- The Users tab on People & devices counted the rows it lists, which stop at 100; it now shows how many people there are, as the Targeted usernames tab does, with a line under the table when it shows only the top 100. People are counted among the busiest 1,000 names read, so a larger count shows as "1,000+".
+- An analyst's counts join names only through the names their own sources show; an administrator's use the whole Identities list.
+- What you will notice: a person seen under two spellings of their name is counted and listed once on the Dashboard, Microsoft 365, and host and address pages, so some people counts go down, and the People & devices Users tab can show more than 100 (or "1,000+").
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### One person, one count, on the AI pages (2026-11-22)
+
+- AI usage, the Dashboard's AI Watch, and AI Watch alerts count a person once under every form of their name, as Identities links them: "alice" and "alice@example.com" are one person once example.com is an organization domain, "Alice" and "alice" always are, and an alias joins the names it links.
+- This covers AI usage > Activity (people per day, per service, and per approval status), AI usage > Inventory (people on services, MCP servers, agents, and Microsoft 365 apps), the Dashboard's AI Watch (People using AI not yet approved and its Logs list, which shows one row per person with the names they were seen under, and Top services), the "N people" of AI Watch review alerts, and an address page's AI services.
+- The Dashboard's AI Watch now counts Microsoft 365 Copilot conversations as AI usage > Activity does (its cards, chart, Top services, and the Logs list behind each number read the same rows; conversations never feed Activity's volume outlier flag), so Microsoft Copilot shows the same people on both; AI usage > Inventory's Microsoft Copilot row counts them too, with Microsoft 365 under where it was seen.
+- An analyst's counts join names only through the names their own sources show; an administrator's use the whole Identities list.
+- What you will notice: a person seen under two spellings of their name is counted once on AI usage, the Dashboard, and Alerts, so some people counts go down, and Microsoft Copilot use seen only in Copilot conversations now shows on the Dashboard (its Logs lists too) and as a Microsoft Copilot row on AI usage > Inventory, which can add one to the rail's to-review count.
+- What changes for existing installs: nothing to do. Open AI Watch alerts take the new count at the next hourly review. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### The demo shows Copilot conversations again (2026-11-22)
+
+- The synthetic demo reads its Copilot conversations through the real Microsoft 365 connector: `scripts/demo/m365_fake.py` answers the connector's requests from synthetic records, with no network, and `load.py --m365-connector` adds the source. No demo code ships in the app, and no parser reads Copilot from a file.
+- The bench lake is built the same way; its connector source is left with no feeds afterwards, so later servers on that lake never call Microsoft.
+- What you will notice: nothing visible on an install; the demo shows Copilot conversations again
+- What changes for existing installs: nothing
+
+### AI detections on Copilot, and their chips on AI usage (2026-11-22)
+
+- AI Watch raises four more alerts, one per person and hour, from Microsoft 365 Copilot records:
+  - **Copilot jailbreak detected** (High): Microsoft marked a Copilot message as a jailbreak.
+  - **Copilot read a resource flagged for cross-prompt injection** (High): Microsoft marked something Copilot read.
+  - **Copilot read a sensitivity-labeled file** (Medium): a file with one of the sensitivity labels you choose. No labels are chosen at first, so this one stays quiet until you pick them.
+  - **Copilot used a third-party or custom connector** (Medium): a plugin, or a custom agent built in Copilot Studio, whose id is not on the allowed list. The list starts with Copilot's own web search; add the ids of connectors you approved.
+- Each Copilot alert's Show events in Logs opens every conversation it fired in that hour.
+- AI usage > Activity shows a chip on each row an AI detection alert is about, the session or Copilot conversation it fired in: "Labeled file read", "Unapproved connector", "Failures after an MCP call", or "Excessive tokens". The jailbreak and cross-prompt injection chips are the ones the row already had. Chips never change the score.
+- Settings > AI watch, in its AI detections section: a switch for each, the label ids, and the allowed plugin and agent ids.
+- The Microsoft 365 audit parser (1.4.0) keeps two more columns on Copilot records, ids only: `ai_label_ids` and `ai_plugin_ids`.
+- What you will notice: Copilot alerts on Alerts for these four cases, and alert chips on AI usage > Activity rows.
+- What changes for existing installs: the settings database gains three columns on update, and Copilot records stored before it have the new columns empty, so these alerts start from the update. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`); the older version ignores the new columns.
+
+### AI detections on Alerts (2026-11-22)
+
+- AI Watch checks three new things every hour and raises an AI Watch alert, Medium, one per person (or device) and hour:
+  - **Agent MCP call followed by failures**: in one Claude Code session, three or more tool calls failed or were interrupted within 5 minutes of a call to an MCP server. When the hour already has a "blocked or failed calls" alert for that agent, that alert says which MCP server was called instead of a second alert appearing.
+  - **Excessive tokens in one session**: a Claude Code session past 2,000,000 input and output tokens, without cache reads and writes.
+  - **Contact with a paste site**: a lookup or connection to a public paste site from a person or device that used an AI service the same day.
+- Each alert's Show events in Logs opens the records behind it: the agent's records over the session, or the person's or device's records around the paste-site contact.
+- Settings > AI watch has an AI detections section: each one on or off, the failures and minutes, the token limit, and the paste-site list (one domain per line). Changes are recorded in the audit log.
+- Without View people in AI usage, these alerts name no one, like every AI Watch alert.
+- Alerts only: no message goes to alert targets for these.
+- What you will notice: new AI Watch alerts on Alerts for these three cases, and an AI detections section in Settings > AI watch.
+- What changes for existing installs: the settings database gains two columns on update (all three detections start on with their defaults), and the first check reads the last hour. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`); the older version ignores the new columns.
+
+### Ask answers more library questions without the model (2026-11-22)
+
+- Ask now picks a library query without asking the model when the question clearly matches one query's example question and names every value that query needs: one address or one person. "Who had this IP address 10.20.1.7?" or "What tools did the agent use for dana@example.com?" answer in about a second instead of waiting on the routing model. Anything else goes to the model as before.
+- The answer says so: "From the query library: <name>, matched without the model".
+- A query that takes an address as a value is no longer refused because its results have no address column. A person named in the question is still matched exactly, never by part of a name.
+- What you will notice: faster answers to library questions that name an address or a person, labeled "matched without the model".
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Copilot is read through the Microsoft 365 connector only (2026-11-22)
+
+- A Microsoft 365 Copilot record read from a file or a syslog listener is no longer parsed as a Copilot interaction: the Microsoft 365 audit parser (1.3.1) parses Copilot records only when the Microsoft 365 connector sent them, which keeps metadata and drops any text. Such a line is stored as written and does not show on AI usage: with the generic parser on an Automatic source, or unparsed (`connector_only`) on a source set to the audit parser. The check reads the parsed operation, so no spelling of the line gets past it. Every other Microsoft 365 audit record parses from a file as before.
+- Templates can mark records they parse only from an API connector (`match.connector_only`: a field and its values).
+- The synthetic demo reads its Microsoft 365 records from files, so it no longer shows Copilot conversations.
+- What you will notice: nothing visible with the Microsoft 365 connector; Copilot records from a file no longer appear on AI usage.
+- What changes for existing installs: nothing to do. Records already stored keep their columns. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Copilot in the AI usage panels, and the domains note on the Inventory (2026-11-21)
+
+- AI usage > Activity counts Microsoft 365 Copilot conversations in its three panels: the events and people per day, the Microsoft Copilot slice of the service chart, and the approval counts. The panels and the table read the same records, so they agree.
+- AI usage > Inventory says again when organization email domains are not set, as the old Accounts tab did: no Claude account can count as a company account until they are, and the note links to setting them. It shows while all types or Claude accounts are listed.
+- What you will notice: Copilot use shows in the Activity panels, and the Inventory names missing organization domains.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Microsoft 365 Copilot on AI usage (2026-11-21)
+
+- AI usage > Activity lists **Copilot conversation** rows beside Sessions and Activity by hour: one Microsoft 365 Copilot conversation of one person in one app (Word, Teams, Outlook), counted under the Microsoft Copilot service, shown as "Microsoft Copilot · Word". Activity is the number of interactions in the time chosen, and the Source is Microsoft 365. The Kind filter and the count above the table include them.
+- A conversation is scored like every other row: Not approved or Unreviewed from the service's status, First seen, and After hours.
+- Microsoft's own warnings show as chips that do not count in the score and raise no alert: "Jailbreak flagged" and "Cross-prompt injection flagged". The number of files and items Copilot read shows as text ("12 resources read"), never their names.
+- The Activity number opens the conversation's own records in Logs.
+- Without View people in AI usage, a conversation's person reads "Hidden", as on the other rows.
+- The Microsoft 365 audit parser (1.3.0) fills five new columns on Copilot records: `ai_app_host`, `ai_thread_id`, `ai_jailbreak`, `ai_xpia`, and `ai_resource_count`. Sources lists the parser update with the day it started.
+- What you will notice: Copilot conversations appear on AI usage > Activity for Microsoft 365 sources.
+- What changes for existing installs: nothing to do. Copilot records stored before the update have the new columns empty, so conversations show from the update on. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Agents is part of AI usage (2026-11-21)
+
+- AI usage has two tabs, **Activity** and **Inventory**, and the rail has no Agents entry. Claude Code sessions are Activity's Session rows, and a session opens beside the table as before.
+- The Inventory lists **Claude accounts** as a type, with each account's tier beside its email (the evidence behind the tier on hover). MCP servers stay an Inventory type.
+- The Services and People tabs, and the Agents page's Sessions list, numbers strip, MCP servers tab, and Accounts tab, are gone: Activity's panels and table, the Inventory, and each person's AI use page hold what they showed.
+- An administrator sets a service's allowed data (Public, Internal, Confidential) in Settings > AI watch and catalog, in the AI service catalog, instead of on the Services tab.
+- Old addresses and bookmarks open the new place: `/agents` and the old Services and People tabs open Activity; `/agents/mcp` and `/agents/accounts` open the Inventory on that type.
+- What you will notice: AI usage has two tabs, Agents is no longer in the rail, and Claude accounts are in the Inventory.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Copilot interactions stored as metadata only (2026-11-21)
+
+- The Microsoft 365 connector now keeps an allowlist of each Copilot interaction's fields (the app, the conversation, message ids and Microsoft's jailbreak flag, what Copilot read with its labels and cross-prompt-injection flag, plugins, the model) and drops anything else, so prompt or answer text never reaches the lake, whatever Microsoft adds later (D284).
+- What you will notice: nothing visible; Copilot rows in Logs keep their metadata.
+- What changes for existing installs: nothing to do. Records stored before this version keep what they had. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### AI usage opens on Activity (2026-11-21)
+
+- AI usage has a new first tab, **Activity**: use over time, the services in use, and approval at the top, then one table of Claude Code sessions and Activity by hour rows (one person's use of one service, split where 30 minutes pass with none), each with a score from fixed flags: Not approved 4, Unreviewed 2, New MCP server 3, First seen 2, Volume outlier 2, After hours 1. Hover a score for its flags; the table's (i) says how each is counted.
+- A session row opens the session beside the table; an Activity by hour row opens its rows in Logs. Names, counts, and times only.
+- The Services, People, and Inventory tabs are still there; the next update folds Agents in and removes the tabs Activity replaces.
+- What you will notice: AI usage opens on Activity, with a score on every row.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### The server side of AI usage Activity (2026-11-21)
+
+- A new read, `GET /api/ai/activity`, gives AI usage's coming Activity tab its numbers: use over time, services, and approval for the window, and one table of Claude Code sessions and Activity by hour rows, each with a score from fixed flags (ADR-0054). It reads names, counts, and times only, at most the last 90 days, on the viewer's own sources, and is audited as the AI usage page is.
+- Activity by hour rows join a person's use of one service until 30 minutes pass with none, read from the hourly AI rollup, so a gap inside one hour is not seen.
+- What you will notice: nothing visible; the Activity tab that shows it comes in the next update.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Working hours for AI usage, and one rule for a new MCP server (2026-11-21)
+
+- Settings > AI watch has Working hours: the days and hours, Monday to Friday 08:00 to 18:00 until changed, in the install's time zone. The AI usage rework (ADR-0054) uses them for its After hours flag.
+- People & devices, the person page, and the Agents session list now call an MCP server new only when its first use ever falls in the range, as AI Watch does. Before, each looked back a different number of days (30 days, or only the range), so a server used once months ago could show as new.
+- What you will notice: a Working hours setting in Settings > AI watch, and fewer "new MCP server" flags for servers in use for a long time.
+- What changes for existing installs: nothing to do; the setting starts at Monday to Friday, 08:00 to 18:00, and the database gains three columns. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`); the older version ignores the new columns.
+
+### Logs says which sources it counts, Fields in plain words (2026-11-19)
+
+- The Results header's source count now reads "8 sources read": the sources the search read, as Ask's "Sources read" counts them. Fields > Source lists only the sources with matching events, so it can show fewer; the count's hover says so.
+- The Fields panel names the event class, category, activity, and status in words ("Event class", "Status") instead of their column names (`class_uid`, `status_id`).
+- With no results, Logs no longer shows "Click a row to expand it", Compact, or Parsed / Raw, which had nothing to act on.
+- What you will notice: "N sources read" in the Results header, plain Fields headings, and no row controls when nothing matched.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Logs says its count once, and Columns only when there are columns (2026-11-19)
+
+- Logs results say how many items they hold once, in the Results header ("4 items"), instead of again as "4 rows" under the rows.
+- The Columns button shows only when a result has columns to choose from; before a search has run it was drawn greyed out and did nothing.
+- What you will notice: no "N rows" line under Logs results, and no greyed-out Columns button before a search runs.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Wide tables show there is more to the right, one time format on Admin (2026-11-19)
+
+- A table wider than its card (the Microsoft 365 Sign-ins list, and any wide Logs result) now shows a **Show more columns** arrow at the right end of its header while more columns sit past the edge, so a column cut at the edge no longer looks like the end of the table. The arrow scrolls the table on, and goes once you reach the last column.
+- The Microsoft 365 Admin tab shows times one way: its change rows now show seconds in the same style as the event lists below them.
+- What you will notice: an arrow at the right end of a wide table's header, and Admin tab times that all read like "Nov 13, 12:14:05 PM".
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### A Filters search pasted into SQL offers to run there (2026-11-19)
+
+- When a search written for Filters (for example `user:root "failed password"`) is run on the SQL tab, Logs now says "This looks like a Filters search. Run it there?" with a **Run in Filters** button, instead of showing the SQL parser's error. The button moves the text to Filters and runs it.
+- Text that starts like a query (SELECT, WITH, FROM, and the like) keeps its error as before; a statement the server refuses, such as DROP, keeps its message beside the offer.
+- What you will notice: pasting a Filters search into the SQL tab offers to run it in Filters instead of showing a parser error.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Entra admin changes in plain words (2026-11-19)
+
+- An Entra admin change (a role grant or removal, a Conditional Access policy added, changed, or deleted, a credential added to an app, an app change, a password reset, or a domain change) now reads in plain words: who changed what and when, for example "admin@example.com gave alice@example.com the role Global Administrator".
+- What changed lists each changed setting from the record itself, as Added, Changed old to new, or Cleared; Entra records carry their own before and after, so no earlier changes are read.
+- The Graph and Management API copies of one change read the same; on the Admin tab, a change seen by both shows the Graph record.
+- What you will notice: expanding an Entra admin change, such as a role grant or a Conditional Access policy change, in Logs, on Microsoft 365, or on a person's page shows who changed what in words and each changed setting with its old and new value.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Every Exchange admin change in plain words (2026-11-19)
+
+- An admin change to an anti-phishing policy or rule, a spam filter policy or rule, an inbound or outbound connector, DKIM signing, an accepted domain, mailbox forwarding, or a mailbox permission now reads in plain words, as mail flow rule changes already do: who changed what and when, what changed against the earlier changes to the same object, and what it does.
+- A DKIM key rotation says the key was rotated and lists no changed settings; turning mailbox forwarding off reads as Cleared; a mailbox permission names the user, the rights, and the mailbox.
+- What you will notice: expanding an anti-phishing, spam filter, connector, DKIM, accepted domain, mailbox forwarding, or mailbox permission change shows it in plain words, like mail flow rules.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Admin changes explained in plain words (2026-11-19)
+
+- An expanded Microsoft 365 admin change now starts with one sentence saying who changed what and when, then what changed against the object's earlier changes (Added, Removed, Changed from old to new, Set when the earlier value is not in the logs, Cleared), what the rule or setting does, and warnings for known weak patterns, each with its reason and ATT&CK ids.
+- The same view shows in Logs, on the Microsoft 365 page (event lists and the Admin tab's change details), and on a person's page.
+- Values from the record are shown as text in mono, cut at 300 characters with the whole value on hover.
+- For an admin change the raw event is collapsed behind a Raw event button, with Copy beside it; every other event keeps its raw event open as before.
+- What you will notice: expanding a mail flow rule or Tenant Allow/Block List change in Logs, on Microsoft 365, or on a person's page shows who changed what in words, what changed, what it does, and warnings such as a mail flow rule exception by From address, with the raw event one click away; other admin changes show a one-line sentence above their raw event until a later update.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Admin changes explained in words, server part (2026-11-19)
+
+- The server can explain one Microsoft 365 admin change in words: who changed what and when, what changed against the object's earlier records in the logs (up to 400 days back, folded oldest first), what a mail flow rule or Tenant Allow/Block List entry does, its settings, and warnings for known weak patterns, such as a mail flow rule exception by From address, which a spoofed message can use.
+- Each explanation reads only the viewer's own sources and writes one audit row, `search.admin_change`.
+- What you will notice: nothing visible yet; the view arrives on Logs, Microsoft 365, and the person page with the next update.
+- What changes for existing installs: nothing to do. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Wording for admin changes, and removed mailbox permissions count (2026-11-19)
+
+- Removing a mailbox permission (`Remove-MailboxPermission`) now counts as a mail security change, as adding one already did, in the library query "Admin role and policy changes", the Microsoft 365 page's Admin changes and Mail security changes tiles, and their Logs links.
+- The wording that will explain mail flow rule and Tenant Allow/Block List changes in plain English is in place (ADR-0053); the view itself arrives in a later update.
+- What you will notice: a removed mailbox permission now shows as a mail security change on the Microsoft 365 page.
+- What changes for existing installs: nothing to do; the Microsoft 365 rollup rebuilds its days by itself. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Exchange mail security changes are admin changes (2026-11-18)
+
+- Exchange admin changes that decide what mail gets through now count as admin changes: mail flow (transport) rules, the Tenant Allow/Block List and its spoof entries, anti-phishing and spam filter policies and rules, inbound and outbound connectors, DKIM signing, accepted domains, mailbox forwarding, and mailbox permissions.
+- Microsoft 365 > Sign-ins has a **Mail security changes** tile beside Admin changes; the summary's tiles are now two rows of four.
+- Admin changes on that page, the library query "Admin role and policy changes" (Microsoft 365 pack 1.2.0, with a new Change column), and the Dashboard's Admin role grants and Conditional Access edits tiles all use one rule and count a change once the same way, so the page's Admin changes and the library query list the same changes for a window (a change whose records fall on both sides of the window's start is listed by the library query only). It now includes role removals, admin password resets, app credential and owner changes, and domain changes, so it can be higher than before. Changes made by Microsoft's own tenants are left out everywhere.
+- What you will notice: a Mail security changes tile on Microsoft 365, and a higher Admin changes count there when your admins changed more than roles and Conditional Access.
+- What changes for existing installs: nothing to do; the Microsoft 365 page rollup rebuilds its days on its own after the update. A copy of the library query saved before the update keeps its own SQL and shows as updated in Library. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
+### Microsoft 365 is back in the left nav (2026-11-18)
+
+- **Microsoft 365** is a page of its own again, under Investigate below People & devices, with its Sign-ins, Mail, and Admin tabs in the page header.
+- Logs no longer has a Views menu; the three lists it held are those tabs.
+- Old links (`/m365...` and `/investigate/views...`) and Ctrl+K "Microsoft 365", "Entra", "inbox rules", or "Conditional Access" open the page.
+- What you will notice: a Microsoft 365 entry in the left nav under People & devices, and no Views menu on Logs.
+- What changes for existing installs: nothing to do; saved bookmarks still work. To go back, install the previous version as in `docs/install/` (`update-systemd.sh --rollback`).
+
 ### One outcome rule for the access card and the entity pages (2026-11-18)
 
 - The address page's "Sign-ins and access" card and the person, address, and host pages' "What it did" and lanes now read an event's outcome (allowed, denied, signed out, succeeded, failed, not counted, other) from one SQL function, `access_outcome`, that every query defines, instead of two copies of the rule.
@@ -785,7 +1364,7 @@
 - Console redesign, build row 1b, third of four changes (ADR-0052 section 3.10, D248). Trend charts are thin lines with no filled area. Where a chart used to stack its parts into bands (AI use by review status on the Dashboard, failed sign-ins by class on Microsoft 365), each part is now its own line at its own value; the legend names them and the hover still gives the total.
 - The change beside a headline number ("↑ 53", "same") is one neutral pill everywhere, and a cited event ID in an explanation or an Ask summary is one chip. A cited ID that was not among the events sent is outlined in the error color instead of filled.
 - `scripts/check-layout.py` waits for the app's fonts and fails when Geist or Geist Mono is not the font in use, so pages are measured as users see them.
-- `docs/BACKLOG.md`: a 2027 item for company-wide local AI through one gateway (nothing built).
+- The development backlog (not published): a 2027 item for company-wide local AI through one gateway (nothing built).
 - What you will notice: the Dashboard charts are lines, not filled bands; on the AI use chart and the Microsoft 365 failed sign-ins chart the lines no longer sit on top of each other, so read each line against the scale by itself.
 - What changes for existing installs: nothing.
 
@@ -1136,7 +1715,7 @@
 
 ### Backlog: DuckDB out-of-memory crash, retest on 2.0.1 (2026-11-10)
 
-- `docs/BACKLOG.md` row 54 records the DuckDB out-of-memory crash findings, what is ruled out, and when to retest and report it upstream.
+- The development backlog's row 54 (not published) records the DuckDB out-of-memory crash findings, what is ruled out, and when to retest and report it upstream.
 - What you will notice: nothing visible.
 - What changes for existing installs: nothing to do. Documentation only.
 
@@ -1877,8 +2456,6 @@
 - The v0.3.0 notes, CLAUDE.md, and the backlog now say the Microsoft 365 connector runs against a live tenant (on a test install since late October 2026); only the Anthropic connectors are still tested against fakes alone.
 - What changes for existing installs: nothing.
 
-<!-- unreleased:end -->
-
 ## v0.3.0 (2026-11-02)
 
 ### What works today
@@ -1891,7 +2468,7 @@
 - **Models.** Ollama, LM Studio, llama.cpp, vLLM, any OpenAI-compatible API, or Anthropic, through one gate: sources marked Local only never go to a cloud model, every call is audited, and every Explain claim cites event ids that are checked.
 - **Evidence.** Append-only audit log; stored logs, the audit log, and AI call records hash-chained, checked daily, and sealed.
 - **Team ready.** Accounts, roles, per-source access, HTTPS by default off loopback, optional single sign-on, online backups.
-- **Not yet:** Okta, Google Workspace, and AWS CloudTrail connectors, and an object-storage tier (in `docs/BACKLOG.md`). The Anthropic adapter and the Anthropic connectors are tested against fake servers only.
+- **Not yet:** Okta, Google Workspace, and AWS CloudTrail connectors, and an object-storage tier (planned). The Anthropic adapter and the Anthropic connectors are tested against fake servers only.
 
 ### Demo install and new screenshots (2026-11-02)
 
@@ -2090,8 +2667,8 @@
 
 ### People and pages (owner walkthrough, 2026-10-31)
 
-- **One person, one row**: the top bar search merges the forms of a name that are the same person (short name, `DOMAIN\user`, organization email, and aliases set on Settings > Identities) and lists the others ("also robin, CORP\robin").
-- **Possibly the same person**: a person's timeline lists other names seen on their devices that read as the same person ("robin" beside "robin.okafor@..."). Administrators can make one an alias with one click; nothing is merged without that.
+- **One person, one row**: the top bar search merges the forms of a name that are the same person (short name, `DOMAIN\user`, organization email, and aliases set on Settings > Identities) and lists the others ("also jordan, CORP\jordan").
+- **Possibly the same person**: a person's timeline lists other names seen on their devices that read as the same person ("jordan" beside "jordan.doe@..."). Administrators can make one an alias with one click; nothing is merged without that.
 - **Addresses**: a person's "From addresses" counts where they were. Microsoft 365's own addresses on server-side records (Exchange Online and the rest, AS 8075 or Microsoft's published ranges) are shown apart ("12 + 165 Microsoft 365") instead of inflating the count.
 - **One way to do each thing**: the per-page Refresh buttons on AI usage, Agents, Health, and People & devices are gone (the top bar's Refresh covers the page). Agents > Overview has one time control. People & devices no longer has its own search box or the Entity / AI flow switch: open a person, address, host, or AI service from the top bar search, or a service's AI flow from its page.
 - **AI usage > Services**: review status and allowed data show as text in the table; administrators change them under the row with **Review**. Times are in your time zone.
@@ -2212,7 +2789,7 @@
 ### Person timeline (ADR-0038 section 9)
 
 - A person's page in People & devices has **Summary** and **Timeline** tabs. Timeline shows one row per action, newest first, grouped by day: Microsoft 365 sign-ins (per app, outcome, and hour), Claude sessions (one row each), AI services first used in the window, app consents, Microsoft 365 audit operations (counted once across Graph and the Management API), and other events grouped by source, message, and hour. Failures are in the warn color; nothing uses severity colors.
-- The person is matched across forms of the name (`dana.k@example.com`, `EXAMPLE\dana.k`, and admin aliases); the forms and devices seen are listed under the title.
+- The person is matched across forms of the name (`dana@example.com`, `EXAMPLE\dana`, and admin aliases); the forms and devices seen are listed under the title.
 - Each row opens its own events in Search; **Open in Search** opens all of them. Windows: 24 hours, 7 days, 30 days. Every view is audited `search.timeline`.
 - What changes for existing installs: nothing to do.
 

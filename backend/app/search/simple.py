@@ -1,4 +1,4 @@
-"""Simple search: Kibana/Lucene-style text compiled to SQL without a model (ADR-0009).
+"""Simple search: Lucene-style text compiled to SQL without a model (ADR-0009).
 
     sshd "failed password" -user:root src_ip:203.0.113.* severity:>=high
 

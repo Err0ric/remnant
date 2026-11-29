@@ -50,10 +50,11 @@ The Dashboard's Needs you list includes AI Watch items (owner, 2026-11-11).
 | Investigate | Logs | Search, Saved searches |
 | Investigate | Ask AI | none |
 | Investigate | People & devices | People, Devices, Saved investigations |
+| Investigate | Microsoft 365 (D280, owner 2026-11-18) | Sign-ins, Mail, Admin |
 | AI | AI usage | Services, People, Inventory |
 | AI | Agents | Sessions, MCP servers, Accounts |
 | Pinned, lower weight | Health (status dot only when something is wrong) | Sources, Collectors, Delivery |
-| Pinned, lower weight | Reports | none |
+| Pinned, lower weight | Reports (needs a place decided before it is built: with Microsoft 365 the rail is at 10, D280) | none |
 | Pinned, lower weight | Settings | own sub-nav (D70) plus System; only sections the role can use |
 
 The full alert page (D229) and entity pages have no rail entry. They carry a breadcrumb and are reached from Alerts, any EntityLink, and Ctrl+K.
@@ -67,8 +68,8 @@ The full alert page (D229) and entity pages have no rail entry. They carry a bre
 | Alerts: Schedules | Keep | Alerts > Schedules. A schedule targets a saved search or a detection rule and has its own delivery log |
 | Saved searches (rail) | Move | Logs > Saved searches, with a Scheduled column linking to Alerts > Schedules |
 | "Connected apps" group | Remove | n/a |
-| Microsoft 365 Overview | Move (amended by D249, owner 2026-11-13; was Remove) | The top of the Logs Sign-ins view; the headline numbers are also in the Dashboard Identity section |
-| Microsoft 365 Sign-ins, Mail, Admin | Move | Logs Views menu (preset source, columns, filters) and a Microsoft 365 section on the person page |
+| Microsoft 365 Overview | Move (amended by D249, owner 2026-11-13; was Remove) | The top of the Microsoft 365 Sign-ins tab (D280); the headline numbers are also in the Dashboard Identity section |
+| Microsoft 365 Sign-ins, Mail, Admin | Move (amended by D280, owner 2026-11-18; was the Logs Views menu) | Microsoft 365, a rail entry under Investigate below People & devices, with these three tabs; and a Microsoft 365 section on the person page |
 | Microsoft 365 Apps | Move | AI usage > Inventory, Type filter |
 | AI usage: Inventory | Keep | Governance register of four types (AI services, agents, MCP servers, Microsoft 365 apps), review status per item |
 | AI usage: Review | Merge | Inventory, Status filter. Opens on Unreviewed; when nothing is unreviewed it opens on All with "0 to review" in the header. The "N to review" count links here |
@@ -332,7 +333,7 @@ The Builder ports the check to `scripts/check-contrast.py` so CI fails when a to
 | Good | Cost |
 |---|---|
 | Rail fits any screen without scrolling; the first two entries are jobs 1 and 2 | Sub-pages lose one-click access from the rail. Mitigation: last tab remembered per browser; Ctrl+K lists every tab under Navigate |
-| New connectors (Okta, Google Workspace, CloudTrail) add Logs views, not nav groups | Microsoft 365 has no landing page; its summary exists only while the Dashboard Identity section is shown |
+| New connectors (Okta, Google Workspace, CloudTrail) add no nav groups (amended by D280: Microsoft 365 is a rail page, and Logs has no Views menu) | A connector page takes a rail entry, and the rail has 10 |
 | Two queues with clear names | The Inventory Status filter and the Alerts State and Category filters are load-bearing and need tests |
 | Every page reads the same way | Every page header is touched once, by the shared `PageHeader` PR |
 | Less text on screen | A fresh install has less guidance. Mitigation: the "Not set up" empty state, Settings > Start here, and the one allowed "what this shows" line |

@@ -39,26 +39,20 @@ async function openWith(
 
 afterEach(() => vi.restoreAllMocks());
 
-const LINE = /Comparisons start Dec 27, when the window before has data/;
+const LINE = /No comparison yet: comparisons start Dec 27, once the 7 days before have data/;
 
-describe("Comparisons start, from the server's date", () => {
+describe("When comparisons start, from the server's date", () => {
+  // A date after today reads as a future date with its reason (PL13), not as a wrong one.
   it("names the hour for a 24-hour window and the day otherwise", () => {
     const at = new Date("2026-11-17T18:00:00Z");
     const hour = at.toLocaleTimeString("en-US", { hour: "numeric" });
     expect(compareLine(false, at.toISOString(), "the previous 24 hours")).toBe(
-      `Comparisons start Nov 17, ${hour}, when the window before has data`,
+      `No comparison yet: comparisons start Nov 17, ${hour}, once the 24 hours before have data`,
     );
     expect(compareLine(false, at.toISOString(), "the previous 7 days")).toBe(
-      "Comparisons start Nov 17, when the window before has data",
+      "No comparison yet: comparisons start Nov 17, once the 7 days before have data",
     );
     expect(compareLine(false, null, "the previous 7 days")).toBe("No comparison yet");
-  });
-
-  it("on Agents", async () => {
-    await openWith("/agents", (u, body) =>
-      u.includes("/api/agents/overview") ? body && { ...body, history: NOT_COMPARED } : undefined,
-    );
-    expect(await screen.findByText(LINE)).toBeVisible();
   });
 
   it("on AI Watch", async () => {

@@ -64,10 +64,17 @@ describe("Entity pages from a link (product pass step 2)", () => {
       "/investigate/people#host=ftp-01",
     );
     expect(within(summary).getByRole("heading", { name: /Users tried/ })).toBeVisible();
+    // Each row's number says what it counts: a user's sign-ins, a host's events (PL14).
+    expect(within(summary).getByText("2,400 sign-ins")).toBeVisible();
+    expect(within(summary).getByText("2,619 events")).toBeVisible();
     // Sign-ins by outcome, each one click from its rows (D158).
     const slices = within(summary).getByRole("group", { name: "Sign-ins by outcome" });
-    for (const label of ["Real failures", "Interrupted", "Expired", "Other", "All"])
-      expect(within(slices).getByRole("button", { name: new RegExp(`^${label}`) })).toBeVisible();
+    for (const label of ["Real failures", "Interrupted", "Expired", "Other", "All"]) {
+      const link = within(slices).getByRole("button", { name: new RegExp(`^${label}`) });
+      expect(link).toBeVisible();
+      // Links into Logs, styled as links: no segmented control with nothing chosen (#723).
+      expect(link).toHaveClass("text-accent-text");
+    }
     expect(within(slices).getByRole("button", { name: /^Expired/ })).toHaveAttribute(
       "title",
       "Open 0 expired in Logs",
@@ -264,6 +271,32 @@ describe("Investigations (ADR-0016)", () => {
     await screen.findByRole("group", { name: /Investigation lanes/ });
     const call = spy.mock.calls.find(([u]) => String(u).includes("value=minecraft"));
     expect(String(call?.[0])).toContain("kind=user");
+  });
+
+  it("does not repeat a card's group heading on the card (polish pass, 2026-11-23)", async () => {
+    await openInvestigate("/investigate/people#user=root");
+    await userEvent.click(await screen.findByRole("button", { name: "How it connects" }));
+    const card = await screen.findByRole("button", { name: /Activities: Failed password/ });
+    const texts = [...card.querySelectorAll("text")].map((t) => t.textContent);
+    // Under the Authentication heading: the count alone; the accessible name keeps both.
+    expect(texts).toContain("4 events");
+    expect(texts).not.toContain("Authentication · 4 events");
+    expect(card).toHaveAccessibleName(/Authentication · 4 events/);
+    // A card with no group heading of its own keeps its kind.
+    const entity = screen.getByRole("button", { name: /^Entity: root/ });
+    expect([...entity.querySelectorAll("text")].map((t) => t.textContent)).toContain(
+      "User · 4 events",
+    );
+  });
+
+  it("sizes What it did's outcome column to its widest badge, in one grid", async () => {
+    await openInvestigate("/investigate/people#ip=203.0.113.9");
+    const summary = await screen.findByRole("region", { name: "Summary" });
+    const acts = await within(summary).findByRole("list", { name: "Activities" });
+    // One grid for every row (subgrid), its first column the widest badge's width.
+    expect(acts).toHaveClass("md:grid-cols-[max-content_minmax(0,1fr)_auto_auto]");
+    for (const row of within(acts).getAllByRole("listitem"))
+      expect(row).toHaveClass("md:grid-cols-subgrid", "md:col-span-4");
   });
 
   it("highlights a card's path and hands its events to Search", async () => {
@@ -566,10 +599,13 @@ describe("A person's AI activity (D189)", () => {
     // The person is the entity, not "alice@example.com&tab=ai".
     expect(String(spy.mock.calls.find(([u]) => String(u).includes("/activity?"))?.[0])).toContain(
       "/api/ai/people/alice%40example.com/activity?days=7",
-    );
+    ); // A session opens beside AI usage Activity's table (ADR-0054: Agents merged in).
+    const sessions = within(page).getByRole("region", { name: "Claude Code sessions" });
+    await userEvent.click(within(sessions).getAllByRole("button")[0]!);
+    expect(window.location.pathname + window.location.hash).toMatch(/^\/ai#open=/);
   });
 
-  it("is where AI usage and Agents send a person", async () => {
+  it("is where AI usage sends a person", async () => {
     const { entityHref } = await import("@/lib/entity");
     expect(entityHref({ kind: "user", value: "dana@example.com" }, "ai")).toBe(
       "/investigate/people#user=dana%40example.com&tab=ai",

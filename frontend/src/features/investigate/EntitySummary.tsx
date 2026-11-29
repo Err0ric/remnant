@@ -31,6 +31,25 @@ function plural(x: number, one: string, many: string): string {
   return `${n(x)} ${x === 1 ? one : many}`;
 }
 
+/** A list's number: "top 10 of 12" when it shows fewer than the number (as the address
+ * page's sections say it), else the number; a lower bound reads "1,000+". */
+export function topOf(listed: number, total: number, atLeast = false): string {
+  const t = `${n(total)}${atLeast ? "+" : ""}`;
+  return total > listed || atLeast ? `top ${n(listed)} of ${t}` : t;
+}
+
+/** A Hosts or Users card's note, from the KPI's own number. */
+export function listNote(s: Summary, k: "host" | "user", listed: number): string {
+  return topOf(listed, k === "user" ? s.users : s.hosts);
+}
+
+/** Where Succeeded's sign-ins are in How it connects when some are not on Sign-in
+ * succeeded: lines shown by their own words ("User-ID login"), so the numbers add up. */
+export function byLine(s: Summary): string {
+  const m = s.succeeded_by_line ?? 0;
+  return m ? ` (${n(m)} of them on cards named by their own line, such as User-ID login)` : "";
+}
+
 /** The page's answer in one sentence (product pass, "lead with the answer"). */
 export function finding(s: Summary, rangeWords: string): string {
   if (!s.events)
@@ -41,11 +60,11 @@ export function finding(s: Summary, rangeWords: string): string {
     ? ` From ${s.geo.country_name}${s.geo.asn ? `, AS${s.geo.asn}` : ""}${s.geo.org ? ` ${s.geo.org}` : ""}.`
     : "";
   if (s.kind === "ip" && s.failed)
-    return `${plural(s.failed, "failed sign-in", "failed sign-ins")}${top ? ` against ${top}` : hosts.length > 1 ? ` against ${n(hosts.length)} hosts` : ""} over ${rangeWords}, ${n(s.succeeded)} succeeded.${where}`;
+    return `${plural(s.failed, "failed sign-in", "failed sign-ins")}${top ? ` against ${top}` : s.hosts > 1 ? ` against ${n(s.hosts)} hosts` : ""} over ${rangeWords}, ${n(s.succeeded)} succeeded${byLine(s)}.${where}`;
   if (s.kind === "user")
     return `${plural(s.sign_ins, "sign-in", "sign-ins")} (${n(s.failed)} failed) from ${plural(s.addresses, "address", "addresses")} to ${plural(s.hosts, "host", "hosts")} over ${rangeWords}.`;
   if (s.kind === "host" && s.sign_ins)
-    return `${plural(s.events, "event", "events")} over ${rangeWords}; ${plural(s.failed, "failed sign-in", "failed sign-ins")} by ${plural(s.users, "user", "users")}, ${n(s.succeeded)} succeeded.`;
+    return `${plural(s.events, "event", "events")} over ${rangeWords}; ${plural(s.failed, "failed sign-in", "failed sign-ins")} by ${plural(s.users, "user", "users")}, ${n(s.succeeded)} succeeded${byLine(s)}.`;
   // On an address the cards below read more (DHCP names it in a line's text): say which.
   const which = s.kind === "ip" ? " with this address as source or destination" : "";
   return `${plural(s.events, "event", "events")}${which} from ${plural(s.sources.length, "source", "sources")} over ${rangeWords}.${where}`;
@@ -99,10 +118,12 @@ export function SignInSlices({ s, onSearch }: { s: Summary; onSearch: (sql: stri
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <span className="text-text-secondary">Sign-ins</span>
+      {/* Links into Logs, one per outcome, not a filter with a choice: styled as links
+          (the second design review of PR 723: a segmented row with nothing selected read as dead). */}
       <div
         role="group"
         aria-label="Sign-ins by outcome"
-        className="flex flex-wrap rounded border border-border"
+        className="flex flex-wrap items-center gap-x-4 gap-y-1"
       >
         {slices.map((x) => (
           <button
@@ -110,7 +131,7 @@ export function SignInSlices({ s, onSearch }: { s: Summary; onSearch: (sql: stri
             type="button"
             onClick={() => onSearch(x.search_sql)}
             title={`Open ${x.count.toLocaleString()} ${x.key === "all" ? "sign-ins" : x.label.toLowerCase()} in Logs`}
-            className="flex h-7 items-center gap-1.5 border-r border-border px-2.5 last:border-r-0 hover:bg-surface-head"
+            className="flex items-center gap-1.5 text-accent-text hover:underline"
           >
             {x.label}
             <span className="font-mono tabular-nums text-text-muted">
@@ -148,11 +169,15 @@ export function Activities({
   if (!s.activities.length) return null;
   return (
     <Card title="What it did" note="by outcome">
-      <ul aria-label="Activities">
+      {/* One grid for every row, so the outcome column is as wide as the widest badge shown. */}
+      <ul
+        aria-label="Activities"
+        className="md:grid md:grid-cols-[max-content_minmax(0,1fr)_auto_auto]"
+      >
         {s.activities.map((a, i) => (
           <li
             key={i}
-            className="grid grid-cols-1 gap-x-3 gap-y-1 border-b border-border px-3 py-2 text-sm last:border-0 md:grid-cols-[6rem_minmax(0,1fr)_auto_auto]"
+            className="grid grid-cols-1 gap-x-3 gap-y-1 border-b border-border px-3 py-2 text-sm last:border-0 md:col-span-4 md:grid-cols-subgrid"
           >
             <span>
               <OutcomeBadge
@@ -247,7 +272,7 @@ export function EntitySummary({
             value={n(s.succeeded)}
             // The one place a success from an address is marked: badges stay neutral.
             tone={s.succeeded ? "text-warn" : ""}
-            title="Sign-ins that succeeded from this address"
+            title={`Sign-ins that succeeded from this address${byLine(s)}`}
           />,
           <Kpi key="u" label="Users tried" value={n(s.users)} />,
           <Kpi key="h" label="Hosts targeted" value={n(s.hosts)} />,
@@ -336,17 +361,28 @@ export function EntitySummary({
       {hosts.length || users.length ? (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {[
-            { title: kind === "ip" ? "Hosts targeted" : "Hosts", list: hosts, k: "host" as const },
-            { title: kind === "ip" ? "Users tried" : "Users", list: users, k: "user" as const },
+            // Each row's number with its unit (PL14): a host's events, a user's sign-ins.
+            {
+              title: kind === "ip" ? "Hosts targeted" : "Hosts",
+              list: hosts,
+              k: "host" as const,
+              unit: ["event", "events"] as const,
+            },
+            {
+              title: kind === "ip" ? "Users tried" : "Users",
+              list: users,
+              k: "user" as const,
+              unit: ["sign-in", "sign-ins"] as const,
+            },
           ].map((col) =>
             col.list.length ? (
-              <Card key={col.k} title={col.title} note={col.list.length.toLocaleString()}>
+              <Card key={col.k} title={col.title} note={listNote(s, col.k, col.list.length)}>
                 <ul className="px-3 py-1 text-sm">
-                  {col.list.slice(0, 10).map((t) => (
+                  {col.list.map((t) => (
                     <li key={t.value} className="flex gap-2 py-0.5">
                       <EntityLink kind={col.k} value={t.value} className="min-w-0 font-mono" />
                       <span className="ml-auto font-mono tabular-nums text-text-secondary">
-                        {n(t.events)}
+                        {plural(t.events, col.unit[0], col.unit[1])}
                       </span>
                     </li>
                   ))}

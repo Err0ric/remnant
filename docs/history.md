@@ -58,7 +58,7 @@ A slice is done when every box below is checked, demoed end to end from a fresh 
 
 ### Slice 4: Sigma + explain with citations
 - [x] pySigma DuckDB backend with the compatibility pipeline (`detect/pipelines/compat.py`) compiles the SigmaHQ core rule set for `linux` and `windows` logsources; compile rate reported in the PR and recorded in `docs/SPEC.md`
-- [x] OCSF-native pipeline is not started; a stub file and a `docs/BACKLOG.md` entry are enough
+- [x] OCSF-native pipeline is not started; a stub file and a `docs/proposals/BACKLOG.md` entry are enough
 - [x] Rules run on demand over a time range and on a schedule; matches stored with rule id and event ids
 - [x] Saved searches can be scheduled (cron or presets); runs store count, duration, capped sample, and `sources_in_scope`; last 30 runs kept
 - [x] Schedules run as the owner with permissions re-checked each run; pause on loss of access; never re-ask the LLM
@@ -92,11 +92,11 @@ A slice is done when every box below is checked, demoed end to end from a fresh 
 - [x] Optional endpoint agent per ADR-0017: generated OpenTelemetry Collector configs per agent group, Windows XML and journald conversion at the receiver, install guide (configs tested by conversion of sample payloads; first run on real endpoints pending)
 - [x] Health page per ADR-0019: one view of sources, connectors, per-machine agents, watched devices (seen in events, never contacted), alert targets, and schedules; silence and volume-drop alerts for watched devices
 - [x] Investigation per ADR-0016: AI toggle in the Search bar, facet sidebar, Suspicious presets, entity risk, investigator graph with AI flow mode
-- [ ] Okta, Google Workspace, AWS CloudTrail connectors (deferred by the owner 2026-10-17; in `docs/BACKLOG.md`)
+- [ ] Okta, Google Workspace, AWS CloudTrail connectors (deferred by the owner 2026-10-17; in `docs/proposals/BACKLOG.md`)
 
 ### Slice 8 (v0.3): enrichment, integrity, tiering
 - [x] GeoIP/ASN and threat intel enrichment at query time, with feed freshness shown (per ADR-0023: DB-IP Lite, abuse.ch Feodo Tracker and ThreatFox, uploaded lists; local lookups only; automatic updates off until turned on; freshness on Settings > Enrichment and Health)
 - [x] Hash-chained partitions, scheduled verification, integrity report export (per ADR-0022: a ledger of every lake file plus an audit row chain, daily and on-demand checks, signed seals with optional off-server copies, signed JSON report)
-- [ ] Object-storage tier for older partitions, queried in place (deferred by the owner 2026-10-17; in `docs/BACKLOG.md`)
+- [ ] Object-storage tier for older partitions, queried in place (deferred by the owner 2026-10-17; in `docs/proposals/BACKLOG.md`)
 - [x] Case handoff to TheHive / DFIR-IRIS / webhook (per ADR-0024: any alert target, webhook JSON or a short chat/email list; native TheHive and DFIR-IRIS not built, by the owner's choice)
 

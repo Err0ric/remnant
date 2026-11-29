@@ -1,4 +1,4 @@
-import { ChevronDown, MoreHorizontal } from "lucide-react";
+import { MoreHorizontal } from "lucide-react";
 import {
   useEffect,
   useId,
@@ -56,11 +56,9 @@ const SECONDARY =
 
 interface OverflowProps {
   items: HeaderAction[];
-  /** A named menu ("Views") shows its name on the button; without one it is "More". */
-  label?: string;
 }
 
-function Overflow({ items, label }: OverflowProps) {
+function Overflow({ items }: OverflowProps) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -117,24 +115,14 @@ function Overflow({ items, label }: OverflowProps) {
       <button
         ref={trigger}
         type="button"
-        aria-label={label ?? "More actions"}
+        aria-label="More actions"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((v) => !v)}
-        className={cn(
-          SECONDARY,
-          label ? "flex items-center gap-1.5" : "flex w-8 items-center justify-center px-0",
-        )}
+        className={cn(SECONDARY, "flex w-8 items-center justify-center px-0")}
       >
-        {label ? (
-          <>
-            {label}
-            <ChevronDown size={14} aria-hidden />
-          </>
-        ) : (
-          <MoreHorizontal size={16} aria-hidden />
-        )}
+        <MoreHorizontal size={16} aria-hidden />
       </button>
       {open ? (
         <div
@@ -182,34 +170,10 @@ export function PageHeader({
 }: PageHeaderProps) {
   // The tab bar's list, the one the rail's current entry draws too (D268).
   const { place, tabs, isOpen, href, onClick } = usePageTabs();
-  // The page's views (Logs: the Microsoft 365 lists), behind one "Views" menu on every tab
-  // of the page. They are server-built lists, so they do not depend on SQL access. The
-  // first item goes back to the page's own first tab.
-  const viewTabs = place ? place.area.tabs.filter((t) => t.view) : [];
-  const views: HeaderAction[] = viewTabs.length
-    ? [
-        ...(tabs[0]
-          ? [
-              {
-                label: tabs[0].label,
-                onClick: () => navigate(tabs[0]!.page, tabs[0]!.tab),
-                // Already there: the open place is the disabled item, as for a view.
-                disabled: key(tabs[0]) === key(place!.tab),
-              },
-            ]
-          : []),
-        ...viewTabs.map((t) => ({
-          label: t.label,
-          onClick: () => navigate(t.page, t.tab),
-          disabled: key(t) === key(place!.tab),
-        })),
-      ]
-    : [];
   const withTabs = tabs.length > 1;
   const shown = secondary.slice(0, 2);
   const more = [...secondary.slice(2), ...menu];
-  const hasActions =
-    shown.length > 0 || more.length > 0 || views.length > 0 || primary !== undefined;
+  const hasActions = shown.length > 0 || more.length > 0 || primary !== undefined;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_auto] border-b border-border bg-surface px-5">
       {breadcrumb ? (
@@ -312,7 +276,6 @@ export function PageHeader({
               {a.label}
             </button>
           ))}
-          {views.length ? <Overflow label="Views" items={views} /> : null}
           {more.length ? <Overflow items={more} /> : null}
           {primary ? (
             <button

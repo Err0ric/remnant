@@ -1,4 +1,5 @@
-"""Named ingest tokens per deployment for OTLP sources (owner, 2026-10-29; SPEC D127).
+"""Named ingest tokens per deployment for OTLP sources (owner, 2026-10-29; SPEC D127), and
+per device for browser extension sources (ADR-0056 row 5): each token names one source.
 
 A plugin package carries a working credential, so each deployment ("pilot", "all
 Windows") gets its own token: revoking one cuts off that deployment only. The token is
@@ -20,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from app.core.errors import NotFoundError, SourceRejectedError
-from app.ingest.sources import hash_token
+from app.ingest.sources import TOKEN_KINDS, hash_token
 from app.meta.db import MetaDB
 from app.meta.secrets import SecretBox
 
@@ -47,6 +48,7 @@ class Unknown:
     first_at: str
     last_at: str
     count: int
+    receiver: str = "otlp"  # or "browser": the receiver that refused it
 
 
 @dataclass(slots=True)
@@ -81,10 +83,10 @@ class OtlpTokens:
         self._touched: dict[tuple[str, str], float] = {}
         self._lock = threading.Lock()
         self._errors_at: dict[str, float] = {}
-        self._unknown: OrderedDict[tuple[str, str], Unknown] = OrderedDict()
+        self._unknown: OrderedDict[tuple[str, str, str], Unknown] = OrderedDict()
 
     def create(self, source_id: str, name: str, user_id: str | None) -> tuple[Token, str]:
-        """A new token for an OTLP source; the plain token is returned once."""
+        """A new token for an OTLP or browser source; the plain token is returned once."""
         token = "rmt_" + secrets.token_urlsafe(32)
         tid = str(uuid.uuid4())
         now = datetime.now(UTC).isoformat()
@@ -94,8 +96,8 @@ class OtlpTokens:
             ).fetchone()
             if row is None:
                 raise NotFoundError("No such source")
-            if row["kind"] != "otlp":
-                raise SourceRejectedError("Ingest tokens are for OTLP sources only")
+            if row["kind"] not in TOKEN_KINDS:
+                raise SourceRejectedError("Ingest tokens are for OTLP and browser sources only")
             con.execute(
                 "INSERT INTO otlp_tokens (token_id, source_id, name, prefix, token_hash, sealed,"
                 " created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -199,7 +201,14 @@ class OtlpTokens:
             ).fetchone()
         return Match(str(legacy["source_id"]), LEGACY, False) if legacy else None
 
-    def failed(self, match: Match | None, prefix: str | None, client: str, reason: str) -> None:
+    def failed(
+        self,
+        match: Match | None,
+        prefix: str | None,
+        client: str,
+        reason: str,
+        receiver: str = "otlp",
+    ) -> None:
         """Record why the receiver refused a request (D170): on the named token when the
         token is one of ours (at most every 10 seconds per token), else among recent
         unknown tokens by prefix. Never the token itself."""
@@ -218,20 +227,20 @@ class OtlpTokens:
             return
         if match is not None or not prefix:
             return
-        key = (prefix[:8], client[:64])
+        key = (prefix[:8], client[:64], receiver)
         with self._lock:
             had = self._unknown.pop(key, None)
             if had is None:
-                had = Unknown(key[0], key[1], now, now, 0)
+                had = Unknown(key[0], key[1], now, now, 0, receiver)
             had.last_at, had.count = now, had.count + 1
             self._unknown[key] = had
             while len(self._unknown) > UNKNOWN_KEPT:
                 self._unknown.popitem(last=False)
 
-    def unknown(self) -> builtins.list[Unknown]:
-        """Refused tokens that match none of ours, newest first."""
+    def unknown(self, receiver: str = "otlp") -> builtins.list[Unknown]:
+        """Refused tokens that match none of ours at this receiver, newest first."""
         with self._lock:
-            return [*reversed(self._unknown.values())]
+            return [u for u in reversed(self._unknown.values()) if u.receiver == receiver]
 
     def seen(self, match: Match, hosts: set[str]) -> None:
         """Record that this token sent, and from which hosts (at most every 5 minutes)."""

@@ -190,12 +190,13 @@ export function Kpi({
           data-drill=""
           onClick={openExtra}
           title={`Open ${extra.noun} in Logs`}
-          className={cn(DRILL, "self-start text-sm text-text-muted")}
+          className={cn(DRILL, "self-start text-left text-sm text-text-muted")}
         >
           {extra.text}
         </button>
       ) : null}
-      {context ? <span className="line-clamp-2 text-sm text-text-muted">{context}</span> : null}
+      {/* In full: every context here is a few fixed words or a short link. */}
+      {context ? <span className="text-sm text-text-muted">{context}</span> : null}
     </div>
   );
 }
@@ -313,9 +314,9 @@ function FailedTrend({ s }: { s: DashboardSections }) {
   return (
     <TrendChart
       title={`Failed sign-ins per ${hourly ? "hour" : "day"}`}
-      note={`${id.failed.value.toLocaleString()} of ${id.sign_ins.toLocaleString()} sign-ins failed (${rate}%)${
-        begin !== undefined ? `; no data before ${dayFmt(at(begin))}` : ""
-      }`}
+      // Where the data starts goes in the legend, not here: the caption stays one line at
+      // 1280 px, as the skeleton's box assumes (fix list item 27).
+      note={`${id.failed.value.toLocaleString()} of ${id.sign_ins.toLocaleString()} sign-ins failed (${rate}%)`}
       firstWithData={begin}
       partial="so far"
       series={[{ key: "failed", label: "Failed sign-ins", values: t.counts, color: "warn" }]}
@@ -346,6 +347,9 @@ function FailedTrend({ s }: { s: DashboardSections }) {
           items={[
             { label: "This window", color: "warn" },
             ...(id.history.compared ? [{ label: before, dashed: true }] : []),
+            ...(begin !== undefined
+              ? [{ label: `No data before ${dayFmt(at(begin))}`, hatch: true }]
+              : []),
           ]}
         />
       }
@@ -999,7 +1003,8 @@ const PART_NAME: Record<Part, string> = {
  * heights on the synthetic demo and the synthetic 30-day lake at 1280 and 1440 px, so a
  * first visit never moves. Later visits take the height it had loaded last time (`Slot`). */
 const FALLBACK: Record<Part, Record<PageWindow, number>> = {
-  identity: { "24h": 411, "7d": 411, "30d": 429 },
+  // Risky mail rules' context line takes three lines at 1280 and 1440 px, shown in full.
+  identity: { "24h": 429, "7d": 429, "30d": 429 },
   attacks: { "24h": 419, "7d": 419, "30d": 419 },
   detections: { "24h": 211, "7d": 403, "30d": 403 },
 };

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { EntityLink } from "@/components/EntityLink";
 import { InlineError } from "@/components/InlineError";
 import { When } from "@/components/When";
-import { TierBadge } from "@/features/ai/AccountsCard";
+import { TierBadge } from "@/features/ai/TierBadge";
 import { ApiError, api, type PersonAiCount } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { navigateTab } from "@/lib/route";
@@ -178,7 +178,7 @@ export function PersonAiActivity({ person, days }: { person: string; days: numbe
                 <button
                   type="button"
                   onClick={() =>
-                    navigateTab("agents", "sessions", `session=${encodeURIComponent(s.session_id)}`)
+                    navigateTab("ai", "activity", `open=${encodeURIComponent(s.session_id)}`)
                   }
                   className="text-left text-accent-text hover:underline"
                 >

@@ -26,7 +26,7 @@ MAC_ID = "33333333-3333-4333-8333-333333333333"
 RULES = {
     "win.yml": f"""title: Failed logon
 id: {WIN_ID}
-author: Jane Doe
+author: Jordan Doe
 level: medium
 tags: [attack.credential-access, attack.t1110, cve.2026-0001]
 logsource: {{product: windows, service: security}}

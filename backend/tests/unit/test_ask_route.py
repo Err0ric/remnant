@@ -83,16 +83,16 @@ def test_a_plan_filters_on_the_named_entities_with_bound_values() -> None:
     found = lib.find("linux_auth", "ssh_logins")
     assert found is not None
     _, q = found
-    ident = IdentityMap(domains=["example.com"], aliases={"dana.k": "dana"})
+    ident = IdentityMap(domains=["example.com"], aliases={"dana2": "dana"})
     entities = [
         Entity("user", "dana@example.com"),
         Entity("ip", "203.0.113.9"),
         Entity("host", "ws-1"),
     ]
     p = plan(q, ["user", "client", "result", "attempts"], entities, {}, ident)
-    assert p.filters == ["user = dana@example.com (also dana, dana.k)", "client = 203.0.113.9"]
+    assert p.filters == ["user = dana@example.com (also dana, dana2)", "client = 203.0.113.9"]
     assert p.unused == [Entity("host", "ws-1")]  # the query has no host column: said, not hidden
     assert "dana" not in p.sql and "203.0.113.9" not in p.sql  # values are parameters
-    assert sorted(v for k, v in p.params.items() if k.startswith("ask_user")) == ["dana", "dana.k"]
+    assert sorted(v for k, v in p.params.items() if k.startswith("ask_user")) == ["dana", "dana2"]
     assert p.params["ask_ip_1"] == "203.0.113.9"
     guard(compile_sql(p.sql), ["events"])  # the guard accepts the wrapped SQL

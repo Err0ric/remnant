@@ -36,8 +36,9 @@ permissions:
 
 jobs:
   # Private dev repo only (its minutes are limited): a PR runs the backend job only when
-  # backend/, library/, templates/ or scripts/ changed, and the frontend job only when
-  # frontend/ changed (a change to this file runs both). Scale tests never run here
+  # backend/, library/, templates/, scripts/ or extension/ changed (its manifest is checked
+  # against the catalog), and the frontend job only when frontend/ or extension/ changed (a
+  # change to this file runs both). Scale tests never run here
   # (`-m scale` is excluded by default; run them with the scale workflow, on demand), and
   # a private-repo PR run skips `-m slow`, which the queue runs before every merge (D216).
   # The public repo always runs everything.
@@ -64,8 +65,8 @@ jobs:
         run: |
           files=$(git diff --name-only "$BASE"...HEAD)
           echo "$files"
-          echo "backend=$(echo "$files" | grep -qE '^(backend|library|templates|scripts)/|^\.github/workflows/ci\.yml$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "frontend=$(echo "$files" | grep -qE '^frontend/|^\.github/workflows/ci\.yml$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "backend=$(echo "$files" | grep -qE '^(backend|library|templates|scripts|extension)/|^\.github/workflows/ci\.yml$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "frontend=$(echo "$files" | grep -qE '^(frontend|extension)/|^\.github/workflows/ci\.yml$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: Self-hosted runner, leave nothing behind
         if: always() && runner.environment == 'self-hosted'
         working-directory: .
@@ -190,6 +191,9 @@ jobs:
           node-version-file: frontend/package.json  # engines.node, exact (D217)
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Browser extension tests (Node's own runner, no install)
+        working-directory: .
+        run: node --test "extension/tests/*.test.mjs"
       - run: pnpm install --frozen-lockfile
       - name: Known vulnerabilities in shipped packages (docs/security/dependencies.md)
         # Findings fail at once; only an error from the audit service is retried (3 tries).

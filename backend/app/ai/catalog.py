@@ -12,7 +12,7 @@ import json
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -103,6 +103,59 @@ def shipped() -> tuple[ServiceDef, ...]:
     if len(ids) != len(set(ids)):
         raise ValueError("Catalog ids must be unique")
     return items
+
+
+# The kinds of service people use as a website (ADR-0056 row 3): the browser extension's
+# hosts. Not api (programs call it), agent_platform, mcp_registry, or non_usage.
+BROWSER_KINDS = frozenset({"chat", "coding", "writing", "image", "meetings"})
+# Hosts of those services that programs or pages load but people do not open (ADR-0056
+# row 3). The catalog marks no host, so: a host with an api, cdn, proxy, static, or assets
+# label part, or a usercontent name (file and asset hosts), and the API hosts named here.
+NOT_WEBSITES = frozenset({"githubcopilot.com"})
+_NOT_WEBSITE = re.compile(r"(^|[.-])(api|cdn|proxy|static|assets)([.-]|$)|usercontent")
+
+
+def is_website(host: str) -> bool:
+    """False for an API, file, or asset host (rule above), which the extension leaves out."""
+    return host not in NOT_WEBSITES and not _NOT_WEBSITE.search(host)
+
+
+def _letters(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def _vendor_domain(s: ServiceDef | Service, domain: str) -> bool:
+    """The vendor's own domain on a service named otherwise, beside its product's own
+    website host: x.ai for Grok (vendor xAI, beside grok.com)."""
+    vendor, labels = _letters(s.vendor), domain.split(".")
+    return (
+        len(s.domains) > 1
+        and len(labels) == 2
+        and bool(vendor)
+        and vendor in (labels[0], "".join(labels))
+        and vendor not in _letters(s.name)
+    )
+
+
+def browser_hosts(services: Iterable[ServiceDef | Service]) -> list[str]:
+    """The AI website hosts the browser extension runs on (ADR-0056 rows 3 and 7): the
+    domains of services of a browser kind, less a vendor's broad domain, which is one that
+    another service has a host under (openai.com, beside api.openai.com) or the vendor's
+    own domain beside the product's (`_vendor_domain`), and less API, file, and asset
+    hosts (`is_website`). A host under another kept one is left out: the extension also
+    runs on each host's subdomains."""
+    items = list(services)
+    every = [(s.id, d) for s in items for d in s.domains]
+    kept = {
+        d
+        for s in items
+        if s.kind in BROWSER_KINDS
+        for d in s.domains
+        if is_website(d)
+        and not _vendor_domain(s, d)
+        and not any(o != s.id and h.endswith("." + d) for o, h in every)
+    }
+    return sorted(d for d in kept if not any(d.endswith("." + k) for k in kept))
 
 
 def _changes[F: Callable[..., Any]](fn: F) -> F:

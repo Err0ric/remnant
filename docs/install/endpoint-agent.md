@@ -41,7 +41,7 @@ sudo systemctl restart otelcol-contrib
 
 ## 4. Check it
 
-Within a minute the source shows **Reading** and a received time. Search `source:agents_workstations` and look at **Fields > Host**: one entry per machine sending.
+Within a minute the source shows **Flowing** and a received time. Search `source:agents_workstations` and look at **Fields > Host**: one entry per machine sending.
 
 Per-host check-in (save it and put it on a schedule to list hosts silent for a day):
 

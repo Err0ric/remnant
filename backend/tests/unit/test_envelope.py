@@ -1,5 +1,6 @@
 """Envelope parser test matrix (CLAUDE.md section 6, SPEC 3.5)."""
 
+import re
 import time
 from datetime import UTC, datetime
 
@@ -124,6 +125,32 @@ def test_5424_with_structured_data_and_bom() -> None:
         "examplePriority@32473": {"class": "high"},
     }
     assert env.msg == "An application event"
+
+
+def test_5424_written_by_rsyslog_from_a_3164_line_has_no_leading_space() -> None:
+    # rsyslog keeps the space after a 3164 tag at the start of its msg property, so
+    # RSYSLOG_SyslogProtocol23Format (docs/ingest/rsyslog.md) writes two spaces before
+    # the message. Seen with rsyslog 8.2312.0; the raw line keeps both.
+    line = "<30>1 2026-10-09T20:00:29+00:00 ns1 named 800 - -  client 10.20.1.5#36784: query"
+    env = parser().parse(line)
+    assert (env.rfc, env.app_name, env.procid) == ("5424", "named", "800")
+    assert env.msg == "client 10.20.1.5#36784: query"
+    assert env.errors == ()
+
+
+def test_5424_after_structured_data_one_extra_space_is_dropped_and_no_more() -> None:
+    env = parser().parse('<30>1 2026-10-09T20:00:29Z ns1 app - - [a@1 k="v"]  two spaces')
+    assert env.msg == "two spaces"
+    env = parser().parse("<30>1 2026-10-09T20:00:29Z ns1 app - - -    indented")
+    assert env.msg == "  indented"
+
+
+def test_5424_extra_space_is_gone_for_every_pattern_so_tolerant_ones_keep_matching() -> None:
+    # A custom pattern anchored on the old leading space (`^ user=`) stops matching; one
+    # written with `\s*` matches both forms. The release note says so (review of #748).
+    env = parser().parse("<30>1 2026-10-09T20:00:29+00:00 ns1 myapp 800 - -  user=alice")
+    assert re.match(r"^\s*user=", env.msg)
+    assert not re.match(r"^ user=", env.msg)
 
 
 def test_5424_escaped_sd_values() -> None:

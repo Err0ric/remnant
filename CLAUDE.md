@@ -62,9 +62,9 @@ If this file and `docs/SPEC.md` disagree on a product decision, the spec wins an
 - Never commit `data/`, `.env`, `*.key`, or the publish denylist.
 - **CI minutes are limited: one CI run per PR.** Open every PR as a draft (`-F draft=true`, REST API). Path filters: backend job for `backend/`, `library/`, `templates/`, `scripts/`; frontend job for `frontend/`; docs-only PRs run none. `slow` tests (over 8 s) are skipped in PR CI and run by the queue's local suite (D216; never add `not slow` to the queue). Scale tests run only from the `scale` workflow. `release-checks` runs by hand before a release and whenever an install guide's install or update commands change.
 - **Remotes (D207):** `origin` is the private dev repository; `public` is publish-only with push URL `DISABLED`. `main` tracks `origin/main`. Run `sh scripts/dev/session-check.sh` first in every session and after any restart; it restores this layout and installs the pre-push guard. `session-check.sh --verify` changes nothing and fails when the layout is wrong or `origin/main` shares any commit with the public `main`; the queue and `publish.sh` run it themselves and stop on failure. Background: `docs/history.md`.
-- **Publishing:** only `scripts/publish/publish.sh`, never through a remote. Fetch the denylist from the Project doc `claude/publish-denylist.md` into a temp file outside the repo and pass `REMNANT_DENYLIST`; the script stops with `NOT PUBLISHED` on a missing denylist, a failed scan, or a failed layout check. After a publish, write `docs/SPEC.md`, `docs/DESIGN.md`, and `CLAUDE.md` (as `docs/CLAUDE.md`) back to the Project when changed.
+- **Publishing:** only `scripts/publish/publish.sh`, never through a remote. Fetch the denylist from the Project doc `claude/publish-denylist.md` into a temp file outside the repo and pass `REMNANT_DENYLIST`; the script stops with `NOT PUBLISHED` on a missing or one-entry denylist, a failed scan, or a failed layout check, and prints how many entries it read. After a publish, write `docs/SPEC.md`, `docs/DESIGN.md`, and `CLAUDE.md` (as `docs/CLAUDE.md`) back to the Project when changed.
 - **Release notes and decisions** are one file per change (ADR-0044): `docs/release-notes.d/<pr>-<slug>.md` (or `new-<slug>.md`) with a `### Title (date)` heading, bullets, one `- What you will notice: ...` line, and a last `- What changes for existing installs: ...` line; decisions in `docs/decisions.d/D<nnn>-<slug>.md`, one table row. Run `python3 scripts/docs/assemble.py`; never hand-edit the Unreleased section or SPEC section 9 (rows D1 to D208 only for a status change).
-- **Merging:** only `scripts/dev/queue.sh <branch> <pr> ...` from the queue worktree. It checks the layout, rebases (a code conflict stops it), runs `assemble.py --prep` (numbers notes and decisions, which may renumber a decision), runs the allowlist scan on the publishable files the PR adds or changes, or on the whole tree when the PR changes the scan's rules (a finding stops it; `publish.sh` still scans the whole tree), runs the local suites, and for app changes the speed check and smoke test (section 9), marks the PR ready, waits for the CI run of the exact commit it pushed, and squash-merges. Never push to `main`; never rewrite `main` (GitHub signs the squash commits).
+- **Merging:** only `scripts/dev/queue.sh <branch> <pr> ...` from the queue worktree. It checks the layout, rebases (a code conflict stops it, and so does a release fold that another note overtook), runs `assemble.py --prep` (numbers notes and decisions, which may renumber a decision), runs the allowlist scan and the leak scan's built-in checks (`scan.py --checks-only`; the denylist is read only at publish) on the publishable files the PR adds or changes, or on the whole tree when the PR changes the scan's rules (a finding stops it; `publish.sh` still scans the whole tree), runs the local suites, and for app changes the speed check and smoke test (section 9), marks the PR ready, waits for the CI run of the exact commit it pushed, and squash-merges. Never push to `main`; never rewrite `main` (GitHub signs the squash commits).
 
 ## 5. Security rules
 
@@ -106,7 +106,7 @@ make ci                                     # what CI runs
 
 ## 7. Definition of Done
 
-Slices 1 to 8 are done (checklists in `docs/history.md`). Deferred by the owner and in `docs/BACKLOG.md`: Okta, Google Workspace, and AWS CloudTrail connectors; the object-storage tier. The current slice is Slice 9 (v0.4), per SPEC section 8 (D218) and the ranked `docs/BACKLOG.md`; firewall user-to-IP attribution follows ADR-0048, slice 0 first.
+Slices 1 to 8 are done (checklists in `docs/history.md`). Deferred by the owner and in `docs/proposals/BACKLOG.md`: Okta, Google Workspace, and AWS CloudTrail connectors; the object-storage tier. The current slice is Slice 9 (v0.4), per SPEC section 8 (D218) and the ranked `docs/proposals/BACKLOG.md`; firewall user-to-IP attribution follows ADR-0048, slice 0 first.
 
 ## 8. How to work in a session
 
@@ -116,7 +116,7 @@ Slices 1 to 8 are done (checklists in `docs/history.md`). Deferred by the owner 
 4. Reports: 15 lines at most. Lead with what merged, what failed, and what needs the owner's decision.
 5. Write the test first for parsers, guards, and the gate. Keep PRs under about 400 lines of non-fixture diff.
 6. A decision the spec does not cover gets `docs/adr/ADR-NNNN-slug.md` (with ATLAS/ATT&CK impact if AI-facing) and stops for review.
-7. No em dashes anywhere in code, docs, or UI copy. Later-slice ideas go to `docs/BACKLOG.md`.
+7. No em dashes anywhere in code, docs, or UI copy. Later-slice ideas go to `docs/proposals/BACKLOG.md`.
 8. At the end of a batch, update `docs/handoff.md`; start the next batch in a new session from it.
 
 ## 9. Owner rules for every PR (2026-11-08)

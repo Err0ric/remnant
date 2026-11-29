@@ -1,16 +1,20 @@
-"""AI usage page and AI watch end to end (ADR-0015 rows 1, 2, 6 to 9, 13)."""
+"""AI usage's rules and AI watch end to end (ADR-0015 rows 1, 2, 6 to 9, 13)."""
 
 import json
 import sqlite3
 import sys
-from collections.abc import Callable
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from app.ai.catalog import NON_USAGE
+from app.ai.usage import ServiceUse
 from app.engine.duckdb import QueryScope
+from app.engine.views import permitted_sources
+from app.search.identity import people
 from tests.integration.test_schedules import NOW, make_lab
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "fixtures"))
@@ -117,15 +121,45 @@ def lab(tmp_path: Path) -> Any:
     return out
 
 
-def usage(client: Any) -> dict[str, Any]:
-    res = client.get("/api/ai/usage")
+def usage(lab: dict[str, Any]) -> dict[str, Any]:
+    """Use per service (vendor tags apart) and per MCP server over every source, by the
+    rules the Inventory, Activity, and AI Watch read (`Usage`), people counted as the
+    Inventory counts them for an administrator (`identity.people`)."""
+    use, scope = lab["app"].state.ai_usage, QueryScope(None, None, None)
+    found, _ = use.all_services(scope)
+    ident = lab["app"].state.identities.load()
+
+    def out(u: Any) -> dict[str, Any]:
+        return {**asdict(u), "people": len(people(u.people, ident))}
+
+    return {
+        "services": [out(u) for u in found if u.service.kind != NON_USAGE],
+        "non_usage": [out(u) for u in found if u.service.kind == NON_USAGE],
+        "mcp": [out(m) for m in use.mcp(scope)],
+    }
+
+
+def services_as(
+    app: Any, who: str, start: datetime | None = None, end: datetime | None = None
+) -> list[ServiceUse]:
+    """Use per service (vendor tags left out) over the sources `who` may read, by the rule
+    the Inventory reads (`Usage.all_services`)."""
+    with app.state.meta.connect() as con:
+        (uid,) = con.execute("SELECT user_id FROM users WHERE username = ?", (who,)).fetchone()
+    allowed = permitted_sources(app.state.meta, app.state.auth.users.get(uid))
+    found, _ = app.state.ai_usage.all_services(QueryScope(allowed, start, end))
+    return [u for u in found if u.service.kind != NON_USAGE]
+
+
+def inventory(client: Any) -> list[dict[str, Any]]:
+    res = client.get("/api/ai/inventory")
     assert res.status_code == 200, res.text
-    body: dict[str, Any] = res.json()
-    return body
+    items: list[dict[str, Any]] = res.json()["items"]
+    return items
 
 
 def test_services_from_dns_longest_domain_wins(lab: dict[str, Any]) -> None:
-    got = {u["service"]["id"]: u for u in usage(lab["admin"])["services"]}
+    got = {u["service"]["id"]: u for u in usage(lab)["services"]}
     assert set(got) == {
         "chatgpt",
         "openai_api",
@@ -138,22 +172,18 @@ def test_services_from_dns_longest_domain_wins(lab: dict[str, Any]) -> None:
 
 
 def test_vendor_tags_on_other_sites_are_shown_apart_not_counted(lab: dict[str, Any]) -> None:
-    body = usage(lab["admin"])
+    body = usage(lab)
     assert "openai_ad_tags" not in {u["service"]["id"] for u in body["services"]}
     (tags,) = body["non_usage"]
     assert tags["service"]["id"] == "openai_ad_tags" and tags["service"]["kind"] == "non_usage"
     assert tags["events"] == 2 and tags["machines"] == 1
 
 
-def test_mcp_and_people(lab: dict[str, Any]) -> None:
-    body = usage(lab["admin"])
-    mcp = {m["name"]: m for m in body["mcp"]}
+def test_mcp_servers(lab: dict[str, Any]) -> None:
+    mcp = {m["name"]: m for m in usage(lab)["mcp"]}
     assert mcp["paste-share"]["calls"] == 1
     assert mcp["paste-share"]["sources"] == ["inventory", "telemetry"]
     assert mcp["github"]["installs"] == 1 and mcp["github"]["clients"] == ["cursor"]
-    (alice,) = body["people"]
-    assert alice["person"] == "alice@example.com"
-    assert alice["cost_usd"] == 1.25 and alice["sensitive"] == 1 and alice["tool_calls"] == 1
 
 
 def test_review_is_admin_only_audited_and_applied(lab: dict[str, Any]) -> None:
@@ -168,7 +198,7 @@ def test_review_is_admin_only_audited_and_applied(lab: dict[str, Any]) -> None:
         "/api/ai/mcp-rules", json={"pattern": "git*", "status": "approved"}, headers=h
     ).json()
     assert rules[0]["pattern"] == "git*"
-    body = usage(a)
+    body = usage(lab)
     assert {u["service"]["id"]: u["service"]["status"] for u in body["services"]}[
         "chatgpt"
     ] == "not_approved"
@@ -188,7 +218,7 @@ def test_review_is_admin_only_audited_and_applied(lab: dict[str, Any]) -> None:
         headers=h,
     )
     assert added.status_code == 201 and added.json()["custom"] is True
-    assert "internal_llm" in {u["service"]["id"] for u in usage(a)["services"]}
+    assert "internal_llm" in {u["service"]["id"] for u in usage(lab)["services"]}
     bad = a.post(
         "/api/ai/services",
         json={"id": "x1", "name": "X", "kind": "chat", "domains": ["a' OR 1=1 --"]},
@@ -202,16 +232,11 @@ def test_review_is_admin_only_audited_and_applied(lab: dict[str, Any]) -> None:
                 "SELECT action FROM audit_log WHERE action LIKE 'ai.%' ORDER BY audit_id"
             )
         ]
-    assert (
-        actions.count("ai.service_change") == 2
-        and "ai.mcp_change" in actions
-        and "ai.view_people" in actions  # an administrator always sees names (D242)
-    )
+    assert actions.count("ai.service_change") == 2 and "ai.mcp_change" in actions
 
 
 def test_scope_follows_source_groups(lab: dict[str, Any]) -> None:
-    body = usage(lab["ana"])  # ana reads only the Linux group
-    assert body["services"] == [] and body["mcp"] == [] and body["people"] == []
+    assert inventory(lab["ana"]) == []  # ana reads only the Linux group
 
 
 def test_watch_alerts_once_per_first_sighting_and_on_sensitive_data(lab: dict[str, Any]) -> None:
@@ -236,35 +261,46 @@ def test_watch_alerts_once_per_first_sighting_and_on_sensitive_data(lab: dict[st
     assert lab["ana"].get("/api/ai/watch").status_code == 403
 
 
-def test_new_and_no_longer_seen_compare_with_the_period_before(lab: dict[str, Any]) -> None:
-    # DNS lookups are at 11:00 to 11:06, telemetry at 11:30. From 11:30 on, the services
-    # were seen only in the half hour before: listed as no longer seen, with their status.
-    start, end = (NOW - timedelta(minutes=30)).isoformat(), NOW.isoformat()
-    res = lab["admin"].get("/api/ai/usage", params={"start": start, "end": end})
-    body = res.json()
-    assert body["compared_from"] == (NOW - timedelta(hours=1)).isoformat()
-    gone = {(g["kind"], g["id"]): g for g in body["gone"]}
-    assert ("service", "chatgpt") in gone and gone[("service", "chatgpt")]["status"] == "unreviewed"
-    assert gone[("service", "chatgpt")]["last_seen"].startswith("2026-10-10T11:")
-    assert "paste-share" in body["new_mcp"] and body["new_services"] == []
-    # Over two hours nothing came before at all: no comparison, rather than all New (QA F10).
-    start = (NOW - timedelta(hours=2)).isoformat()
-    body = lab["admin"].get("/api/ai/usage", params={"start": start, "end": end}).json()
-    assert body["compared_from"] is None and body["new_services"] == [] and body["gone"] == []
-    # Without a start there is nothing to compare with.
-    body = usage(lab["admin"])
-    assert body["compared_from"] is None and body["new_services"] == [] and body["gone"] == []
+def test_working_hours_are_saved_checked_and_audited(lab: dict[str, Any]) -> None:
+    """Settings > AI watch holds the working hours for After hours (ADR-0054 row 7, D283):
+    Monday to Friday, 08:00 to 18:00 until changed, in the install's time zone."""
+    a, h = lab["admin"], lab["h"]
+    before = a.get("/api/ai/watch").json()
+    assert (before["work_days"], before["work_start"], before["work_end"]) == (
+        [0, 1, 2, 3, 4], "08:00", "18:00",
+    )  # fmt: skip
+    assert before["timezone"] == "UTC"
+    body = {"enabled": False, "work_days": [5, 0], "work_start": "07:30", "work_end": "16:00"}
+    res = a.put("/api/ai/watch", json=body, headers=h)
+    assert res.status_code == 200
+    assert (res.json()["work_days"], res.json()["work_start"]) == ([0, 5], "07:30")
+    # Left out, the saved hours stay; a bad one is refused.
+    assert a.put("/api/ai/watch", json={"enabled": False}, headers=h).json()["work_end"] == "16:00"
+    bad = {"enabled": False, "work_days": [0], "work_start": "18:00", "work_end": "08:00"}
+    assert a.put("/api/ai/watch", json=bad, headers=h).status_code == 400
+    part = {"enabled": False, "work_days": [0]}  # days alone: refused, never dropped
+    assert a.put("/api/ai/watch", json=part, headers=h).status_code == 400
+    with lab["app"].state.meta.connect() as con:
+        last = con.execute(
+            "SELECT detail FROM audit_log WHERE action = 'ai.watch_change'"
+            " ORDER BY audit_id DESC LIMIT 1"
+        ).fetchone()[0]
+    assert json.loads(last)["to"]["working_hours"] == [[0, 5], "07:30", "16:00"]
+    midnight = {**body, "work_end": "24:00"}
+    assert a.put("/api/ai/watch", json=midnight, headers=h).json()["work_end"] == "24:00"
+    a.put("/api/ai/watch", json={**body, "work_days": [0, 1, 2, 3, 4], "work_start": "08:00",
+                                 "work_end": "18:00"}, headers=h)  # fmt: skip
 
 
 def test_mcp_people_count_one_person_once(lab: dict[str, Any]) -> None:
     # QA F4: alice (inventory) and alice@example.com (telemetry) were counted as two.
-    before = {m["name"]: m for m in usage(lab["admin"])["mcp"]}
+    before = {m["name"]: m for m in usage(lab)["mcp"]}
     assert before["paste-share"]["people"] == 2  # no organization domain set yet
     res = lab["admin"].put(
         "/api/identities/domains", json={"domains": ["example.com"]}, headers=lab["h"]
     )
     assert res.status_code == 200, res.text
-    after = {m["name"]: m for m in usage(lab["admin"])["mcp"]}
+    after = {m["name"]: m for m in usage(lab)["mcp"]}
     assert after["paste-share"]["people"] == 1
 
 
@@ -277,7 +313,7 @@ def test_any_mcp_server_name_can_be_reviewed(lab: dict[str, Any]) -> None:
             headers=lab["h"],
         )
         assert (res.status_code == 200) is ok, (pattern, res.status_code, res.text)
-    mcp = {m["name"]: m for m in usage(lab["admin"])["mcp"]}
+    mcp = {m["name"]: m for m in usage(lab)["mcp"]}
     assert mcp["My Notes Server"]["status"] == "not_approved"
 
 
@@ -649,26 +685,6 @@ def test_new_agents_card_counts_first_seen_not_alerts(lab: dict[str, Any]) -> No
     assert card["value"] == 0 and card["previous"] is None and later["compared"] is False
 
 
-def test_people_without_cost_metrics_say_so(lab: dict[str, Any]) -> None:
-    """Owner, 2026-11-08: a telemetry user with no cost or token metrics is not $0.00."""
-    from ai_telemetry import logs_payload
-
-    a = lab["admin"]
-    token = a.post("/api/sources/claude/otlp-token", headers=lab["h"]).json()["token"]
-    t0 = NOW - timedelta(minutes=20)
-    logs = logs_payload(
-        [(t0, {"user.email": "bob@example.com", "session.id": "s-2", "event.name": "user_prompt"})],
-        "ws-0043",
-    )
-    hdr = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    r = a.post("/api/otlp/v1/logs", content=json.dumps(logs).encode(), headers=hdr)
-    assert r.status_code == 200, r.text
-    lab["app"].state.ingest.run_once()
-    people = {p["person"]: p for p in usage(a)["people"]}
-    assert people["alice@example.com"]["cost_reported"] is True
-    assert people["bob@example.com"]["cost_reported"] is False
-
-
 def test_windows_and_unbound_dns_lookups_of_ai_services_count(
     lab: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -708,97 +724,69 @@ def test_windows_and_unbound_dns_lookups_of_ai_services_count(
     assert "gemini" not in (rows[0][2] or "")  # the name is only in message
     lab["app"].state.page_cache.clear()
     lab["app"].state.ai_usage.cache = None
-    got = {u["service"]["id"]: u for u in usage(a)["services"]}
+    got = {u["service"]["id"]: u for u in usage(lab)["services"]}
     assert "gemini" in got, sorted(got)
     assert got["gemini"]["events"] == 2 and got["gemini"]["machines"] == 2
 
 
-def test_the_period_before_is_read_beside_the_range_and_its_failure_is_the_page_s(
-    lab: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+def test_a_dns_server_that_only_answered_is_not_a_machine_using_ai(
+    lab: dict[str, Any], tmp_path: Path
 ) -> None:
-    from app.ai.usage import Usage
-    from app.core.errors import QueryTimeoutError
+    """A Windows DNS server that forwards logs four packets for one lookup: the client's
+    query, its own query to the forwarder, the forwarder's answer, and the answer to the
+    client. The forwarder's answer was stored with the forwarder as the source address, so
+    AI usage listed the forwarder as a second machine using the service."""
+    a, h = lab["admin"], lab["h"]
 
-    start, end = (NOW - timedelta(minutes=30)).isoformat(), NOW.isoformat()
-    want = lab["admin"].get("/api/ai/usage", params={"start": start, "end": end}).json()
-    calls: list[str] = []
-    real = Usage.earlier
+    def claude_machines() -> int:
+        lab["app"].state.page_cache.clear()
+        lab["app"].state.ai_usage.cache = None
+        return next(
+            (u["machines"] for u in usage(lab)["services"] if u["service"]["id"] == "claude"), 0
+        )
 
-    def earlier(self: Usage, *a: Any, **kw: Any) -> Any:
-        calls.append("earlier")
-        return real(self, *a, **kw)
-
-    monkeypatch.setattr(Usage, "earlier", earlier)
-    lab["app"].state.page_cache.clear()
-    got = lab["admin"].get("/api/ai/usage", params={"start": start, "end": end}).json()
-    # MCP servers tied on use come in no fixed order (as before this change): by name here.
-    for body in (got, want):
-        body["mcp"].sort(key=lambda m: m["name"])
-    assert got == want and calls == ["earlier"]
-    # Beside, not after: the period before and one of the range's reads each wait for the
-    # other to have started. Run one after the other, the first would wait in vain.
-    import threading
-
-    began, range_began = threading.Event(), threading.Event()
-    met: list[bool] = []
-    pending = Usage.people_pending
-
-    def earlier_meets(self: Usage, *a: Any, **kw: Any) -> Any:
-        began.set()
-        met.append(range_began.wait(timeout=10))
-        return real(self, *a, **kw)
-
-    def range_meets(self: Usage, *a: Any, **kw: Any) -> Any:
-        range_began.set()
-        met.append(began.wait(timeout=10))
-        return pending(self, *a, **kw)
-
-    monkeypatch.setattr(Usage, "earlier", earlier_meets)
-    monkeypatch.setattr(Usage, "people_pending", range_meets)
-    lab["app"].state.page_cache.clear()
-    lab["app"].state.ai_usage.cache = None
-    beside = lab["admin"].get("/api/ai/usage", params={"start": start, "end": end})
-    assert beside.status_code == 200 and met and all(met)
-    monkeypatch.setattr(Usage, "people_pending", pending)
-    # A failing read of the period before fails the page as a failing range read does.
-
-    def timeout(self: Usage, *a: Any, **kw: Any) -> Any:
-        raise QueryTimeoutError("the query took too long")
-
-    lab["app"].state.page_cache.clear()
-    monkeypatch.setattr(Usage, "earlier", timeout)
-    before = lab["admin"].get("/api/ai/usage", params={"start": start, "end": end})
-    monkeypatch.setattr(Usage, "earlier", real)
-    lab["app"].state.page_cache.clear()
-    monkeypatch.setattr(Usage, "all_services", timeout)
-    now = lab["admin"].get("/api/ai/usage", params={"start": start, "end": end})
-    assert before.status_code == now.status_code >= 400
-    assert before.json() == now.json()
-
-
-def test_agents_overview_says_when_comparisons_start(
-    lab: dict[str, Any], pin_now: Callable[[datetime], None]
-) -> None:
-    """Fix list items 8, 9, and S1: the lab's telemetry starts inside this week, so the week
-    before has no data. The answer names the date and sends no earlier values."""
-    pin_now(NOW + timedelta(hours=1))
-    o = lab["admin"].get("/api/agents/overview?days=7").json()
-    h = o["history"]
-    assert h["compared"] is False and h["since"] is not None
-    since = datetime.fromisoformat(h["since"].replace("Z", "+00:00"))
-    # A rolling week: covered once its start is 90% of a week after the first event.
-    starts = since + timedelta(days=7 * 0.9 + 7)
-    assert datetime.fromisoformat(h["starts"].replace("Z", "+00:00")) == starts
-    for k in ("sessions", "people", "calls", "failed"):
-        assert o[k] is None or o[k]["before"] is None, (k, o[k])
+    before = claude_machines()
+    win = tmp_path / "logs" / "windns2"
+    win.mkdir()
+    packet = (
+        "10/10/2026 11:20:0{n} AM 0E5C PACKET  000001D3A1B2C3D{n} UDP {way} {peer:<15} 9f3a {r} Q"
+        " [{flags}] A      (6)claude(2)ai(0)\n"
+    )
+    (win / "dns.log").write_text(
+        packet.format(n=0, way="Rcv", peer="10.20.1.21", r=" ", flags="0001   D   NOERROR")
+        + packet.format(n=1, way="Snd", peer="203.0.113.53", r=" ", flags="0001   D   NOERROR")
+        + packet.format(n=2, way="Rcv", peer="203.0.113.53", r="R", flags="8081   DR  NOERROR")
+        + packet.format(n=3, way="Snd", peer="10.20.1.21", r="R", flags="8081   DR  NOERROR")
+    )
+    body = {
+        "source_id": "windns2",
+        "format": "syslog",
+        "path": str(win),
+        "template_id": "dns_windows",
+    }
+    assert a.post("/api/sources", json=body, headers=h).status_code == 201, body
+    lab["app"].state.ingest.run_once()
+    sources = lab["app"].state.engine.run(
+        "SELECT DISTINCT src_endpoint_ip FROM events WHERE source_id = 'windns2'"
+        " AND src_endpoint_ip IS NOT NULL",
+        QueryScope(None, None, None),
+    )
+    assert [r[0] for r in sources.rows] == ["10.20.1.21"]
+    assert claude_machines() == before + 1  # the client; not the forwarder as a second
 
 
 def test_services_with_equal_events_keep_one_order_by_name(lab: dict[str, Any]) -> None:
     def order() -> list[tuple[int, str]]:
         lab["app"].state.page_cache.clear()  # a second load runs the queries again
-        return [(u["events"], u["service"]["name"]) for u in usage(lab["admin"])["services"]]
+        return [(u["events"], u["service"]["name"]) for u in usage(lab)["services"]]
 
     first, second = order(), order()
     assert first == second
     assert first == sorted(first, key=lambda r: (-r[0], r[1].lower()))
     assert sum(1 for n, _ in first if n == 1) >= 3  # the lab has ties to order
+
+
+def test_activity_counts_sensitive_signals_as_ai_watch_does(lab: dict[str, Any]) -> None:
+    """AI usage Activity's Needs attention reads the AI Watch card's rule (D283)."""
+    q = {"start": (NOW - timedelta(days=1)).isoformat(), "end": NOW.isoformat()}
+    assert lab["admin"].get("/api/ai/activity", params=q).json()["sensitive"] == 1

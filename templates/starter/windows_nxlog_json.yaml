@@ -1,7 +1,7 @@
 schema_version: 1
 id: windows_nxlog_json
 name: Windows events via NXLog JSON
-version: 1.0.0
+version: 1.2.0
 author: starter-pack
 description: >-
   NXLog im_msvistalog records written with to_json(), one object per line, either to a
@@ -23,7 +23,10 @@ envelope:
   defaults: [time, device_hostname]   # the syslog tag is the event provider, not a process
 
 match:
-  regex: '^\{.*"EventID"\s*:\s*\d+.*"Channel"\s*:'
+  # NXLog's own record: its EventTime, a numeric EventID, and the channel's name, in any
+  # order. Other JSON that only carries an event id and a channel (a forwarder's wrapper,
+  # an EVTX record printed as JSON) is not read by this template and stays generic.
+  regex: '^\{(?=.*"EventTime"\s*:\s*")(?=.*"EventID"\s*:\s*\d+)(?=.*"Channel"\s*:\s*")'
   min_confidence: 0.9
 
 payload:
@@ -36,6 +39,10 @@ transforms:
   - { field: EventTime, op: timestamp, args: { format: iso8601 } }
   - { field: Channel, op: join, args: { with: [EventID], into: eventid_key, sep: ":" } }
   - { field: Message, op: regex_extract, args: { pattern: '^\s*([^\r\n]+)', into: message_title, optional: true } }
+  # A dual-stack domain controller writes an IPv4 client as ::ffff:10.0.0.5 (Kerberos 4768,
+  # 4769, 4771). Stored as 10.0.0.5, the address every other source uses for that machine,
+  # so its sign-ins meet its firewall and DNS rows; raw keeps what Windows wrote.
+  - { field: IpAddress, op: replace, args: { pattern: '^::ffff:(?=\d{1,3}(?:\.\d{1,3}){3}$)', with: "" } }
   - { field: IpPort, op: to_int }
   # Filtering platform events (5156, 5157): Source* is always the local side, so the
   # initiator depends on Direction (%%14592 Inbound, %%14593 Outbound).
@@ -94,3 +101,12 @@ tests:
       parse_status: ok
       class_uid: 0
       fields: { status_id: null, severity_id: 1, device_hostname: FS01 }
+
+changes:
+  - version: 1.1.0
+    note: "match.regex asks for NXLog's own keys (EventTime as text, a numeric EventID, Channel as a name) in any order, so the Automatic parser can also send file lines without a syslog header here. JSON with an EventID and a Channel but no EventTime no longer routes to this template."
+    summary: "Windows events that NXLog writes to a file are now recognized by the Automatic parser. Other JSON that only looks similar, without NXLog's EventTime, goes to the generic parser."
+  - version: 1.2.0
+    note: "An IPv4 client address that Windows writes in IPv4-mapped form (::ffff:10.0.0.5, Kerberos events on a dual-stack domain controller) is stored as the IPv4 address (10.0.0.5), the form every other source uses for that machine."
+    summary: "Sign-ins a domain controller records as ::ffff:10.0.0.5 now store the address as 10.0.0.5, so they count for the same machine as its firewall and DNS records."
+    fields: [src_endpoint_ip]

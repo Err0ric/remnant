@@ -15,7 +15,9 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.ai.activity import drill_address, events_sql, quotable, thread_sql
 from app.ai.alert_mask import has_names, mask_item, mask_mute
+from app.ai.detections import COPILOT_RULES, PASTE_SITE, hit_where
 from app.ai.host_people import Asked, DevicePerson, for_alerts
 from app.ai.people_view import audit_ai_view, can_view_people
 from app.alerts.external import MAX_PAGE, SHOWN_IDS, alert_ids, is_external, item_events
@@ -27,6 +29,7 @@ from app.core import clock
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ParamInvalidError
 from app.core.times import UtcDateTime, zoned
 from app.engine.views import permitted_sources
+from app.search.identity import page_map
 
 router = APIRouter(tags=["alerts"])
 Decider = Annotated[User, Depends(require_role("admin", "analyst"))]
@@ -122,6 +125,10 @@ class ItemOut(BaseModel):
     late: bool = False
     late_start: str | None = None
     late_end: str | None = None
+    # Server-built Logs SQL with `{from}` and `{to}` for items whose rows a person's or
+    # device's name cannot find: a paste-site contact (ADR-0055 rule 7). None: the page
+    # builds the drill from the item's person or device.
+    drill: str | None = None
 
 
 class MuteOut(BaseModel):
@@ -269,6 +276,44 @@ def _is_ip(value: str) -> bool:
     return True
 
 
+def _drill(i: AlertItem) -> str | None:
+    """An AI detection's server-built drill: a paste-site item's contacts, or a Copilot
+    rule's conversation (`_copilot_drill`); None for every other item."""
+    if i.kind != "ai_watch":
+        return None
+    if i.rule in COPILOT_RULES:
+        return _copilot_drill(i)
+    return _paste_drill(i)
+
+
+def _copilot_drill(i: AlertItem) -> str | None:
+    """A Copilot rule's hits (ADR-0055 rules 1 to 4): the interactions of the threads it
+    fired in, from its addresses, that are its rule's hits in its hour (`hit_where`), so
+    the drill lists as many as the item counts; read as AI usage Activity's Copilot row
+    opens one (`app.ai.activity.thread_sql`). It names no one. A thread it could not
+    quote is no drill."""
+    also = hit_where(str(i.rule), i.hosts, i.hit_hour)
+    if not i.row_keys or also is None or not all(quotable(x) for x in i.row_keys):
+        return None
+    addresses = [a for a in map(drill_address, i.devices) if a]
+    return thread_sql(i.row_keys, None, addresses, also)
+
+
+def _paste_drill(i: AlertItem) -> str | None:
+    """A paste-site item's contacts (ADR-0055 rule 7): the records of the paste sites it
+    matched (stored on the item) from the addresses and machines it matched, as AI usage
+    Activity's drill reads a row (`app.ai.activity.events_sql`). DNS, proxy, and firewall
+    records name an address, not the person it was matched to, so a person's name would
+    find none. It names no one. An address the drill cannot filter on is left out."""
+    if i.rule != PASTE_SITE or not i.hosts:
+        return None
+    ips = [a for a in map(drill_address, i.devices) if a]
+    machines = [d for d in i.devices if not _is_ip(d)]
+    if not ips and not machines:
+        return None
+    return events_sql([(PASTE_SITE, d) for d in i.hosts], PASTE_SITE, ips, machines)
+
+
 def _review_target_of(i: AlertItem) -> str | None:
     if i.kind != "ai_watch":
         return None
@@ -328,6 +373,7 @@ def _out(
         late=i.late,
         late_start=i.late_start,
         late_end=i.late_end,
+        drill=_drill(i),
         review_status=review,
         device_people=[
             DevicePersonOut(
@@ -399,9 +445,10 @@ def _list(
         # One person under every form of the name (ADR-0018), as the person page shows it:
         # the whole map for an administrator (D223), otherwise only the links the names on
         # the caller's own alerts show (T70, D219), never a form typed in `person`.
-        ident = request.app.state.identities.load()
-        if user.role != "admin":
-            ident = ident.seen_in(n for i in found if readable(i) for n in i.people)
+        ident = page_map(
+            request.app.state.identities.load(), user.role,
+            (n for i in found if readable(i) for n in i.people),
+        )  # fmt: skip
         keys = set(ident.keys_for(person))
         found = [i for i in found if any(ident.key(p) in keys for p in i.people)]
     opened = found if state == "open" else store.items(user, "open")

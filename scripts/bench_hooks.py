@@ -194,8 +194,8 @@ def main() -> int:
         start = lambda d: (now - timedelta(days=d)).replace(second=0).isoformat()  # noqa: E731
         rows = []
         for label, path, params in [
-            ("AI usage 7d", "/api/ai/usage", {"start": start(7)}),
-            ("AI usage 30d", "/api/ai/usage", {"start": start(30)}),
+            ("AI usage 7d", "/api/ai/activity", {"start": start(7)}),
+            ("AI usage 30d", "/api/ai/activity", {"start": start(30)}),
             ("AI Watch 7d", "/api/ai/watch/summary", {"days": 7}),
             ("AI Watch 30d", "/api/ai/watch/summary", {"days": 30}),
             ("AI inventory 30d", "/api/ai/inventory", {"days": 30}),

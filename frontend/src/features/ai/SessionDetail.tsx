@@ -12,7 +12,7 @@ import { AroundEvent } from "@/features/search/AroundEvent";
 import { api, type AgentAccount, type SessionStep, type SessionSummary } from "@/lib/api";
 import { openDrill } from "@/lib/drill";
 import { fragmentValues, setFragment, useSection } from "@/lib/route";
-import { TIER_LABEL, TierBadge } from "./AccountsCard";
+import { TIER_LABEL, TierBadge } from "./TierBadge";
 import { SessionBar } from "./SessionBar";
 import { ConversationSteps, ExecutionSteps, late, shownSteps } from "./SessionSteps";
 import { duration, failedOrBlocked, FLAG_LABEL, sessionFlags } from "./sessionFlags";
@@ -234,7 +234,7 @@ export function SessionDetail({ id, newMcp, account, onBack }: SessionDetailProp
                 // A minute either side, so the first and last records are inside.
                 from: new Date(Date.parse(s.started) - 60_000).toISOString(),
                 to: new Date(Date.parse(s.last) + 60_000).toISOString(),
-                origin: `Agents > Session on ${machine ?? "an unknown machine"}`,
+                origin: `AI usage > Session on ${machine ?? "an unknown machine"}`,
               })
             }
             className="text-sm text-accent-text hover:underline"

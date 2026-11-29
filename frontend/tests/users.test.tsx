@@ -25,8 +25,8 @@ describe("Users and access", () => {
   it("lists users with role, status, and source access", async () => {
     await renderAt("/users");
     const usersTable = await screen.findByRole("table", { name: "Users" });
-    const row = (await within(usersTable).findByText("kelly")).closest("tr") as HTMLElement;
-    expect(within(row).getByRole("combobox", { name: "Role for kelly" })).toHaveValue("analyst");
+    const row = (await within(usersTable).findByText("judy")).closest("tr") as HTMLElement;
+    expect(within(row).getByRole("combobox", { name: "Role for judy" })).toHaveValue("analyst");
     expect(within(row).getByText("Active")).toBeInTheDocument();
     expect(within(row).getByText("Security")).toBeInTheDocument();
     const me = within(usersTable).getByText("jordan").closest("tr") as HTMLElement;
@@ -63,7 +63,7 @@ describe("Users and access", () => {
 
   it("creates a reset link", async () => {
     await renderAt("/users");
-    await userEvent.click(await screen.findByRole("button", { name: "Reset link for kelly" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Reset link for judy" }));
     const panel = await screen.findByRole("region", { name: "Reset link" });
     expect(within(panel).getByLabelText("One-time link")).toHaveValue(
       `${window.location.origin}/account#reset-token-456`,
@@ -77,7 +77,7 @@ describe("Users and access", () => {
     const own = within(admin).getByRole("checkbox", { name: "View people in AI usage" });
     expect(own).toBeChecked();
     expect(own).toBeDisabled();
-    const row = within(usersTable).getByText("kelly").closest("tr") as HTMLElement;
+    const row = within(usersTable).getByText("judy").closest("tr") as HTMLElement;
     const box = within(row).getByRole("checkbox", { name: "View people in AI usage" });
     expect(box).not.toBeChecked();
     await userEvent.click(box);
@@ -144,7 +144,7 @@ describe("Source groups", () => {
     const groupsTable = await screen.findByRole("table", { name: "Source groups" });
     const row = (await within(groupsTable).findByText("Security")).closest("tr") as HTMLElement;
     expect(within(row).getByText("linux_sshd")).toBeInTheDocument();
-    expect(within(row).getByText("kelly")).toBeInTheDocument();
+    expect(within(row).getByText("judy")).toBeInTheDocument();
   });
 
   it("creates a group, then saves its sources and members", async () => {
@@ -160,7 +160,7 @@ describe("Source groups", () => {
     await waitFor(() => expect(puts(spy, "/sources")).toEqual([{ source_ids: ["linux_sshd"] }]));
     // Saving refreshes the group, which remounts the editor: look it up again.
     const fresh = await screen.findByRole("region", { name: "Edit group Network" });
-    await userEvent.click(within(fresh).getByRole("checkbox", { name: /kelly/ }));
+    await userEvent.click(within(fresh).getByRole("checkbox", { name: /judy/ }));
     await userEvent.click(within(fresh).getByRole("button", { name: "Save members" }));
     await waitFor(() => expect(puts(spy, "/members")).toEqual([{ user_ids: ["u2"] }]));
   });

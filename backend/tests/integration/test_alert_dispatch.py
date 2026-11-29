@@ -51,7 +51,7 @@ def test_rule_matches_send_a_summary_without_event_content(lab: dict[str, Any]) 
     assert (doc["kind"], doc["count"], doc["detail"]) == (
         "match",
         6,
-        "Rule: Failed logon by Jane Doe",
+        "Rule: Failed logon by Jordan Doe",
     )
     assert doc["link"].startswith("https://siem.example.internal:8080/alerts#item=")  # ADR-0037
     run = lab["admin"].get("/api/schedules").json()[0]["recent"][0]

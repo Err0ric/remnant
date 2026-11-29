@@ -207,10 +207,10 @@ def test_forms_of_a_name_are_masked_as_words_ignoring_case() -> None:
 
 def test_a_short_local_part_is_left_alone() -> None:
     """Only the whole email is a name when its local part is under 3 characters."""
-    item = _item(subject="sensitive:al@example.com", title="Sensitive data to AI: al@example.com",
-                 why="all of al's", people=["al@example.com"])  # fmt: skip
+    item = _item(subject="sensitive:jd@example.com", title="Sensitive data to AI: jd@example.com",
+                 why="all of jd's", people=["jd@example.com"])  # fmt: skip
     out = mask_item(item)
-    assert out.title == "Sensitive data to AI: a person" and out.why == "all of al's"
+    assert out.title == "Sensitive data to AI: a person" and out.why == "all of jd's"
 
 
 @pytest.mark.parametrize("kind", ["rule", "gap", "schedule"])

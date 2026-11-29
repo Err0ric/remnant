@@ -40,6 +40,7 @@ const KIND_HELP: Record<SourceKind, string> = {
     "Reads the guest inventory (names, MACs, IPs) with a read-only PVEAuditor token. Writes an event only when a guest appears, changes, or disappears. See docs/install/proxmox.md.",
   syslog:
     "Devices send syslog to this server on the port below. In Docker, publish the port too (docs/install/syslog-listener.md).",
+  browser: "The browser extension sends AI website use (metadata only) with one token per device.",
 };
 
 const DEFAULT_PORT: Record<SyslogSettings["protocol"], number> = {

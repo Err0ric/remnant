@@ -71,7 +71,7 @@ The server makes a backup every day by itself, on new and existing installs. Not
 - The oldest scheduled files beyond the count are deleted only after a new backup succeeds. A failed or skipped run deletes nothing. Files with other names (backups you made by hand) are never deleted.
 - Before each run the free space is checked. If the backup (about the size of the last one) would leave less than 5% of the disk or 1 GiB free, the run is skipped and Health says so. Free some space or keep fewer.
 - If the server was stopped at the backup time, it runs when the server is back that day. After an update or a change in Settings, the first backup is at the next backup time, never at once.
-- **Health > Backups** shows the last run (local time, UTC on hover), its result and size, how many are on disk, and the next run. A failed run shows as Unhealthy with the reason.
+- **Settings > System > Backups** shows the last run (local time, UTC on hover), its result and size, how many are on disk, and the next run. A failed run shows as Unhealthy with the reason.
 - With no successful backup for 48 hours, one alert opens on **Alerts** ("No successful backup in 48 hours"). It stays the only one until a backup succeeds, which closes it as Resolved.
 - Backups never include the backup folder, and a restore leaves it where it is.
 

@@ -105,3 +105,11 @@ describe("AI Watch drill-through (ADR-0039)", () => {
     expect(await screen.findByText(/^From Dashboard > AI Watch > AI use, Oct 10/)).toBeVisible();
   });
 });
+
+describe("the browser session drill's note (owner, 2026-11-26)", () => {
+  it("says this device, or these devices when one person's session spans several", async () => {
+    const { devicesNote } = await import("@/lib/drill");
+    expect(devicesNote(1)).toBe("Includes all activity from this device in this time.");
+    expect(devicesNote(2)).toBe("Includes all activity from these devices in this time.");
+  });
+});

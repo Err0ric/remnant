@@ -29,7 +29,6 @@ function kpis(): HTMLElement[] {
 describe.each([
   ["Dashboard", "/dashboard", 10],
   ["Microsoft 365", "/m365", 7],
-  ["Agents overview", "/agents", 6],
   ["Health", "/health", 4],
 ])("How this is counted on %s", (_name, path, least) => {
   it("puts an (i) with its counting rule on every number", async () => {

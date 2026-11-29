@@ -141,7 +141,7 @@ def test_identity_without_an_invite_is_refused(tmp_path: Path, idp: FakeIdp) -> 
 def test_one_identity_cannot_bind_two_accounts(tmp_path: Path, idp: FakeIdp) -> None:
     c = server(tmp_path, idp)
     sso_sign_in(browser(c), idp, "sub-jordan", invite(c, "jordan"))
-    assert refusal(sso_sign_in(browser(c), idp, "sub-jordan", invite(c, "sam"))) == (
+    assert refusal(sso_sign_in(browser(c), idp, "sub-jordan", invite(c, "erin"))) == (
         "already_linked"
     )
 

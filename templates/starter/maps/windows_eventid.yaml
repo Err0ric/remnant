@@ -14,7 +14,7 @@ description: >-
   where the user logging on is in Target*; everywhere else the acting user is in Subject*
   and the account or group acted on stays in unmapped (TargetUserName). Of Sysmon, only
   event 22 (DNS query) is mapped; the others use different field names (Image, SourceIp,
-  User), so a class without those fields would mislead; see docs/BACKLOG.md.
+  User), so a class without those fields would mislead; see docs/proposals/BACKLOG.md.
 
 entries:
   # Logon and logoff
@@ -58,12 +58,12 @@ entries:
   # Windows Filtering Platform
   "Security:5156": { class_uid: 4001, activity_id: 1, status_id: 1, label: The Windows Filtering Platform has permitted a connection }
   "Security:5157": { class_uid: 4001, activity_id: 5, status_id: 2, label: The Windows Filtering Platform has blocked a connection }
-  # No OCSF class yet (see docs/BACKLOG.md); kept for a readable message
+  # No OCSF class yet (see docs/proposals/BACKLOG.md); kept for a readable message
   "Security:1102": { class_uid: 0, label: The audit log was cleared }
   "Security:4697": { class_uid: 0, label: A service was installed in the system }
   "Security:4698": { class_uid: 0, label: A scheduled task was created }
   "System:7045": { class_uid: 0, label: A service was installed in the system }
   # Sysmon DNS queries (event 22): only this Sysmon event is mapped, because its one field
   # that matters (QueryName) is read by name in windows_evtx. Other Sysmon events stay
-  # unmapped until their field names are (see docs/BACKLOG.md).
+  # unmapped until their field names are (see docs/proposals/BACKLOG.md).
   "Microsoft-Windows-Sysmon/Operational:22": { class_uid: 4003, activity_id: 1, label: DNS query }

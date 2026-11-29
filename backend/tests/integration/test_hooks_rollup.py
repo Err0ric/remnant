@@ -80,19 +80,15 @@ def test_hook_records_feed_the_rollup_and_the_today_build(lab: dict[str, Any]) -
     ).rows
     assert today == [["claude", 1]]
     # AI usage counts both, read from the rollup and the today build.
-    usage = (
-        lab["admin"]
-        .get("/api/ai/usage", params={"start": (now - timedelta(days=3)).isoformat()})
-        .json()
-    )
-    claude = next(s for s in usage["services"] if s["service"]["id"] == "claude")
-    assert claude["events"] == 2
+    found, _ = app.state.ai_usage.all_services(QueryScope(None, now - timedelta(days=3), None))
+    claude = next(u for u in found if u.service.id == "claude")
+    assert claude.events == 2
 
 
 def test_a_hook_only_mcp_server_is_listed_reviewed_and_read_from_the_rollup(
     lab: dict[str, Any],
 ) -> None:
-    """D151: a server seen only through the hooks plugin is in AI usage's MCP list, AI
+    """D151: a server seen only through the hooks plugin is in the MCP servers' rows, AI
     Watch's review, and the inventory, and closed days come from the rollup's MCP rows."""
     app = lab["app"]
     now = datetime.now(UTC).replace(microsecond=0)
@@ -105,16 +101,14 @@ def test_a_hook_only_mcp_server_is_listed_reviewed_and_read_from_the_rollup(
     ]
     assert send(lab, _otlp(calls)).status_code < 300
     app.state.ingest.run_once()
-    start = (now - timedelta(days=3)).replace(second=0).isoformat()
-    live = lab["admin"].get("/api/ai/usage", params={"start": start}).json()
-    row = next(m for m in live["mcp"] if m["name"] == "notes-x")
-    assert (row["calls"], row["status"], row["sources"]) == (3, "unreviewed", ["hooks"])
+    scope = QueryScope(None, (now - timedelta(days=3)).replace(second=0), None)
+    row = next(m for m in app.state.ai_usage.mcp(scope) if m.name == "notes-x")
+    assert (row.calls, row.status, row.sources) == (3, "unreviewed", ["hooks"])
     app.state.ai_rollup.run()
     assert app.state.ai_rollup.mcp_covered(QueryScope(None, now - timedelta(days=3), now))
     app.state.page_cache.clear()
     app.state.ai_usage.cache = None
-    rolled = lab["admin"].get("/api/ai/usage", params={"start": start}).json()
-    assert next(m for m in rolled["mcp"] if m["name"] == "notes-x")["calls"] == 3
+    assert next(m for m in app.state.ai_usage.mcp(scope) if m.name == "notes-x").calls == 3
     review = app.state.ai_usage.review_mcp(QueryScope(None, now - timedelta(days=3), now))
     assert any(r[0] == "notes-x" for r in review)  # never skips review
     inv = lab["admin"].get("/api/ai/inventory", params={"days": 3}).json()

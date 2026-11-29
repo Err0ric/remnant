@@ -57,9 +57,9 @@ def test_check_now_runs_every_step_and_a_success_clears_the_failure(
     monkeypatch.setattr(watch_mod, "SENSITIVE_SQL", BAD)
     steps = admin.post("/api/ai/watch/check", headers=h).json()
     assert [(s["step"], s["ok"]) for s in steps] == [
-        ("events", True), ("agents", True), ("review", False)
+        ("events", True), ("agents", True), ("detections", True), ("review", False)
     ]  # fmt: skip
-    assert steps[2]["detail"].startswith("ConversionException")
+    assert steps[3]["detail"].startswith("ConversionException")
     assert lab["ana"].post("/api/ai/watch/check", headers=h).status_code in (401, 403)
     monkeypatch.undo()
     steps = admin.post("/api/ai/watch/check", headers=h).json()

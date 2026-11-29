@@ -1,4 +1,4 @@
-"""AI usage on a busy DNS source (install finding F46): every tab answers within a small
+"""AI usage on a busy DNS source (install finding F46): both tabs answer within a small
 per-query memory share, without spilling to disk, because each query reduces events to
 small groups before any join. The full-size run (300k a day for 30 days) is `-m scale`."""
 
@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
 from app.core.config import load_config
+from app.engine.duckdb import QueryScope
 from app.main import create_app
 from tests.scale_lake import write_dns, write_identity
 
@@ -40,15 +41,15 @@ def _app(
 
 
 def _every_tab(c: TestClient, days: int) -> dict[str, Any]:
+    """AI usage's Activity and Inventory, and the Dashboard overview."""
     start = (datetime.now(UTC) - timedelta(days=days)).isoformat()
-    usage = c.get("/api/ai/usage", params={"start": start})
-    assert usage.status_code == 200, usage.text
-    agents = c.get("/api/ai/agents")
-    assert agents.status_code == 200, agents.text
+    activity = c.get("/api/ai/activity", params={"start": start})
+    assert activity.status_code == 200, activity.text
+    inventory = c.get("/api/ai/inventory")
+    assert inventory.status_code == 200, inventory.text
     overview = c.get("/api/overview")
     assert overview.status_code == 200, overview.text
-    body: dict[str, Any] = usage.json()
-    return body
+    return {"activity": activity.json(), "inventory": inventory.json()}
 
 
 @pytest.mark.slow  # over 8 s; skipped in PR CI, run by the queue before every merge (D216)
@@ -59,10 +60,12 @@ def test_thirty_days_of_busy_dns_fit_a_small_share_without_spilling(tmp_path: Pa
     # (12 or more cores) a 256 MB share is too small and the query spills.
     c = _app(tmp_path, lake, memory_mb=256, spill=False, env={"APP__SERVER__QUERY_THREADS": "2"})
     body = _every_tab(c, days=30)
-    found = {s["service"]["id"]: s["events"] for s in body["services"]}
-    # One row in 50 is an AI name; the 8 names take turns.
-    assert sum(found.values()) == rows // 50
-    assert {"chatgpt", "claude", "anthropic_api"} <= set(found)
+    found = {i["key"] for i in body["inventory"]["items"] if i["type"] == "service"}
+    assert {"chatgpt", "claude", "anthropic_api"} <= found
+    # One row in 50 is an AI name; the 8 names take turns (the rule the Inventory reads).
+    start = datetime.now(UTC) - timedelta(days=31)
+    use, _ = c.app.state.ai_usage.all_services(QueryScope(None, start, None))  # type: ignore[attr-defined]  # the app under test
+    assert sum(u.events for u in use) == rows // 50
 
 
 def test_queries_spill_to_the_data_folder(tmp_path: Path) -> None:
@@ -116,7 +119,7 @@ def test_too_little_memory_is_a_server_limit_with_its_own_code(tmp_path: Path) -
     assert c.app.state.engine._spill_for(16) == 40  # type: ignore[attr-defined]  # the app under test
     start = (datetime.now(UTC) - timedelta(days=2)).isoformat()
     with capture_logs() as logs:
-        res = c.get("/api/ai/usage", params={"start": start})
+        res = c.get("/api/ai/activity", params={"start": start})
     assert res.status_code == 503
     assert res.json()["code"] == "query_memory"
     assert res.json()["detail"].startswith("Out of memory")
@@ -182,16 +185,20 @@ def test_people_on_closed_days_fit_the_default_share(tmp_path: Path) -> None:
     }
 
     def pages() -> dict[str, Any]:
+        watch: dict[str, Any] = {}
         for days in (7, 30):
             res = c.get("/api/ai/watch/summary", params={"days": days})
             assert res.status_code == 200, res.text
-        return _every_tab(c, days=30)
+            watch = res.json()
+        return {**_every_tab(c, days=30), "watch": watch}
 
     body = pages()
     assert skipped and all(closed <= s for s in skipped), "closed days read from events"
-    assert body["people_pending_days"] > 0 and body["people_days"] >= body["people_pending_days"]
+    pending, of = body["watch"]["people_pending_days"], body["watch"]["people_days"]
+    assert pending > 0 and of >= pending
     while rollup.recheck(budget_s=600):
         pass
     body = pages()
-    assert body["people_pending_days"] == 0
-    assert any(s["people"] > 0 for s in body["services"]), "people from DHCP and sign-ins"
+    assert body["watch"]["people_pending_days"] == 0
+    people = [s["people"] for s in body["activity"]["services"]]
+    assert any(n > 0 for n in people), "people from DHCP and sign-ins"

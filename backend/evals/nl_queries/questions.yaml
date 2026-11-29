@@ -470,18 +470,18 @@ questions:
       SELECT count(*) FROM events WHERE class_uid = 3002 AND status_id = 1 AND activity_id = 1
       AND actor_user_name = 'carol'
   - id: f006
-    question: How many failed sign-ins did Steve have?
+    question: How many failed sign-ins did Jordan have?
     sql: >-
       SELECT count(*) FROM events WHERE class_uid = 3002 AND status_id = 2
-      AND lower(actor_user_name) IN ('steve.jones@example.com', 'corp\steve.jones')
+      AND lower(actor_user_name) IN ('jordan.doe@example.com', 'corp\jordan.doe')
   - id: f007
     history:
       - question: How many failed logins were there?
         sql: SELECT count(*) FROM events WHERE class_uid = 3002 AND status_id = 2
-    question: ok show me all of these for Steve
+    question: ok show me all of these for Jordan
     sql: >-
       SELECT event_id FROM events WHERE class_uid = 3002 AND status_id = 2
-      AND lower(actor_user_name) IN ('steve.jones@example.com', 'corp\steve.jones')
+      AND lower(actor_user_name) IN ('jordan.doe@example.com', 'corp\jordan.doe')
   - id: f008
     history:
       - question: Show the sudo commands alice ran.

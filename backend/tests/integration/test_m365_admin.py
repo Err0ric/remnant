@@ -58,7 +58,7 @@ def _records() -> list[dict[str, Any]]:
         _row(
             "m365_management_activity", "failed Entra logon", "m365_mgmt",
             CreationTime=_iso(NOW - timedelta(hours=5))[:-1], Operation="Update user.",
-            ResultStatus="Success", UserId=f"ServicePrincipal_{HR_SP}", ObjectId="pat@example.com",
+            ResultStatus="Success", UserId=f"ServicePrincipal_{HR_SP}", ObjectId="grace@example.com",
             Id="6b2f3a10-0000-4000-8000-0000000000aa",
             ModifiedProperties=[{"Name": "Department", "NewValue": "Finance"},
                                 {"Name": "JobTitle", "NewValue": "Analyst"}],
@@ -75,7 +75,7 @@ def _records() -> list[dict[str, Any]]:
         _dir(
             NOW - timedelta(hours=1), "Update user",
             initiatedBy={"user": {"userPrincipalName": "admin@example.com"}},
-            targetResources=[{"userPrincipalName": "sam@example.com", "type": "User",
+            targetResources=[{"userPrincipalName": "erin@example.com", "type": "User",
                               "modifiedProperties": [{"displayName": "MobilePhone"}]}],
         )
     )  # fmt: skip
@@ -84,7 +84,7 @@ def _records() -> list[dict[str, Any]]:
         _dir(
             NOW - timedelta(hours=6), "Delete user",
             initiatedBy={"user": {"userPrincipalName": "admin@example.com"}},
-            targetResources=[{"userPrincipalName": "0123456789abcdef0123456789abcdefkim.lee@example.com",
+            targetResources=[{"userPrincipalName": "0123456789abcdef0123456789abcdefj.doe@example.com",
                               "type": "User",
                               "modifiedProperties": [{"displayName": "Included Updated Properties"},
                                                      {"displayName": "AccountEnabled"}]}],
@@ -140,7 +140,7 @@ def test_an_app_is_named_and_its_change_says_what_changed(admin_rows: list[dict[
     rows = admin_rows
     hr = next(r for r in rows if r["app_id"] == HR_SP and not r["provisioning"])
     assert hr["actor"] == "Example HR Connector" and hr["app_id"] == HR_SP
-    assert hr["operation"] == "update user" and hr["target"] == "pat@example.com"
+    assert hr["operation"] == "update user" and hr["target"] == "grace@example.com"
     assert hr["changed"] == "Department, JobTitle" and hr["status"] == "Success"
     assert hr["events"] == 1 and len(hr["event_ids"]) == 1
     person = next(
@@ -172,7 +172,7 @@ def test_deleted_users_unnamed_apps_and_containers_read_plainly(
 ) -> None:
     rows = admin_rows
     gone = next(r for r in rows if r["operation"] == "delete user")
-    assert gone["target"] == "kim.lee@example.com" and gone["target_deleted"] is True
+    assert gone["target"] == "j.doe@example.com" and gone["target_deleted"] is True
     assert gone["changed"] == "AccountEnabled"  # not "Included Updated Properties"
     cred = next(r for r in rows if r["operation"] == "remove service principal credentials")
     assert cred["actor"] == "33333333-3333-4333-8333-333333333333"
@@ -206,7 +206,7 @@ def test_one_change_from_both_feeds_is_one_row_marked_synced_from_ad(tmp_path: P
     twice = [
         _dir(at, "Update user", correlationId=f"bbbbbbbb-0000-4000-8000-00000000000{i}",
              initiatedBy={"user": {"userPrincipalName": "admin@example.com"}},
-             targetResources=[{"userPrincipalName": "sam@example.com", "type": "User",
+             targetResources=[{"userPrincipalName": "erin@example.com", "type": "User",
                                "modifiedProperties": [{"displayName": "MobilePhone"}]}])
         for i in (1, 2)
     ]  # fmt: skip

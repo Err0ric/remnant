@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "properties": {
+    "server_url": {
+      "type": "string",
+      "title": "Server address",
+      "description": "The server's address, such as https://siem.example.internal. Nothing is recorded until this and the token are set."
+    },
+    "token": {
+      "type": "string",
+      "title": "Device token",
+      "description": "This device's token for the browser extension source, from Settings."
+    },
+    "user": {
+      "type": "string",
+      "title": "Person",
+      "description": "Optional. The person (the work account). When set, it is used for every record; the browser profile's signed-in account is used only when this is not set."
+    },
+    "device": {
+      "type": "string",
+      "title": "Device name",
+      "description": "Optional. This device's name, as shown with each record."
+    }
+  }
+}

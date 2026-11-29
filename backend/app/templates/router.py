@@ -75,9 +75,11 @@ class AutoNormalizer:
             if candidates:
                 return candidates[0]
         for t in self._by_regex:
-            # A template that reads a syslog header cannot parse a line without one (a JSON
+            # A template that needs a syslog header cannot parse a line without one (a JSON
             # lines file, a headerless line): those go to the generic parser for the format.
-            if env is None and t.envelope.type == "syslog":
+            # One whose header is optional (NXLog, Snare, or Vault writing to a file) still
+            # can, so its `match.regex` has to tell its own records from other JSON or text.
+            if env is None and t.envelope.type == "syslog" and not t.envelope.optional:
                 continue
             if self._search(t, env, text):
                 return t

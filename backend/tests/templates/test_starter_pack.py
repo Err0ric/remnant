@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import regex
 
 from app.ingest.records import DecodedLine
 from app.templates.loader import load_dir
@@ -63,7 +64,9 @@ def test_first_ten_lines_match_expected(template: Template) -> None:
     wanted = [json.loads(x) for x in _lines(FIXTURES / template.id / "expected.jsonl")]
     assert len(wanted) == 10
     for i, (text, expect) in enumerate(zip(lines, wanted, strict=True)):
-        row = norm.normalize(DecodedLine(text=text, bytes_invalid=False, truncated=False))
+        # The fixtures are the collector's lines; a connector's are marked as such (D284).
+        line = DecodedLine(text=text, bytes_invalid=False, truncated=False, connector=True)
+        row = norm.normalize(line)
         for column, value in expect.items():
             assert _same(row[column], value), f"line {i + 1} {column}: {row[column]!r} != {value!r}"
 
@@ -74,3 +77,34 @@ def test_pathological_lines_never_raise(template: Template) -> None:
         row = norm.normalize(DecodedLine(text=text, bytes_invalid=False, truncated=False))
         assert row["raw"] == text
         assert "internal:" not in (row["parse_errors"] or "")
+
+
+_BSD = regex.compile(
+    r"^<(\d+)>(\w{3}) +(\d+) (\d\d:\d\d:\d\d) (\S+) ([^\s:\[]+)(?:\[(\d+)\])?: ?(.*)$"
+)
+
+
+def _as_rsyslog_writes(line: str) -> str | None:
+    """A BSD line with a tag as rsyslog's RSYSLOG_SyslogProtocol23Format writes it
+    (docs/ingest/rsyslog.md): RFC 5424 header, then the message with the space that
+    followed the tag, so two spaces stand before it. None for any other line."""
+    m = _BSD.match(line)
+    if m is None:
+        return None
+    pri, mon, day, clock, host, tag, pid, msg = m.groups()
+    month = "JanFebMarAprMayJunJulAugSepOctNovDec".index(mon) // 3 + 1
+    stamp = f"2026-{month:02d}-{int(day):02d}T{clock}+00:00"
+    return f"<{pri}>1 {stamp} {host} {tag} {pid or '-'} - -  {msg}"
+
+
+def test_sample_parses_the_same_after_the_documented_rsyslog_collector(template: Template) -> None:
+    """A collector set up from docs/ingest/rsyslog.md rewrites each sender's line; a
+    template chosen by program name must still parse it."""
+    if not template.match.app_name:
+        pytest.skip("not routed by program name")
+    lines = [
+        w for x in _lines(FIXTURES / template.id / "sample.log") if (w := _as_rsyslog_writes(x))
+    ]
+    assert len(lines) >= 30, f"{template.id}: too few BSD lines to check"
+    rate = parse_rate(template, lines, TABLES)
+    assert rate.rate >= 0.95, (rate.rate, rate.errors)

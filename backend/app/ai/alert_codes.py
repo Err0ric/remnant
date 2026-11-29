@@ -6,9 +6,10 @@ reading the item puts its text back byte for byte. A person is coded by the stru
 of each key and line, never by searching the text for a name:
 
 - keys (subject, ref id, group): the part right after `sensitive:`, `account:`,
-  `personal:`, or `agent:cc|`, whole, when it is a person and not a machine the item
-  proves is one (`names_in`). The same key always codes the same way, whoever else the
-  item names, so dedup, groups, and mutes keep matching.
+  `personal:`, `agent:cc|`, or a detection's rule id and a colon, whole, when it is a
+  person and not a machine the item proves is one (`names_in`). The same key always
+  codes the same way, whoever else the item names, so dedup, groups, and mutes keep
+  matching.
 - lines (title, detail, why, changes): each element of the lists AI Watch writes people
   into (an agent's owners, who used a service or MCP server, the person a title is
   about), whole.
@@ -33,13 +34,15 @@ from datetime import datetime
 from pathlib import Path
 
 from app.ai.alert_mask import _OWNER_PATTERNS, names_in
+from app.ai.detections import RULES, TITLE
 from app.alerts.person_refs import REF, PersonRefs
 from app.meta.db import MetaDB
 
 FLAG = "alerts.person_codes"
 KEY_CHECK = "remnant-key-check"  # its code is stored with FLAG (scripts/restore_alert_text.py)
 BACKUP_PREFIX = "meta-before-alert-rewrite-"
-KEY_HEADS = ("sensitive:", "account:", "personal:", "agent:cc|")
+# The detections' subjects are `<rule>:<who>` (app.ai.detections).
+KEY_HEADS = ("sensitive:", "account:", "personal:", "agent:cc|", *(f"{r}:" for r in RULES))
 # The person a title or line is about, as AI Watch writes it (app.ai.watch).
 _LISTS = (
     *_OWNER_PATTERNS,
@@ -47,6 +50,8 @@ _LISTS = (
     re.compile(r"^Personal Claude account (\S+) on "),
     re.compile(r"^AI agent: blocked or failed calls, (.+)$"),
     re.compile(r" by Claude Code for (.+)$"),
+    # A detection's title: its rule's name, then who (app.ai.detections.TITLE).
+    re.compile("^(?:" + "|".join(map(re.escape, TITLE.values())) + "): (.+)$"),
 )
 
 

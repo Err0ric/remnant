@@ -3,12 +3,18 @@ Dashboard, Microsoft 365 Overview, and AI Watch are recomputed every minute for 
 opened them, and served at once with when they were computed. A change in the app still
 empties the cache; a refresh runs with the viewer's permissions read again."""
 
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from app.api import cache as cache_module
+from tests.integration.test_claude_hooks import _otlp
+from tests.integration.test_claude_hooks import lab as hooks_lab  # noqa: F401  # fixture
+from tests.integration.test_hooks_rollup import _record
+from tests.integration.test_otlp import send
 from tests.integration.test_schedules import make_lab
 
 VIEWS = (
@@ -16,6 +22,7 @@ VIEWS = (
     "/api/m365/overview?window=7d",
     "/api/ai/watch/summary?days=7",
 )
+WATCH, ACTIVITY = VIEWS[2], "/api/ai/activity?days=1"
 
 
 @pytest.fixture
@@ -99,3 +106,39 @@ def test_health_speed_shows_refreshes_per_hour(lab: dict[str, Any]) -> None:
     assert body["views"] == 1 and len(body["hours"]) == 24
     assert body["hours"][-1]["refreshes"] == 1 and body["hours"][-1]["failed"] == 0
     assert lab["ana"].get("/api/health-checks/refreshes").status_code == 403
+
+
+def test_otlp_posts_keep_pages_and_new_data_shows_within_the_refresh(
+    hooks_lab: dict[str, Any],  # noqa: F811  # the fixture
+    monkeypatch: pytest.MonkeyPatch,
+    pin_now: Callable[[datetime], None],
+) -> None:
+    """Claude Code posts every 5 s per user; those posts only spool records, so they leave
+    the cache (owner, 2026-11-23, D290). The posted records still show within each page's
+    own interval: AI Watch (a default view) at its next background refresh, AI usage
+    Activity (a kept page) once its 60 s are up."""
+    clock = [1000.0]  # the cache's clock, moved by hand
+    monkeypatch.setattr(cache_module, "monotonic", lambda: clock[0])
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    pin_now(now)  # one minute, so Activity's reloads ask the same question
+    admin, app = hooks_lab["admin"], hooks_lab["app"]
+    app.state.ingest._clock = lambda: now - timedelta(minutes=3)
+
+    def people() -> int:
+        cards = admin.get(WATCH).json()["cards"]
+        return int(next(c["value"] for c in cards if c["key"] == "people"))
+
+    def rows() -> list[Any]:
+        return [r["person"] for r in admin.get(ACTIVITY).json()["rows"]]
+
+    assert people() == 0 and rows() == []
+    app.state.refresher.tick()
+    records = [_record(now - timedelta(minutes=20), 1, tool_name="WebFetch", web_host="claude.ai")]
+    assert send(hooks_lab, _otlp(records)).status_code < 300
+    app.state.ingest.run_once()
+    assert 'cache;desc="hit"' in _queries(admin.get(WATCH))  # the post left the cache
+    assert people() == 0 and rows() == []  # kept copies, from before the records landed
+    app.state.refresher.tick()  # the next refresh (every 60 s)
+    assert people() == 1
+    clock[0] += 60
+    assert "dana@example.com" in rows()

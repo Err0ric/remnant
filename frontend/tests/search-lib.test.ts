@@ -36,6 +36,20 @@ describe("columnTemplate, the flexible column (owner, 2026-11-16)", () => {
     expect(columnTemplate(cols, rows, [0, 1, 2, 3])).toBe("32px 22ch minmax(12ch, 1fr) 12ch 15ch");
   });
 
+  it("lets a sign-in's reason give way before its app name (polish pass, 2026-11-23)", () => {
+    const cols = ["app", "reason", "src_endpoint_ip"];
+    const rows = [["Office 365 SharePoint Online", "Invalid username or password.", "192.0.2.61"]];
+    expect(columnTemplate(cols, rows, [0, 1, 2], 48, undefined, "reason")).toBe(
+      "32px 31ch minmax(16ch, 1fr) 13ch",
+    );
+  });
+
+  it("keeps a list without that option as before: App consents' app still shrinks", () => {
+    const cols = ["app", "result", "reason", "src_endpoint_ip"];
+    const rows = [["Microsoft Entra Sync Pro Connector", "blocked", "", "192.0.2.61"]];
+    expect(columnTemplate(cols, rows, [0, 1, 2, 3])).toBe("32px minmax(12ch, 1fr) 10ch 9ch 13ch");
+  });
+
   it("leaves a longer last column to give way first", () => {
     const cols = ["app", "result", "permissions"];
     const rows = [["Microsoft Entra Sync Pro", "blocked", "Mail.ReadWrite ".repeat(6)]];
@@ -68,5 +82,17 @@ describe("drill-through SQL for Search (owner, 2026-10-31)", () => {
     expect(placeholderSql(sql)).toBe(
       "SELECT * FROM events WHERE x = 1\n  AND t >= {{start}} AND t < {{end}}",
     );
+  });
+});
+
+describe("Column labels (owner, 2026-11-19)", () => {
+  it("names the OCSF classification columns in words, as Fields headings show them", async () => {
+    const { columnLabel } = await import("@/lib/search");
+    expect(["class_uid", "category_uid", "activity_id", "status_id"].map(columnLabel)).toEqual([
+      "Event class",
+      "Category",
+      "Activity",
+      "Status",
+    ]);
   });
 });

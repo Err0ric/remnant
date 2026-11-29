@@ -69,6 +69,9 @@ export function stillFilling(
   return Boolean(partial) && last === n - 1 && last > begin;
 }
 
+/** The stretch with no data: the chart's hatched area and its legend swatch. */
+const HATCH = "repeating-linear-gradient(135deg, var(--border) 0 1px, transparent 1px 6px)";
+
 const W = 1000; // viewBox width; the plot stretches to its box, strokes do not scale
 
 /** Round a chart's top up to 1, 2, or 5 times a power of ten, so ticks read easily. */
@@ -300,8 +303,7 @@ export function TrendChart({
               className="absolute inset-y-0 left-0"
               style={{
                 width: `${edge(begin)}%`,
-                backgroundImage:
-                  "repeating-linear-gradient(135deg, var(--border) 0 1px, transparent 1px 6px)",
+                backgroundImage: HATCH,
               }}
             />
           ) : null}
@@ -311,8 +313,7 @@ export function TrendChart({
               className="absolute inset-y-0 right-0"
               style={{
                 left: `${edge(bars ? last + 1 : last)}%`,
-                backgroundImage:
-                  "repeating-linear-gradient(135deg, var(--border) 0 1px, transparent 1px 6px)",
+                backgroundImage: HATCH,
               }}
             />
           ) : null}
@@ -509,8 +510,15 @@ export function TrendChart({
 export function TrendLegend({
   items,
 }: {
-  /** `outline`: an outlined swatch, for a bar still filling (today, so far). */
-  items: { label: ReactNode; color?: string; dashed?: boolean; outline?: boolean }[];
+  /** `outline`: an outlined swatch, for a bar still filling (today, so far). `hatch`: the
+   * chart's hatched stretch, for where it has no data. */
+  items: {
+    label: ReactNode;
+    color?: string;
+    dashed?: boolean;
+    outline?: boolean;
+    hatch?: boolean;
+  }[];
 }) {
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-text-secondary">
@@ -520,6 +528,12 @@ export function TrendLegend({
             <span
               aria-hidden="true"
               className="inline-block w-4 border-t-2 border-dashed border-text-muted"
+            />
+          ) : it.hatch ? (
+            <span
+              aria-hidden="true"
+              className="inline-block size-2.5 rounded-sm border border-border"
+              style={{ backgroundImage: HATCH }}
             />
           ) : it.outline ? (
             <span

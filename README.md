@@ -66,7 +66,7 @@ Light theme:
 | | | |
 |---|---|---|
 | ![Dashboard in the light theme](docs/images/dashboard-light.png) | ![Ask AI in the light theme](docs/images/ask-light.png) | ![Logs search in the light theme](docs/images/search-light.png) |
-| ![Microsoft 365 admin view of Logs in the light theme](docs/images/m365-admin-light.png) | ![AI usage in the light theme](docs/images/ai-usage-light.png) | ![Agents sessions in the light theme](docs/images/agents-light.png) |
+| ![Microsoft 365 Admin tab in the light theme](docs/images/m365-admin-light.png) | ![AI usage in the light theme](docs/images/ai-usage-light.png) | ![Agents sessions in the light theme](docs/images/agents-light.png) |
 | ![Health in the light theme](docs/images/health-light.png) | ![Command palette in the light theme](docs/images/command-palette-light.png) | |
 
 ## Try the demo
@@ -243,6 +243,7 @@ The threat model is in [docs/SPEC.md](docs/SPEC.md) section 7. Report vulnerabil
 | [docs/install/offline.md](docs/install/offline.md) | Servers without internet access, or behind a proxy that breaks the build: build elsewhere, carry one folder |
 | [docs/install/syslog-listener.md](docs/install/syslog-listener.md) | Sending syslog straight to Remnant over UDP, TCP, or TLS |
 | [docs/ingest/](docs/ingest/) | Pointing rsyslog, syslog-ng, or Vector at the log folder |
+| [docs/sources/](docs/sources/README.md) | Getting more data in: the exact setup for Palo Alto firewalls, Windows events, DNS, and Linux sign-ins, what each lights up, and how to check it arrives |
 | [docs/install/mcp-server.md](docs/install/mcp-server.md) | Querying the logs from Claude Code, Claude Desktop, or another MCP client |
 | [docs/install/sso-entra.md](docs/install/sso-entra.md), [sso-authelia.md](docs/install/sso-authelia.md) | Sign-in with Microsoft Entra ID, Authelia, or another OIDC provider |
 | [docs/install/backup.md](docs/install/backup.md) | Backups, restore, moving to a new server |
@@ -269,7 +270,7 @@ The threat model is in [docs/SPEC.md](docs/SPEC.md) section 7. Report vulnerabil
 
 ## Roadmap
 
-Planned, in rough order: Okta, Google Workspace, and AWS CloudTrail connectors; an object-storage tier for older data, queried in place; and more starter parsers. See [docs/BACKLOG.md](docs/BACKLOG.md) and the decision log in [docs/SPEC.md](docs/SPEC.md).
+Planned, in rough order: Okta, Google Workspace, and AWS CloudTrail connectors; an object-storage tier for older data, queried in place; and more starter parsers. See the decision log in [docs/SPEC.md](docs/SPEC.md).
 
 ## Contributing
 

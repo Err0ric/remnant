@@ -13,6 +13,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import replace
 
+from app.ai.detections import RULES as DETECTIONS
 from app.alerts.items import AlertItem, ItemEvent, Mute
 
 A_PERSON = "a person"
@@ -44,7 +45,7 @@ def names_in(
     prefix, _, rest = subject.partition(":")
     cc = prefix == "agent" and rest.startswith("cc|")
     key = rest[3:] if cc else rest
-    if cc or prefix in ("sensitive", "account"):
+    if cc or prefix in ("sensitive", "account", *DETECTIONS):
         on = re.compile(rf"claude code on {re.escape(key)}(?=$|[,;:\s])", re.IGNORECASE)
         machine = key not in found and "@" not in key and (
             key in set(devices) or any(on.search(t or "") for t in texts)

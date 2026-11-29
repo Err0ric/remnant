@@ -4,6 +4,8 @@ approved, and one for records with sensitive-data signals, per check.
 Every check also raises review items on Alerts (ADR-0035 row 11, ADR-0037 row 13), whether
 or not alert messages are on: one per service or MCP server that is not approved or not
 reviewed yet, one per person and day with sensitive-data signals, and one per agent change.
+Hourly, the detections (ADR-0055, `app.ai.detections`) raise one item per rule, person,
+and hour.
 
 Runs as the system over every source, like the quiet-source watch (ADR-0014): it reads
 only what it needs (service host, person, machine, MCP server name, sensitive counts)
@@ -16,19 +18,29 @@ from __future__ import annotations
 
 import ipaddress
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 import structlog
 
-from app.ai import alert_codes
+from app.ai import alert_codes, detections, flags
 from app.ai.agents import AgentStatus, agents
 from app.ai.catalog import NON_USAGE, Catalog
+from app.ai.detections import Settings as DetectionSettings
 from app.ai.internal_tools import counted
 from app.ai.test_records import HOOKS
-from app.ai.usage import HOST_EXPR, MACHINE_EXPR, MCP_EXPR, NO_MCP_NAMES, WHO_EXPR, Usage, _values
+from app.ai.usage import (
+    HOST_EXPR,
+    MACHINE_EXPR,
+    MCP_EXPR,
+    NO_MCP_NAMES,
+    USE_ROW,
+    WHO_EXPR,
+    Usage,
+    _values,
+)
 from app.alerts.dispatch import AlertDispatcher
 from app.alerts.items import AlertItem, AlertItems
 from app.alerts.render import Alert
@@ -37,9 +49,13 @@ from app.core import clock
 from app.core.branding import PRODUCT_NAME
 from app.core.errors import ParamInvalidError, log_detail
 from app.core.job_status import JobStatus
+from app.engine.ai_hosts import counted_row
 from app.engine.duckdb import QueryEngine, QueryScope
+from app.engine.persons import person_sql
 from app.meta.audit import AuditLog
 from app.meta.db import MetaDB
+from app.search.addresses import address_sql
+from app.search.identity import IdentityMap, by_person, page_map
 
 log = structlog.get_logger(__name__)
 
@@ -48,6 +64,7 @@ BATCH = 20_000  # rows read per check; the cursor moves past what was read
 LOOKBACK_FIRST_RUN = timedelta(hours=1)
 AGENT_CHECK_EVERY = timedelta(hours=1)
 BLOCKED_LINE = " blocked or failed tool calls in an hour "  # in the line, for its severity
+ON_BURST = "mcp_failures on burst"  # an agent's hour whose rule 5 hit a burst item carries
 
 
 def is_mcp_item(kind: str, name: str) -> bool:
@@ -57,6 +74,7 @@ def is_mcp_item(kind: str, name: str) -> bool:
 
 
 REVIEW_WINDOW = timedelta(days=7)
+WORK_DAYS = (0, 1, 2, 3, 4)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +86,15 @@ class WatchSettings:
     updated_at: str | None
     updated_by: str | None
     agents: bool = False  # alert when an AI agent changes (ADR-0020 row 3)
+    # Working hours for the After hours flag (D283), in the install's time zone.
+    work_days: list[int] = field(default_factory=lambda: list(WORK_DAYS))
+    work_start: str = "08:00"
+    work_end: str = "18:00"
+    # Each detection's switch and settings (ADR-0055).
+    detections: DetectionSettings = field(default_factory=DetectionSettings)
+
+    def hours(self, tz: str) -> flags.WorkingHours:
+        return flags.hours(self.work_days, self.work_start, self.work_end, tz)
 
 
 @dataclass(slots=True)
@@ -150,9 +177,12 @@ class AiWatch:
         usage: Usage | None = None,
         learning_days: int = 14,
         blocked_burst: int = 10,
-        domains: Callable[[], list[str]] = list,
+        identities: Callable[[], IdentityMap] = IdentityMap,
+        tz: str = "UTC",
     ) -> None:
-        self._domains = domains  # the organization's email domains (Identities)
+        self._identities = identities  # the whole Identities map (`IdentityStore.load`)
+        self._tz = tz  # the install's time zone: rule 7's day starts at its midnight
+        self._detected_at: datetime | None = None
         self._items = items
         # ADR-0043: a new agent's "changed" alerts wait this long; this many blocked or
         # failed tool calls in an hour for one agent is a high alert.
@@ -194,6 +224,10 @@ class AiWatch:
             r["updated_at"],
             r["updated_by"],
             bool(r["agents"]),
+            json.loads(r["work_days"]) if r["work_days"] else list(WORK_DAYS),
+            r["work_start"] or "08:00",
+            r["work_end"] or "18:00",
+            detections.load(r["detections"]),
         )
 
     def configure(
@@ -205,11 +239,17 @@ class AiWatch:
         actor: str,
         ip: str | None,
         agents: bool = False,
+        hours: tuple[list[int], str, str] | None = None,
+        rules: DetectionSettings | None = None,
     ) -> WatchSettings:
+        """`hours`: working days, start, and end ("08:00"); `rules`: the detections' switches
+        and settings. None keeps those saved."""
         wanted = sorted(set(target_ids))
         if len(wanted) > MAX_TARGETS:
             raise ParamInvalidError(f"At most {MAX_TARGETS} alert targets")
         before = self.settings()
+        work = before.hours("UTC") if hours is None else flags.hours(*hours, "UTC")
+        rules = before.detections if rules is None else detections.checked(rules)
         now = self._clock().astimezone(UTC).isoformat()
         with self._meta.connect() as con:
             known = {r[0] for r in con.execute("SELECT target_id FROM alert_targets")}
@@ -217,12 +257,15 @@ class AiWatch:
                 raise ParamInvalidError("Unknown alert target")
             con.execute(
                 "INSERT INTO ai_watch (id, enabled, include_unreviewed, sensitive, target_ids,"
-                " cursor, updated_at, updated_by, agents) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " cursor, updated_at, updated_by, agents, work_days, work_start, work_end,"
+                " detections) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (id) DO UPDATE SET enabled = excluded.enabled,"
                 " include_unreviewed = excluded.include_unreviewed,"
                 " sensitive = excluded.sensitive, target_ids = excluded.target_ids,"
                 " updated_at = excluded.updated_at, updated_by = excluded.updated_by,"
-                " agents = excluded.agents",
+                " agents = excluded.agents, work_days = excluded.work_days,"
+                " work_start = excluded.work_start, work_end = excluded.work_end,"
+                " detections = excluded.detections",
                 (
                     int(enabled),
                     int(include_unreviewed),
@@ -232,6 +275,10 @@ class AiWatch:
                     now,
                     actor,
                     int(agents),
+                    json.dumps(list(work.days)),
+                    flags.hm(work.start),
+                    flags.hm(work.end),
+                    json.dumps(detections.plain(rules)),
                 ),
             )
         after = self.settings()
@@ -246,7 +293,7 @@ class AiWatch:
 
     # --- checking ------------------------------------------------------------------------
 
-    STEPS = ("events", "agents", "review")
+    STEPS = ("events", "agents", "detections", "review")
 
     def tick(self) -> int:
         """Check events received since the last check; returns alert messages queued.
@@ -256,10 +303,11 @@ class AiWatch:
         yet), a sensitive-data signal, an agent change. Messages go out only when the
         watch's alerts are turned on, as before.
 
-        Three steps, each on its own (owner, 2026-11-03): new events (every check), agent
-        changes, and the hourly review. One failing step no longer stops the others; each
-        failure is logged with its step, the engine's error class, and a safe message,
-        and recorded in `jobs` for Health and the AI Watch panel."""
+        Four steps, each on its own (owner, 2026-11-03): new events (every check), agent
+        changes, the detections (ADR-0055), and the hourly review. One failing step no
+        longer stops the others; each failure is logged with its step, the engine's error
+        class, and a safe message, and recorded in `jobs` for Health and the AI Watch
+        panel."""
         sent = 0
         for step, run in self._steps():
             try:
@@ -282,7 +330,7 @@ class AiWatch:
     def check_now(self) -> list[tuple[str, str | None]]:
         """Every step at once, the hourly ones included, for "Check now" on Health:
         (step, None when it worked or the safe error detail)."""
-        self._reviewed_at = None
+        self._reviewed_at = self._detected_at = None
         with self._meta.connect() as con:
             con.execute("UPDATE ai_watch SET agents_checked_at = NULL WHERE id = 1")
         self.tick()
@@ -304,6 +352,8 @@ class AiWatch:
         return [
             ("events", lambda: self._check_events(s, now)),
             ("agents", lambda: self._agents(s, now)),
+            # After agents: a burst item of the same hour takes rule 5's hit (ADR-0055).
+            ("detections", lambda: self._detections(s, now)),
             ("review", review),
         ]
 
@@ -457,13 +507,22 @@ class AiWatch:
             seen = _parse(a.last_seen)
             if seen is None or seen < since:
                 continue
-            who = ", ".join(a.owners) if a.owners else "no person matched"
+            owners = list(self._people(a.owners).values())  # each owner's names
+            who = ", ".join(" / ".join(p) for p in owners) if owners else "no person matched"
             names = ", ".join(m.name for m in a.machines)
             where = f"; {'devices' if len(a.machines) > 1 else 'device'} {names}" if names else ""
             self._raise_agent(
                 a.agent, "agent", a.label, f"In use; owner {who}{where}", now, refresh=True,
-                count=len(a.owners),
+                count=len(owners),
             )  # fmt: skip
+
+    def _people(self, names: Iterable[str]) -> dict[str, list[str]]:
+        """Each person among `names` (one Identities key, `identity.people`) and the names
+        they were seen under. Raised with no viewer, so only the links these names show
+        are applied (`page_map` for no role): an item never joins two names through an
+        account it does not name, and anyone who may read it reads every name it lists."""
+        names = sorted(set(names))
+        return by_person(names, page_map(self._identities(), None, names))
 
     # --- review items (ADR-0035 row 11) --------------------------------------------------
 
@@ -481,14 +540,15 @@ class AiWatch:
         not_approved = r.status == "not_approved"
         state = "not approved" if not_approved else "not reviewed"
         people = sorted(r.people)
+        persons = list(self._people(people).values())  # each person's names
         devices = [d for d in r.devices if d not in r.matched]
         # People and devices are never added into one number (owner, 2026-10-22).
         parts = []
-        if people:
+        if persons:
             parts.append(
-                f"{len(people)} {'person' if len(people) == 1 else 'people'}: "
-                + ", ".join(people[:5])
-                + (" and more" if len(people) > 5 else "")
+                f"{len(persons)} {'person' if len(persons) == 1 else 'people'}: "
+                + ", ".join(" / ".join(p) for p in persons[:5])
+                + (" and more" if len(persons) > 5 else "")
             )
         if devices:
             # The text names host names before address-only devices, newest first within
@@ -517,12 +577,12 @@ class AiWatch:
             devices_total=len(named),
             why="Not approved" if not_approved else "Not reviewed yet",
             detail=". ".join(parts),
-            count=len(people),
+            count=len(persons),
             sources=sorted(r.sources),
             range_start=since.isoformat(),
             range_end=now.isoformat(),
             # Breadth, for severity only: more than one person or unmatched device.
-            severity="high" if not_approved and len(people) + len(devices) > 1 else "medium",
+            severity="high" if not_approved and len(persons) + len(devices) > 1 else "medium",
             # Only the hourly 7-day check sees all of a service's use; a 30-second check
             # sees a slice, so it raises but never rewrites (owner, 2026-10-23).
             refresh=refresh,
@@ -630,7 +690,7 @@ class AiWatch:
             return []
         scope = QueryScope(None, now - AGENT_CHECK_EVERY, now)
         out: list[str] = []
-        domains = [d.lower() for d in self._domains()]
+        domains = [d.lower() for d in self._identities().domains]
         if domains:
             for email, device in self._engine.run(PERSONAL_SQL, scope, timeout_s=30.0).rows:
                 at = str(email).rsplit("@", 1)[-1]
@@ -661,6 +721,95 @@ class AiWatch:
             if item.fresh or item.rose:
                 out.append(line)
         return out
+
+    def _detections(self, s: WatchSettings, now: datetime) -> int:
+        """Hourly: the detections (ADR-0055) over what arrived since the last check, one item
+        per rule, person, and hour. Items only: no message goes to alert targets."""
+        # Part of AI Watch: off with its switch, as the page says (UI gate of 716).
+        if self._items is None or not s.enabled:
+            return 0
+        if self._detected_at is not None and now - self._detected_at < AGENT_CHECK_EVERY:
+            return 0
+        self._detected_at = now  # a failing check is tried again next hour, not every 30 s
+        with self._meta.connect() as con:
+            row = con.execute("SELECT detections_cursor FROM ai_watch WHERE id = 1").fetchone()
+        since = _parse(row["detections_cursor"] if row else None) or now - LOOKBACK_FIRST_RUN
+        ai = sorted(sv.id for sv in self._catalog.services() if sv.kind != NON_USAGE)
+        d = s.detections
+        for hit in detections.check(
+            self._engine, d, since - detections.OVERLAP, now, self._tz,
+            self._catalog.domain_table(), ai, self._identities().domains,
+        ):  # fmt: skip
+            self._raise_detection(hit, detections.line(hit, d), now)
+        with self._meta.connect() as con:
+            con.execute(
+                "UPDATE ai_watch SET detections_cursor = ? WHERE id = 1", (now.isoformat(),)
+            )
+        return 0
+
+    def _raise_detection(self, hit: detections.Hit, line: str, now: datetime) -> None:
+        """One item per rule, person (or device), and hour, keyed by the rule: its subject
+        `<rule>:<who>`, so a mute or an Approved close is of that rule only. Rule 6 is raised
+        once per session (a later hour's crossing of the same session adds nothing), and a
+        rule 7 item lists the addresses and machines its contacts came from and the paste
+        sites they reached, for its drill. A check that reads the same rows again brings the
+        item's count, devices, and range up to date (`refresh`): the rows judged whole are
+        its whole evidence (`window`)."""
+        subject, hour = f"{hit.rule}:{hit.who}", hit.hour()
+        if hit.rule == detections.MCP_FAILURES and self._carried(hit, now):
+            return
+        key = f"session:{hit.session}" if hit.session else hour
+        devices = device_list(sorted(hit.seen), {}) if hit.seen else []
+        if hit.by_machine and hit.who != "?":
+            devices = [hit.who, *(x for x in devices if x != hit.who)]
+        self._raise(
+            subject, f"{detections.TITLE[hit.rule]}: {hit.who}", ref_id=f"{subject}:{key}",
+            why=line, count=hit.count, severity=detections.SEVERITY[hit.rule],
+            sources=sorted(hit.sources), range_start=hit.first.isoformat(),
+            range_end=hit.last.isoformat(),
+            people=None if hit.by_machine or hit.who == "?" else [hit.who],
+            devices=devices or None, devices_total=len(devices) if devices else None,
+            hosts=sorted(hit.what) if hit.rule in detections.MATCHED_IDS else None,
+            mark=(detections.SERVICE.get(hit.rule), hour, sorted(hit.rows)),
+            group=(f"{subject}:{hour}", hit.rule), change=line, refresh=True, window=True,
+        )  # fmt: skip
+
+    def _carried(self, hit: detections.Hit, now: datetime) -> bool:
+        """Is this rule 5 hit carried by the burst item of its agent and hour? Once noted on
+        one, it stays carried, however far that item's times move as the burst grows: a
+        later check that reads the session again raises no second item (ADR-0055 rule 5)."""
+        agent, hour = f"cc|{hit.who}", hit.hour()
+        with self._meta.connect() as con:
+            noted = con.execute(
+                "SELECT 1 FROM ai_agent_items WHERE agent = ? AND item_kind = ? AND item = ?",
+                (agent[:300], ON_BURST, hour),
+            ).fetchone()
+        if noted is not None:
+            return True
+        if not self._on_burst(hit):
+            return False
+        self._agent_first(agent, ON_BURST, hour, now)
+        return True
+
+    def _on_burst(self, hit: detections.Hit) -> bool:
+        """Rule 5 (ADR-0055): when the burst alert (blocked or failed calls in an hour)
+        already has an item for this agent and hour, that item says "after a call to MCP
+        server X" instead of a second item being raised. The burst check reads the hour
+        before it, so its item for the hit was raised or grown within the hour after it."""
+        assert self._items is not None
+        agent = f"agent:cc|{hit.who}"
+        if alert_codes.codes_on(self._meta):
+            agent = (
+                alert_codes.Coder(
+                    self._items.refs, agent, [], [], [hit.who] if hit.by_machine else []
+                ).key(agent)
+                or agent
+            )
+        lo, hi = hit.at.isoformat(), (hit.at + AGENT_CHECK_EVERY).isoformat()
+        what = ", ".join(sorted(hit.what))
+        return self._items.note(
+            "ai_watch", agent, "blocked_calls", (lo, hi), f"After a call to MCP server {what}."
+        )
 
     def _learning(self, a: AgentStatus, now: datetime) -> bool:
         """Is this agent in its learning period (ADR-0043 row 7)? From when it was first
@@ -798,21 +947,27 @@ class AiWatch:
     def _sql(self, since: datetime) -> str:
         pairs = self._catalog.domain_table()
         after = f"time_observed > {_ts(since)}"
+        # A DNS record's line kind by its source's whole day, not by the rows after the
+        # cursor: a check that reads a lookup's answers after its query (read last time)
+        # must still see that query (D294). From the day before the cursor's, so a line that
+        # arrives a little late is decided with its day too.
+        day = datetime.combine(since.astimezone(UTC).date() - timedelta(days=1), time(0), UTC)
+        kind = counted_row(_ts(day), _ts(self._clock() + timedelta(days=1)))
         return f"""
 SELECT * FROM (
 WITH cat(service_id, domain) AS (VALUES {_values(pairs)}),
 h AS (
   SELECT source_id AS src, {HOST_EXPR} AS host, {WHO_EXPR} AS who,
-         {MACHINE_EXPR} AS machine, nullif(src_endpoint_ip, '') AS ip,
+         {MACHINE_EXPR} AS machine, {address_sql("src_endpoint_ip")} AS ip,
          time_observed AS obs, row_number() OVER () AS rid
-  FROM events WHERE {after}
+  FROM events WHERE {after} AND {USE_ROW} AND {kind}
 ),
 svc AS (
   SELECT src, 'service' AS kind, cat.service_id AS name, who, machine, obs, ip,
          row_number() OVER (PARTITION BY rid ORDER BY length(cat.domain) DESC) AS rn
   FROM h JOIN cat ON h.host = cat.domain OR ends_with(h.host, '.' || cat.domain)
 )
-SELECT src, kind, name, who, machine, obs, CAST(NULL AS VARCHAR) AS sens, ip
+SELECT src, kind, name, {person_sql("who")} AS who, machine, obs, CAST(NULL AS VARCHAR) AS sens, ip
 FROM svc WHERE rn = 1
 UNION ALL
 SELECT src, 'mcp', name, who, machine, obs, NULL, NULL FROM (
@@ -885,6 +1040,8 @@ def _plain(s: WatchSettings) -> dict[str, Any]:
         "sensitive": s.sensitive,
         "targets": s.target_ids,
         "agents": s.agents,
+        "working_hours": [s.work_days, s.work_start, s.work_end],
+        "detections": detections.plain(s.detections),
     }
 
 

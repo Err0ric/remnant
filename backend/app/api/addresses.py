@@ -20,6 +20,7 @@ from app.engine.views import permitted_sources
 from app.ingest.sources import SourceStore
 from app.search import address_page
 from app.search.addresses import MAX_AGE_HOURS, Span, spans
+from app.search.identity import identity_values
 from app.search.library import Library
 
 router = APIRouter(tags=["addresses"])
@@ -183,10 +184,18 @@ async def address_section(
     }  # fmt: skip
     catalog: Catalog = request.app.state.ai_catalog
     services = await run_in_threadpool(catalog.services)
+    scope = QueryScope(allowed, begin, stop)
+
+    def identities(sql: str) -> dict[str, Any]:
+        """Only the part of Identities the caller's scope shows (T70, D219, D223)."""
+        return identity_values(
+            sql, request.app.state.identities, engine, scope, user.user_id, user.role
+        )
+
     try:
         s = await run_in_threadpool(
-            address_page.section, engine, library, name, value,
-            QueryScope(allowed, begin, stop), templates, stop, services,
+            address_page.section, engine, library, name, value, scope, templates, stop,
+            services, identities,
         )  # fmt: skip
     except AppError as exc:
         detail["error"] = type(exc).__name__

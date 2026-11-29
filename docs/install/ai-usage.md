@@ -12,7 +12,7 @@
 | **Claude usage** | Cost, tokens, sessions, tool calls, errors, sensitive-data signals per person | [claude-code-telemetry.md](claude-code-telemetry.md); the organization's usage, cost, and audit reports from [anthropic-admin-api.md](anthropic-admin-api.md) |
 | **Review and alerts** (admins) | The AI watch, MCP server rules, and the service catalog | This page |
 
-Microsoft 365 Copilot interactions (`message = 'CopilotInteraction'`) and DLP rule matches arrive with the Microsoft 365 source: [m365.md](m365.md).
+Microsoft 365 Copilot interactions (`message = 'CopilotInteraction'`) and DLP rule matches arrive with the Microsoft 365 source: [m365.md](m365.md). Copilot is supported through that connector only, which keeps metadata and drops any text: a Copilot export read from a file is not parsed as Copilot and does not show on AI usage.
 
 ## Review
 

@@ -12,6 +12,8 @@ import pytest
 from app.core import clock
 from app.core.schema import COLUMN_NAMES
 from app.ingest.writer import LakeWriter
+from app.search.identity import IdentityMap, people
+from tests.integration.test_ai_usage import services_as
 from tests.integration.test_ask_routing import lab as lab  # the fixture
 
 QUESTION = "Which AI services are people using?"
@@ -91,12 +93,12 @@ def by_id(run: dict[str, Any]) -> dict[str, tuple[str, int, int, int]]:
     return {r["service_id"]: (r["service"], r["events"], r["people"], r["machines"]) for r in rows}
 
 
-def usage(client: Any, window: dict[str, str]) -> dict[str, tuple[str, int, int, int]]:
-    res = client.get("/api/ai/usage", params=window)
-    assert res.status_code == 200, res.text
+def usage(lab: dict[str, Any], who: str) -> dict[str, tuple[str, int, int, int]]:
+    """The services list the Inventory reads, over the sources `who` may read."""
+    start, end = (datetime.fromisoformat(lab["window"][k]) for k in ("start", "end"))
     return {
-        u["service"]["id"]: (u["service"]["name"], u["events"], u["people"], u["machines"])
-        for u in res.json()["services"]
+        u.service.id: (u.service.name, u.events, len(people(u.people, IdentityMap())), u.machines)
+        for u in services_as(lab["app"], who, start, end)
     }
 
 
@@ -122,7 +124,7 @@ def test_the_library_answer_is_the_ai_usage_services_list(ai_lab: dict[str, Any]
     # By id, as the page lists them: two services with one name stay two rows.
     ids = by_id(run)
     assert {"team_chat_a", "team_chat_b"} <= set(ids)
-    assert ids == usage(client, ai_lab["window"])
+    assert ids == usage(ai_lab, who)
 
 
 def test_a_service_seen_only_on_the_proxy_or_firewall_is_listed(ai_lab: dict[str, Any]) -> None:

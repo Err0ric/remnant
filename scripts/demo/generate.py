@@ -16,6 +16,8 @@ What a viewer should find in it:
 - an app consent from that address, blocked by policy
 - DNS lookups of AI services, one of them never reviewed (chat.deepseek.com)
 Claude Code hook and telemetry records are not files: `load.py` sends them over OTLP.
+Copilot conversations go to m365_connector/copilot.jsonl, which `m365_fake.py` serves to
+the Microsoft 365 connector (`load.py --m365-connector`).
 """
 
 from __future__ import annotations
@@ -261,9 +263,65 @@ def m365(rng: random.Random, end: datetime, attack_at: datetime) -> dict[str, li
             {"Name": "StopProcessingRules", "Value": "True"},
         ],
     })  # fmt: skip
+    # Exchange admin changes to mail security (owner, 2026-11-18): grace adds a rule that
+    # quarantines outside mail claiming to be from the company, later adds an exception by
+    # From address, and allows a spoofed sender.
+    def admin(t: datetime, op: str, obj: str, params: list[tuple[str, str]]) -> None:
+        # Fixed ids: the shared random sequence, and so the rest of the demo, stays as it was.
+        ops.append({
+            "CreationTime": iso(t, ms=False), "Id": f"6b2f3a10-0000-4000-8000-00000000ad{len(ops) % 100:02d}",
+            "Operation": op, "OrganizationId": "00000000-0000-4000-8000-0000000000aa",
+            "RecordType": 1, "UserKey": "k-grace", "UserType": 2, "Version": 1, "Workload": "Exchange",
+            "UserId": f"grace@{DOMAIN}", "ResultStatus": "True", "ObjectId": obj,
+            "ClientIP": HOME.get("grace", OFFICE[0]),
+            "Parameters": [{"Name": k, "Value": v} for k, v in params],
+        })  # fmt: skip
+
+    rule = "Quarantine outside spoofs"
+    admin(end - timedelta(days=6, hours=2), "New-TransportRule", rule, [
+        ("Name", rule), ("FromScope", "NotInOrganization"),
+        ("HeaderMatchesMessageHeader", "From"), ("HeaderMatchesPatterns", f"@{DOMAIN}"),
+        ("Quarantine", "True"), ("Priority", "0"),
+    ])  # fmt: skip
+    admin(end - timedelta(days=2, hours=5), "Set-TransportRule", rule, [
+        ("Identity", rule), ("ExceptIfFrom", "billing@example.net"),
+    ])  # fmt: skip
+    admin(end - timedelta(days=1, hours=3), "New-TenantAllowBlockListSpoofItems", "Default", [
+        ("Identity", "Default"), ("SpoofedUser", f"*@{DOMAIN}"), ("SendingInfrastructure", ""),
+        ("SpoofType", "External"), ("Action", "Allow"),
+    ])  # fmt: skip
+    # Copilot conversations (D284), metadata only and fixed (no draw from rng, so the rest of
+    # the demo is unchanged): one thread each, one marked jailbreak, one read an XPIA file.
+    # Read through the Microsoft 365 connector only, so not a file: `m365_fake.py` serves them.
+    copilot: list[dict[str, object]] = []
+    for who, app, hours, n, flag in (
+        ("alice", "Word", 30, 4, "xpia"), ("bob", "Teams", 20, 3, "jailbreak"),
+        ("carol", "Outlook", 50, 2, ""),
+    ):  # fmt: skip
+        # An opaque id, as Microsoft's are: never a name (D242).
+        thread = f"19:{uuid.uuid5(uuid.NAMESPACE_URL, f'thread/{who}/{app}').hex}@thread.v2"
+        for k in range(n):
+            t = end - timedelta(hours=hours) + timedelta(minutes=4 * k)
+            copilot.append({
+                "CreationTime": iso(t, ms=False),
+                "Id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"copilot/{who}/{k}")),
+                "Operation": "CopilotInteraction", "OrganizationId": "00000000-0000-4000-8000-0000000000aa",
+                "RecordType": 261, "UserKey": f"k-{who}", "UserType": 0, "Version": 1,
+                "Workload": "Copilot", "UserId": f"{who}@{DOMAIN}", "ClientIP": HOME.get(who, OFFICE[0]),
+                "CopilotEventData": {
+                    "AppHost": app, "ThreadId": thread,
+                    "Messages": [{"Id": f"m{k}", "isPrompt": True,
+                                  "JailbreakDetected": flag == "jailbreak" and k == 1}],
+                    "AccessedResources": [{
+                        "Id": f"r{k}", "Name": f"policy{k}.docx", "Type": "File", "Action": "Read",
+                        "SiteUrl": "https://intranet.example.com/sites/team",
+                        "XPIADetected": flag == "xpia" and k == 2,
+                    }],
+                },
+            })  # fmt: skip
     ops.sort(key=lambda r: str(r["CreationTime"]))
     dump = lambda rows: [json.dumps(r, separators=(",", ":")) for r in rows]  # noqa: E731
-    return {"m365_signin": dump(signins), "m365_directory_audit": dump(audit), "m365_management_activity": dump(ops)}  # fmt: skip
+    return {"m365_signin": dump(signins), "m365_directory_audit": dump(audit), "m365_management_activity": dump(ops), "m365_connector": dump(copilot)}  # fmt: skip
 
 
 def sshd(rng: random.Random, end: datetime, attack_at: datetime) -> list[str]:
@@ -296,6 +354,15 @@ def sshd(rng: random.Random, end: datetime, attack_at: datetime) -> list[str]:
                     ),
                 )
             )
+    # The nightly backup's service account signs in to every server: an account, not a
+    # person (People & devices lists it under Machine and service accounts). No random
+    # draws, so every other demo line stays as it was.
+    for night in range(1, 8):
+        t = (end - timedelta(days=night)).replace(hour=2, minute=10, second=0, microsecond=0)
+        for n, host in enumerate(SERVERS):
+            at = t + timedelta(minutes=3 * n)
+            msg = f"Accepted publickey for svc_backup from 10.20.9.6 port {50200 + n} ssh2: ED25519 SHA256:YmFja3VwZXhhbXBsZQ"  # fmt: skip
+            lines.append((at, rfc5424(at, 38, host, "sshd", 4100 + n, msg)))
     lines.sort()
     return [line for _, line in lines]
 
@@ -354,7 +421,8 @@ def generate(folder: Path, end: datetime | None = None) -> dict[str, int]:
     for tid, lines in files.items():
         d = folder / tid
         d.mkdir(parents=True, exist_ok=True)
-        (d / "demo.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        name = "copilot.jsonl" if tid == "m365_connector" else "demo.log"  # not a file source
+        (d / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
         counts[tid] = len(lines)
     return counts
 

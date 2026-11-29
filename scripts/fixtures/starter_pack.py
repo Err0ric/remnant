@@ -358,12 +358,13 @@ def dns_unbound(out: Path) -> None:
     for i in range(60):
         src, name = s.rng.choice(INTERNAL), s.rng.choice(names)
         qtype = s.rng.choice(("A", "AAAA", "MX"))
+        tagged = i % 6 >= 4  # log-tag-queryreply: yes writes "query:" and "reply:"
         if i % 2 == 0:
-            msg = f"[812:0] info: {src} {name} {qtype} IN"
+            msg = f"[812:0] {'query' if tagged else 'info'}: {src} {name} {qtype} IN"
             exp = {"src_endpoint_ip": src, "message": name.rstrip("."), "activity_id": 1, "status_id": None}
         else:
             rcode = "NXDOMAIN" if name.startswith("xj3k") else "NOERROR"
-            msg = f"[812:0] reply: {src} {name} {qtype} IN {rcode} 0.{s.rng.randrange(10**5, 10**6)} {i % 2} {s.rng.randrange(40, 400)}"
+            msg = f"[812:0] {'reply' if tagged else 'info'}: {src} {name} {qtype} IN {rcode} 0.{s.rng.randrange(10**5, 10**6)} {i % 2} {s.rng.randrange(40, 400)}"
             exp = {"src_endpoint_ip": src, "message": name.rstrip("."), "activity_id": 2,
                    "status_id": 1 if rcode == "NOERROR" else 2}
         s.bsd(30, "ns2", "unbound", msg, {**exp, "class_uid": 4003, "parse_status": "ok"})
@@ -574,6 +575,13 @@ def paloalto_traffic(out: Path) -> None:
     _pan_sample(out, "paloalto_traffic", 33, build)
 
 
+# The URL Filtering log (subtype url) writes host and path with no scheme: a bare host and
+# path, a query with a comma (so the cell is quoted), host:port, and a trailing dot. Each
+# with the host the template must give; other subtypes keep a value that names no host.
+PAN_URLS = (("www.example.com/", "www.example.com"), ("portal.example.net/app/1?a=b, c", "portal.example.net"),
+            ("cdn.example.net:8443/x, y", "cdn.example.net"), ("updates.example.org./feed", "updates.example.org"))
+
+
 def paloalto_threat(out: Path) -> None:
     sev = {"informational": 1, "low": 2, "medium": 3, "high": 4, "critical": 5}
     def build(s: Sample, i: int) -> tuple[dict[str, str], dict[str, Any]]:
@@ -581,13 +589,16 @@ def paloalto_threat(out: Path) -> None:
         level = s.rng.choice(list(sev))
         sub, threat = s.rng.choice((("spyware", "Suspicious Beacon Traffic(13040)"), ("virus", "Eicar Test File(39040)"),
                                     ("vulnerability", "Example RCE Attempt(99001)"), ("url", "(9999)")))
+        if i % 5 == 3:  # URL Filtering rows in the first ten lines too (no extra random draw)
+            sub, threat = "url", "(9999)"
         action = s.rng.choice(("alert", "reset-both", "drop", "block-url"))
+        url, host = PAN_URLS[i % len(PAN_URLS)] if sub == "url" else ("bad.example.org/x, y", None)
         values = {"type": "THREAT", "subtype": sub, "source_address": src, "destination_address": dst,
                   "source_port": str(s.rng.randrange(1024, 65535)), "destination_port": "443",
-                  "ip_protocol": "tcp", "action": action, "url_filename": "bad.example.org/x, y",
+                  "ip_protocol": "tcp", "action": action, "url_filename": url,
                   "threat_id": threat, "category": "any", "severity": level, "direction": "client-to-server"}
         exp = {"class_uid": 4001, "src_endpoint_ip": src, "message": threat, "severity_id": sev[level],
-               "status_id": 1 if action == "alert" else 2}
+               "status_id": 1 if action == "alert" else 2, "dst_endpoint_hostname": host}
         return values, exp
     _pan_sample(out, "paloalto_threat", 34, build)
 
@@ -732,12 +743,13 @@ def _win_events(rng: random.Random, n: int) -> list[dict[str, Any]]:
             e["exp"] = {"class_uid": 3001, "activity_id": 9, "actor_user_name": "DC01$"}
         elif kind == "4768":
             ok = rng.random() < 0.8
-            d.update(TargetUserName=user, IpAddress="::ffff:" + rng.choice(INTERNAL), IpPort="0",
+            client = rng.choice(INTERNAL)  # a dual-stack domain controller writes it IPv4-mapped
+            d.update(TargetUserName=user, IpAddress="::ffff:" + client, IpPort="0",
                      Status="0x0" if ok else "0x6")
             e["keyword"] = "Audit Success" if ok else "Audit Failure"
             e["title"] = "A Kerberos authentication ticket (TGT) was requested."
             e["exp"] = {"class_uid": 3002, "activity_id": 3, "status_id": 1 if ok else 2,
-                        "actor_user_name": user, "src_endpoint_ip": d["IpAddress"]}
+                        "actor_user_name": user, "src_endpoint_ip": client}
         elif kind == "4776":
             ok = rng.random() < 0.8
             d.update(PackageName="MICROSOFT_AUTHENTICATION_PACKAGE_V1_0", TargetUserName=user,
@@ -935,18 +947,27 @@ def dns_windows(out: Path) -> None:
         xid = f"{s.rng.randrange(65536):04x}"
         reply = i % 2 == 1
         rcode = "NXDOMAIN" if reply and name.startswith("xj3k") else "NOERROR"
-        direction = "Snd" if reply else "Rcv"
+        # Every fifth pair is this server asking a forwarder and hearing back; the rest are
+        # a client's query and its answer.
+        upstream = i % 10 >= 8
+        peer = "203.0.113.53" if upstream else client
+        direction = ("Rcv" if reply else "Snd") if upstream else ("Snd" if reply else "Rcv")
         qr = "R" if reply else " "
-        flags = ("8183" if rcode == "NXDOMAIN" else "8180") if reply else "0001"
-        chars = "DR" if reply else "D"
+        # The flag block: four hex digits, then A T D R each in its own place, then the
+        # response code right-aligned in eight. An answer for the server's own zone has A.
+        own = reply and not upstream and name == "mail.example.org"
+        flags = {"NOERROR": "8085" if own else "8081", "NXDOMAIN": "8183"}[rcode] if reply else "0001"
+        marks = ("A" if own else " ") + " D" + ("R" if reply else " ")
         text = (f"{_dns_time(t, i % 5 == 0)} 0E5C PACKET  000001D3A1B2{i:04X} UDP {direction} "
-                f"{client:<15} {xid} {qr} Q [{flags}   {chars:<3}{rcode}] {qtype:<6} {_dns_name(name)}")
+                f"{peer:<15} {xid} {qr} Q [{flags} {marks} {rcode:>8}] {qtype:<6} {_dns_name(name)}")
         exp: dict[str, Any] = {"time": t.isoformat(), "class_uid": 4003, "message": name,
-                               "activity_id": 2 if reply else 1, "parse_status": "ok"}
-        if reply:
-            exp.update(dst_endpoint_ip=client, status_id=1 if rcode == "NOERROR" else 2)
+                               "activity_id": 2 if reply else 1, "parse_status": "ok",
+                               "status_id": (1 if rcode == "NOERROR" else 2) if reply else None}
+        # Only a query this server received names the machine that asks.
+        if direction == "Rcv" and not reply:
+            exp.update(src_endpoint_ip=client, dst_endpoint_ip=None)
         else:
-            exp.update(src_endpoint_ip=client, status_id=None)
+            exp.update(src_endpoint_ip=None, dst_endpoint_ip=peer)
         s.lines.append(text)
         s.expected.append(exp)
     s.write(out, [

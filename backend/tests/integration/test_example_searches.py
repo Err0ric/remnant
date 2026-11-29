@@ -294,10 +294,10 @@ def test_built_in_resolution_names_what_the_example_search_names(client: TestCli
         dhcp = [s for s in spans if s["kind"] == "dhcp"]
         assert dhcp[0]["machine"] == device and dhcp[0]["person"] is None  # never a person
         assert dhcp[0]["mac"] and dhcp[0]["source"]
-    usage = client.get("/api/ai/usage", params={"start": RANGE["start"], "end": RANGE["end"]})
-    machines = {
-        (u["service"]["id"], m) for u in usage.json()["services"] for m in u["top_machines"]
-    }
+    # The rule the Inventory, Activity, and AI Watch read (`Usage.all_services`).
+    start, end = (datetime.fromisoformat(RANGE[k]) for k in ("start", "end"))
+    found, _ = client.app.state.ai_usage.all_services(QueryScope(None, start, end))  # type: ignore[attr-defined]  # the app under test
+    machines = {(u.service.id, m) for u in found for m in u.top_machines}
     assert {("chatgpt", "LAPTOP-A"), ("claude", "LAPTOP-B")} <= machines
 
 

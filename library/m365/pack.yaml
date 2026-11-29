@@ -1,7 +1,7 @@
 schema_version: 1
 id: m365
 name: Microsoft 365
-version: 1.1.0
+version: 1.2.0
 description: Sign-ins, mail rules, app consent, admin changes, Copilot, and data movement in Microsoft
   365.
 queries:
@@ -314,32 +314,34 @@ queries:
   requires:
   - m365_directory_audit
   - m365_management_activity
-  why: Role grants, Conditional Access edits, password resets by admins, and new app credentials change
-    who can do what (T1098).
+  why: Role grants, Conditional Access edits, password resets by admins, new app credentials, and Exchange
+    mail security changes (mail flow rules, allow and block lists, anti-phishing and spam policies, connectors,
+    DKIM, accepted domains, forwarding, mailbox permissions) change who can do what and what mail gets
+    through (T1098; a weakened mail filter lets phishing in, T1566).
   normal: A few per week from the IT team. Changes outside working hours, or by an account that rarely
     makes them, deserve a question.
   suggested_schedule: hourly
   flag: above 0
-  description: Admin changes from the directory audit and the Management API, each operation once (D122),
+  description: Admin changes from the directory audit and the Management API by the one admin change rule
+    (`admin_change`, the same the Microsoft 365 page and the Dashboard count with), each change once (D122),
     newest first. Microsoft's own first-party tenants are left out.
   sql: |-
-    SELECT min(time) AS time, any_value(actor_user_name) AS actor, any_value(src_endpoint_ip) AS client,
-           lower(any_value(message)) AS operation,
-           max(nullif(resource_name, '')) AS target,
+    SELECT min(ts) AS time, any_value(actor_user_name) AS actor, any_value(src_endpoint_ip) AS client,
+           any_value(kind) AS change,
+           any_value(op) AS operation,
+           max(coalesce(nullif(resource_name, ''), json_extract_string(raw, '$.ObjectId'))) AS target,
            CASE WHEN min(status_id) = 1 THEN 'success' WHEN max(status_id) = 2 THEN 'failure' ELSE 'unknown' END AS result,
            count(*) AS copies,
            min(event_id) AS event_id
-    FROM events
-    WHERE template_id IN ('m365_directory_audit', 'm365_management_activity')
-      AND message IN ('Add member to role', 'Remove member from role', 'Add eligible member to role',
-                      'Add conditional access policy', 'Update conditional access policy',
-                      'Delete conditional access policy', 'Reset user password',
-                      'Add service principal credentials', 'Update application',
-                      'Add owner to application', 'Set domain authentication', 'Update domain')
-      AND raw NOT LIKE '%f8cdef31-a31e-4b4a-93e4-5f571e91255a%'
-      AND raw NOT LIKE '%72f988bf-86f1-41af-91ab-2d7cd011db47%'
-      AND time BETWEEN {{start}} AND {{end}}
-    GROUP BY coalesce(metadata_correlation_uid, event_id)
+    FROM (
+      SELECT *, coalesce(time, time_observed) AS ts, admin_op(message) AS op,
+             admin_change(message, raw) AS kind
+      FROM events
+      WHERE template_id IN ('m365_directory_audit', 'm365_management_activity')
+        AND coalesce(time, time_observed) BETWEEN {{start}} AND {{end}}
+    )
+    WHERE kind IS NOT NULL
+    GROUP BY admin_change_key(kind, event_id, metadata_correlation_uid, actor_user_name, ts), op
     ORDER BY time DESC
   expect:
     rows_at_least: 1
@@ -347,6 +349,8 @@ queries:
   - 'Admin role changes'
   - 'Who was made an admin?'
   - 'Conditional Access policy changes'
+  - 'Mail flow rule changes'
+  - 'Exchange mail security changes'
 - id: m365_copilot_activity
   keys: [user]
   answer: "{n} people used Copilot; most: {first.user} ({first.interactions} interactions)"

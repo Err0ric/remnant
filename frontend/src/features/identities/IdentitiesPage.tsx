@@ -198,8 +198,8 @@ export function IdentitiesPage() {
           <SectionTitle>Aliases</SectionTitle>
           <p className="text-text-secondary">
             For names the rules above cannot connect, such as{" "}
-            <span className="font-mono">jsmith</span> and{" "}
-            <span className="font-mono">john.smith@example.com</span>.
+            <span className="font-mono">jdoe</span> and{" "}
+            <span className="font-mono">jordan.doe@example.com</span>.
           </p>
           <form
             onSubmit={addAlias}
@@ -210,7 +210,7 @@ export function IdentitiesPage() {
               aria-label="Name as logged"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="jsmith"
+              placeholder="jdoe"
               className={`${INPUT} w-48`}
             />
             <span className="text-text-secondary">is</span>
@@ -218,7 +218,7 @@ export function IdentitiesPage() {
               aria-label="Person"
               value={person}
               onChange={(e) => setPerson(e.target.value)}
-              placeholder="john.smith@example.com"
+              placeholder="jordan.doe@example.com"
               className={`${INPUT} w-64`}
             />
             <button

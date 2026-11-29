@@ -43,7 +43,7 @@ from app.core.errors import (
 )
 from app.core.schema import COLUMN_NAMES, COLUMNS_BY_NAME, duckdb_create_table_sql
 from app.core.times import utc
-from app.engine import signin_classes
+from app.engine import admin_changes, ai_hosts, persons, signin_classes
 from app.engine.guard import DEFAULT_LIMIT, MAX_LIMIT, guard
 from app.engine.lookups import Lookups, register
 from app.engine.memory import Grant, MemoryLedger
@@ -1216,6 +1216,12 @@ class QueryEngine:
         view = "CREATE TEMP VIEW" if temp else "CREATE VIEW"
         # How a failed Entra sign-in is counted, from the classes in force (D158).
         con.execute(signin_classes.macro_sql())
+        # What counts as a Microsoft 365 admin change, one rule (owner, 2026-11-18).
+        con.execute(admin_changes.macro_sql())
+        # Which account names are people, one rule (owner, 2026-11-27, D292).
+        con.execute(persons.macro_sql())
+        # What a DNS record is when lookups are counted, and the host in `unmapped` (D294).
+        con.execute(ai_hosts.macro_sql())
 
         def table(sql: str) -> str:
             return sql.replace("CREATE TABLE", "CREATE TEMP TABLE", 1) if temp else sql

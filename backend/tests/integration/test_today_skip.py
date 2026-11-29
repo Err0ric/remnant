@@ -22,7 +22,7 @@ NOON = datetime.combine(datetime.now(UTC).date(), time(12), UTC)  # far from mid
 
 def _services(usage: Any, scope: QueryScope) -> dict[str, tuple[int, tuple[str, ...]]]:
     found, _ = usage.all_services(scope)
-    return {u.service.id: (u.events, tuple(sorted(u.top_people))) for u in found}
+    return {u.service.id: (u.events, tuple(u.people)) for u in found}
 
 
 def _lab(tmp_path: Path, upto: datetime) -> dict[str, Any]:

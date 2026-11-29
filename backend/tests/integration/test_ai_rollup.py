@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from structlog.testing import capture_logs
 
+from app.ai.catalog import NON_USAGE
 from app.ai.rollup import AiRollup
 from app.ai.usage import Usage
 from app.engine.duckdb import QueryScope
@@ -50,8 +51,12 @@ def week() -> QueryScope:
 
 
 def _by_service(usage: Usage, scope: QueryScope) -> dict[str, tuple[int, int, int]]:
-    found, _ = usage.services(scope)
-    return {u.service.id: (u.events, u.people, u.machines) for u in found}
+    found, _ = usage.all_services(scope)
+    return {
+        u.service.id: (u.events, len(u.people), u.machines)
+        for u in found
+        if u.service.kind != NON_USAGE
+    }
 
 
 def test_closed_days_are_built_with_classification_and_today_stays_live(
@@ -205,6 +210,33 @@ def test_people_on_closed_days_come_from_the_days_identity_file(lab: dict[str, A
     assert _by_service(app.state.ai_usage, week()) == live
 
 
+def test_a_day_kept_before_the_account_rule_reads_as_one_kept_after(
+    lab: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The identity file of a closed day holds names as its build's rule left them. A
+    service account's logon kept by name before D292 names no one when read, as a live
+    day does: the day's use from that address is a device's, on both paths."""
+    from app.ai import rollup as built
+    from app.search import addresses
+
+    app = lab["app"]
+    day = NOW - timedelta(days=2)
+    uid = [
+        {**r, "src_endpoint_ip": "10.0.0.5", "actor_user_name": "svc_backup", "activity_id": 1}
+        for r in _lake_rows("userid", "paloalto_userid", day - timedelta(hours=1), 1)
+    ]
+    LakeWriter(app.state.engine._lake).write(uid)
+    live = _by_service(Usage(app.state.engine, app.state.ai_catalog), week())
+    assert live["chatgpt"][1] == 0  # no one: svc_backup is an account
+    # Built as before the rule: every logged name is kept.
+    monkeypatch.setattr(
+        built, "IDENT_SQL", built.IDENT_SQL.replace(addresses._WHO, addresses._ACTOR)
+    )
+    lab["rollup"].run()
+    assert f"userid|{day.date()}" in lab["rollup"].covered(week())
+    assert _by_service(app.state.ai_usage, week()) == live
+
+
 def test_days_built_before_the_identity_file_load_without_people_then_recheck(
     lab: dict[str, Any],
 ) -> None:
@@ -252,3 +284,55 @@ def test_the_ai_flow_gives_the_same_answer_from_the_rollup(lab: dict[str, Any]) 
     assert lab["rollup"].plan(week())[0]  # closed days now come from the rollup
     assert flow(lab["rollup"]) == live
     assert flow(lab["rollup"], names=False) == masked
+
+
+def test_browser_extension_records_are_not_counted_as_network_use(lab: dict[str, Any]) -> None:
+    """ADR-0056 row 6: the browser_ai template's events are left out of the hourly AI use
+    rows and the rollup, so a visit is never counted again as Activity by hour, in Use over
+    time, or a volume baseline, even when it names a catalog host."""
+    app = lab["app"]
+    before = _by_service(Usage(app.state.engine, app.state.ai_catalog), week())
+    lake = app.state.engine._lake
+    for at in (NOW - timedelta(days=1), NOW - timedelta(hours=1)):  # a closed day and today
+        rows = _dns("web", at, 5)
+        LakeWriter(lake).write([{**r, "template_id": "browser_ai"} for r in rows])
+    assert _by_service(Usage(app.state.engine, app.state.ai_catalog), week()) == before
+    lab["rollup"].run()
+    rolled = app.state.engine.run(
+        "SELECT count(*) FROM ai_rollup WHERE source_id = 'web'", QueryScope(None), rollup=True
+    )
+    assert rolled.rows == [[0]]
+    assert _by_service(app.state.ai_usage, week()) == before
+
+
+def test_browser_extension_records_raise_no_ai_watch_sighting(lab: dict[str, Any]) -> None:
+    """ADR-0056 row 6 and T97: a browser row is the client's word, so even a forged one
+    naming a catalog host never stands in for network evidence in AI watch's check."""
+    app = lab["app"]
+    since = NOW - timedelta(days=2)
+    watch = app.state.ai_watch
+    before = watch._engine.run(watch._sql(since), QueryScope(None)).rows
+    rows = _dns("web", NOW - timedelta(hours=2), 3, host="perplexity.ai")
+    LakeWriter(app.state.engine._lake).write([{**r, "template_id": "browser_ai"} for r in rows])
+    after = watch._engine.run(watch._sql(since), QueryScope(None)).rows
+    assert sorted(map(str, after)) == sorted(map(str, before))  # row order is not fixed
+    assert not any(r[0] == "web" for r in after)
+
+
+def test_browser_extension_records_are_not_in_the_ai_flow(lab: dict[str, Any]) -> None:
+    """ADR-0056 row 6: the investigator's AI flow reads network rows only, live and from the
+    rollup; a browser row naming a catalog host adds nothing."""
+    from app.search.entities import ai_graph
+
+    app = lab["app"]
+
+    def flow(rollup: AiRollup | None) -> set[tuple[str, int]]:
+        g = ai_graph(app.state.engine, app.state.ai_catalog, week(), None, None, None, rollup)
+        return {(c.id, c.events) for c in g.cards}
+
+    before = flow(None)
+    rows = _dns("web", NOW - timedelta(hours=2), 4, host="perplexity.ai")
+    LakeWriter(app.state.engine._lake).write([{**r, "template_id": "browser_ai"} for r in rows])
+    assert flow(None) == before and not any("perplexity" in c[0] for c in before)
+    lab["rollup"].run()
+    assert flow(lab["rollup"]) == before

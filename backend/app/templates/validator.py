@@ -70,6 +70,8 @@ TransformOp = Literal[
     "replace",
     "pick",
     "find",
+    "count",
+    "collect",
 ]
 Name = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 # "#" reaches the "#text" and "#attributes" keys the evtx library writes.
@@ -122,10 +124,19 @@ class EnvelopeSpec(_Strict):
     )
 
 
+class ConnectorOnlySpec(_Strict):
+    field: Name
+    values: list[str] = Field(min_length=1, max_length=20)
+
+
 class MatchSpec(_Strict):
     app_name: list[Name] = Field(default_factory=list, max_length=50)
     regex: str | None = Field(default=None, max_length=2000)
     min_confidence: float = Field(default=0.8, ge=0, le=1)
+    # Records whose parsed field holds one of these values parse only when an API
+    # connector sent them; from a file or a listener they fail with `connector_only` (D284:
+    # Copilot interactions are read through the Microsoft 365 connector only).
+    connector_only: "ConnectorOnlySpec | None" = None
 
     @field_validator("regex")
     @classmethod
@@ -287,6 +298,13 @@ class Transform(_Strict):
             for k in ("key", "equals", "value", "into"):
                 if not isinstance(a.get(k), str) or not a.get(k):
                     raise ValueError("find needs args.key, args.equals, args.value, args.into")
+        if self.op == "count" and not isinstance(a.get("into"), str):
+            raise ValueError("count needs args.into")
+        if self.op == "collect":
+            # Every item's `key` in a list of objects (Copilot's accessed resources' labels).
+            for k in ("key", "into"):
+                if not isinstance(a.get(k), str) or not a.get(k):
+                    raise ValueError("collect needs args.key and args.into")
         if self.op == "timestamp":
             fmt = a.get("format")
             formats = fmt if isinstance(fmt, list) else [fmt]

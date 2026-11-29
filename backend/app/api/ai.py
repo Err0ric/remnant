@@ -4,7 +4,6 @@ Usage numbers come from the caller's own events view and reading them is audited
 (`ai.view`). Review status, MCP rules, and the AI watch are admin changes, audited.
 """
 
-import asyncio
 from dataclasses import fields, replace
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -13,27 +12,25 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.ai import detections, flags
 from app.ai.accounts import accounts
-from app.ai.agents import BASELINE_DAYS as AGENT_DAYS
-from app.ai.agents import agents
-from app.ai.agents import masked as masked_agents
-from app.ai.agents_overview import overview as agents_overview
-from app.ai.catalog import NON_USAGE, Catalog, DataLevel, Service, ServiceDef
+from app.ai.activity import activity as ai_activity
+from app.ai.activity import browser_events_sql, events_sql, thread_sql
+from app.ai.catalog import Catalog, DataLevel, Service, ServiceDef
+from app.ai.detections import MAX_PASTE_SITES
 from app.ai.inventory import Exclusions, inventory, not_approved, to_review
 from app.ai.inventory import export as inventory_export
-from app.ai.people_view import HIDDEN, audit_ai_view, can_view_people, mask_person, tie
+from app.ai.people_view import audit_ai_view, can_view_people, mask_person
 from app.ai.person_ai import activity as person_activity
 from app.ai.session_summary import summary as session_summary
 from app.ai.sessions import sessions, timeline
-from app.ai.usage import Earlier, ServiceUse, Usage, merge_people, seen_through
-from app.ai.watch import AiWatch, describe
+from app.ai.watch import AiWatch, WatchSettings, describe
 from app.ai.watch_summary import source_classes
 from app.ai.watch_summary import summary as watch_summary
 from app.alerts.items import AlertItem, AlertItems
 from app.api.access import AdminUser, CurrentUser, client_ip, require_ai_people, require_role
 from app.api.access import now as app_now
 from app.api.cache import STALE_MAX_S, PageCache, Refresher, scope_key
-from app.api.dashboard_sections import HistoryOut, KpiOut
 from app.api.identities import caller_identities
 from app.auth.service import AuthService
 from app.auth.users import User
@@ -41,7 +38,7 @@ from app.core.errors import NotFoundError, ParamInvalidError
 from app.core.job_status import Failure
 from app.core.times import UtcDateTime
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.engine.views import permitted_sources, scope_sources
+from app.engine.views import permitted_sources
 from app.meta.db import MetaDB
 from app.meta.page_loads import AI_WATCH, PageLoadAudit, declared
 
@@ -60,92 +57,6 @@ class ServiceOut(BaseModel):
     custom: bool
     note: str
     data_level: DataLevel | None = None
-
-
-class ServiceUseOut(BaseModel):
-    service: ServiceOut
-    events: int
-    people: int
-    machines: int
-    first_seen: str | None
-    last_seen: str | None
-    top_people: list[str]
-    top_machines: list[str]
-
-
-class McpUseOut(BaseModel):
-    name: str
-    status: Status
-    calls: int
-    people: int
-    machines: int
-    installs: int
-    clients: list[str]
-    first_seen: str | None
-    last_seen: str | None
-    sources: list[str]
-
-
-class NetUseOut(BaseModel):
-    who: str
-    services: list[str]
-    lookups: int
-    devices: int
-    last_seen: str | None
-
-
-class PersonOut(BaseModel):
-    # The name, or for a viewer without View people in AI usage the machine (or "Hidden",
-    # D242): `UsageOut.masked` says which.
-    person: str
-    # A stable row key that is never a name: the name when names are shown, else the row's
-    # place, so two people on one machine stay two rows.
-    key: str = ""
-    cost_usd: float
-    tokens: int
-    # False: no cost or token metric arrived, so cost and tokens are unknown, not 0.
-    cost_reported: bool = False
-    sessions: int
-    tool_calls: int
-    errors: int
-    sensitive: int
-    models: list[str]
-    # How this person was seen using Claude: plugin, network, or both (owner, 2026-11-02).
-    seen_through: Literal["plugin", "network", "both"] = "plugin"
-    via: list[str] = []  # telemetry, hooks
-    network: NetUseOut | None = None  # what DNS, firewall, or proxy logs saw (D190)
-    maybe: str | None = None  # a network name only: the plugin person it may be
-
-
-class GoneOut(BaseModel):
-    kind: Literal["service", "mcp"]
-    id: str
-    name: str
-    status: Status
-    last_seen: str | None
-
-
-class UsageOut(BaseModel):
-    services: list[ServiceUseOut]
-    # Vendor hosts other sites load (ad and measurement tags): shown apart, not AI use.
-    non_usage: list[ServiceUseOut] = []
-    mcp: list[McpUseOut]
-    people: list[PersonOut]
-    sources_in_scope: list[str]
-    # Compared with the period of the same length just before `start` (none without one).
-    compared_from: str | None = None
-    new_services: list[str] = []
-    new_mcp: list[str] = []
-    gone: list[GoneOut] = []
-    # "Rebuilding people for N of M days": closed days whose identity file is not written
-    # yet show their AI use without people (owner, 2026-10-29).
-    people_pending_days: int = 0
-    people_days: int = 0
-    # Claude users by how they were seen: plugin only, network only (no plugin), and both.
-    claude_seen: dict[str, int] = {}
-    # True: person cells show machines (or "Hidden"), and top people and the "may be" hint
-    # are left out, for a viewer without View people in AI usage (D242). Counts are the same.
-    masked: bool = False
 
 
 def _catalog(request: Request) -> Catalog:
@@ -187,177 +98,6 @@ def _window(
     if stop <= first:
         raise ParamInvalidError("The end is before the start")
     return max(first, stop - timedelta(days=most_days)), stop
-
-
-async def _scope(
-    request: Request, user: User, start: datetime | None, end: datetime | None
-) -> QueryScope:
-    meta: MetaDB = request.app.state.meta
-    allowed = await run_in_threadpool(permitted_sources, meta, user)
-    return QueryScope(sources=scope_sources(allowed, None), start=start, end=end)
-
-
-@router.get("/ai/usage")
-async def ai_usage(
-    request: Request,
-    user: CurrentUser,
-    start: UtcDateTime | None = None,
-    end: UtcDateTime | None = None,
-) -> UsageOut:
-    """Services, MCP servers, and Claude usage per person, from the sources the caller
-    may read; with a start, also what is new and what is no longer seen against the
-    period of the same length before it. Without View people in AI usage, machines stand in
-    for names (D242). Audited ai.view_people when names are shown, else ai.view."""
-    usage: Usage = request.app.state.ai_usage
-    # Down to the minute, so a reload within a minute is the same question: kept 60 s,
-    # cleared by any change in the app (owner, 2026-10-31).
-    start = start.replace(second=0, microsecond=0) if start else None
-    end = end.replace(second=0, microsecond=0) if end else None
-    scope = await _scope(request, user, start, end)
-    cache: PageCache = request.app.state.page_cache
-    # Admin or not is part of the key: people are shown with the whole map or the part
-    # the page's names show (D223). So is the permission: a named answer is never served
-    # to a caller without it (D242).
-    named_ok = can_view_people(user)
-    key = ("ai_usage", scope_key(scope.sources), start, end, user.role == "admin", named_ok)
-    audit, ip = _audit(request).audit, client_ip(request)
-    hit = cache.get(key)
-    if hit is not None:
-        out, read = hit
-        await run_in_threadpool(
-            audit_ai_view, audit, user, ip, "ai.usage", start, end, read,
-            named_ok and _has_names(out), cached=True,
-        )  # fmt: skip
-        return out  # type: ignore[no-any-return]  # a UsageOut this route stored
-    full = await run_in_threadpool(request.app.state.identities.load)
-    # With a start, the period of the same length before it, compared with the range below.
-    earlier: datetime | None = None
-    before: QueryScope | None = None
-    if start is not None:
-        stop = end or app_now(request)
-        earlier = start - (stop - start)
-        # The scope's end is inclusive; stop just short of `start` so no event is in both.
-        before = await _scope(request, user, earlier, start - timedelta(microseconds=1))
-
-    async def earlier_reads() -> Earlier | None:
-        return None if before is None else await run_in_threadpool(usage.earlier, before, full)
-
-    # The independent reads at once, the period before included: a page load waits for the
-    # slowest, not the sum. MCP people are counted with `full`: a count over names the
-    # caller's rows show adds up only names those rows link (T70); nothing from the map is
-    # shown. The comparison uses only service and MCP server names, never people.
-    (found, sources), mcp, rows, (pending, of), network, old = await asyncio.gather(
-        run_in_threadpool(usage.all_services, scope),
-        run_in_threadpool(usage.mcp, scope, full),
-        run_in_threadpool(usage.people, scope),
-        run_in_threadpool(usage.people_pending, scope),
-        run_in_threadpool(usage.claude_network_people, scope),
-        earlier_reads(),
-    )
-    # The shown names: the whole map for an administrator (D223); for anyone else only
-    # the links and organization domains the page's own names show (T70, D219), so a
-    # person is never given a domain the caller's events do not show. No scan.
-    ident = full if user.role == "admin" else full.seen_in(
-        [r.person for r in rows] + [n.who for n in network]
-    )  # fmt: skip
-    people, claude_seen = seen_through(merge_people(rows, ident), network, ident)
-    services = [u for u in found if u.service.kind != NON_USAGE]
-    other = [u for u in found if u.service.kind == NON_USAGE]
-    changes, compared_from = None, None
-    if old is not None and earlier is not None:
-        changes, read_before = usage.compare(services, mcp, old)
-        sources = sorted(set(sources) | set(read_before))
-        if changes.earlier:
-            compared_from = earlier.isoformat()
-        else:  # nothing at all before: every row would be "New" (QA F10), so no comparison
-            changes = None
-    result = UsageOut(
-        services=[_use_out(u) for u in services],
-        non_usage=[_use_out(u) for u in other],
-        mcp=[McpUseOut(**_slots(m)) for m in mcp],
-        people=[
-            PersonOut(**{**_slots(p), "network": _slots(p.network) if p.network else None})
-            for p in people
-        ],
-        sources_in_scope=sources,
-        compared_from=compared_from,
-        new_services=changes.new_services if changes else [],
-        new_mcp=changes.new_mcp if changes else [],
-        gone=[GoneOut(**_slots(g)) for g in changes.gone] if changes else [],
-        people_pending_days=pending,
-        people_days=of,
-        claude_seen=claude_seen,
-    )
-    if not named_ok:
-        # The plugin's machine, else the one the network names (G2: the machine when known).
-        result = _masked(
-            result,
-            {p.person: p.machine or (p.network.machine if p.network else None) for p in people},
-        )
-    for p in result.people:
-        p.key = p.key or p.person
-    await run_in_threadpool(
-        audit_ai_view, audit, user, ip, "ai.usage", start, end, sources,
-        named_ok and _has_names(result),
-    )  # fmt: skip
-    cache.put(key, (result, sources))
-    return result
-
-
-def _masked(out: UsageOut, machines: dict[str, str | None]) -> UsageOut:
-    """The answer for a viewer without View people in AI usage (D242): each person as the
-    machine they used most (or "Hidden"), no top people (the machines are already listed),
-    no "may be" hint, and the network name as its machine. Counts are untouched, and rows
-    are never merged: two people on one machine stay two rows, keyed by place."""
-
-    def person(p: PersonOut) -> PersonOut:
-        machine = machines.get(p.person)
-        network = p.network
-        if network is not None:
-            shown = mask_person(network.who, machine) or HIDDEN
-            network = network.model_copy(update={"who": shown})
-        return p.model_copy(
-            update={"person": mask_person(p.person, machine) or HIDDEN, "network": network,
-                    "maybe": None},
-        )  # fmt: skip
-
-    shown = [(person(p), p.person) for p in out.people]
-    shown.sort(
-        key=lambda r: (
-            r[0].seen_through == "network", -r[0].cost_usd, -r[0].tokens, -r[0].sessions,
-            -r[0].tool_calls, -r[0].errors, -r[0].sensitive,
-            -(r[0].network.lookups if r[0].network else 0), r[0].person, tie(r[1]),
-        )
-    )  # fmt: skip
-    people = [p.model_copy(update={"key": f"row-{i}"}) for i, (p, _) in enumerate(shown)]
-    return out.model_copy(
-        update={
-            "services": [u.model_copy(update={"top_people": []}) for u in out.services],
-            "non_usage": [u.model_copy(update={"top_people": []}) for u in out.non_usage],
-            "people": people,
-            "masked": True,
-        }
-    )
-
-
-def _has_names(out: UsageOut) -> bool:
-    """Whether the answer shows anyone by name: the audit row says so (G3)."""
-    if out.masked:
-        return False
-    return bool(out.people) or any(u.top_people for u in [*out.services, *out.non_usage])
-
-
-def _use_out(u: ServiceUse) -> ServiceUseOut:
-    return ServiceUseOut(
-        service=_service_out(u.service),
-        events=u.events,
-        people=u.people,
-        machines=u.machines,
-        first_seen=u.first_seen,
-        last_seen=u.last_seen,
-        top_people=u.top_people,
-        top_machines=u.top_machines,
-    )
 
 
 def _slots(obj: object) -> dict[str, Any]:
@@ -427,7 +167,10 @@ class WatchSummaryOut(BaseModel):
     before: str = ""
     chart_drill: str | None = None
     services_in_use: int = 0  # AI services with any use in the period, whatever their status
-    people_pending_days: int = 0  # see UsageOut
+    # "Rebuilding people for N of M days": closed days whose identity file is not written
+    # yet show their AI use without people (owner, 2026-10-29).
+    people_pending_days: int = 0
+    recalculating: bool = False  # the AI rollup's corrected days are still being built
     people_days: int = 0
     # When these numbers were computed: the page shows "updated N s ago" (D147).
     updated_at: datetime | None = None
@@ -510,7 +253,7 @@ async def ai_watch_summary(
             readable, kinds, now, days, tz,
             # Named only when the key and the viewer as they are now both allow it: a
             # background refresh never puts names under a key without the permission.
-            named_ok and can_view_people(viewer),
+            named_ok and can_view_people(viewer), app.state.identities.load(), viewer.role,
         )  # fmt: skip
         pending, of = app.state.ai_usage.people_pending(
             QueryScope(scope, now - timedelta(days=30), now)
@@ -532,6 +275,7 @@ async def ai_watch_summary(
             services_in_use=s.services_in_use,
             people_pending_days=pending,
             people_days=of,
+            recalculating=app.state.ai_rollup.rebuilding(),
             updated_at=app_now(request),
         )
         return result.model_dump_json().encode(), list(s.sources), s.names
@@ -551,6 +295,180 @@ async def ai_watch_summary(
     if default:
         app.state.refresher.watch(key, user.user_id, scope_key(allowed), compute)
     return Response(body, media_type="application/json")
+
+
+class ActivityRowOut(BaseModel):
+    # Activity by hour (D283), Copilot (D284), the browser extension's report (ADR-0056)
+    kind: Literal["session", "hourly", "copilot", "browser"]
+    key: str
+    person: str | None  # the machine, or "Hidden", without View people in AI usage (D242)
+    device: str | None
+    service_id: str
+    service: str
+    status: str
+    activity: int
+    first: str
+    last: str
+    sources: list[str]
+    flags: list[str]
+    chips: list[str]
+    score: int
+    session_id: str | None = None
+    addresses: list[str] = []
+    machines: list[str] = []
+    seen_cut: bool = False
+    app_host: str | None = None  # a Copilot conversation's app, its thread, resources read
+    thread_id: str | None = None
+    resources: int | None = None
+    active_seconds: int | None = None  # a Browser row's counts, never text or file names
+    prompts: int | None = None
+    prompt_chars: int | None = None
+    uploads: int | None = None
+    upload_bytes: int | None = None
+    pastes: int | None = None
+    paste_chars: int | None = None
+    masked: bool = False
+
+
+class ActivityDayOut(BaseModel):
+    day: str
+    events: int
+    people: int
+    flagged: int
+    before: int
+
+
+class ActivitySliceOut(BaseModel):
+    service_id: str | None
+    name: str
+    status: str | None
+    events: int
+    people: int
+    devices: int
+
+
+class ActivityOut(BaseModel):
+    start: str
+    end: str
+    days: list[ActivityDayOut]
+    services: list[ActivitySliceOut]
+    approval: dict[str, dict[str, int]]
+    rows: list[ActivityRowOut]
+    cut: bool
+    hours: str
+    # The scored flags' labels and points, from `flags`, so the page never keeps its own.
+    labels: dict[str, str]
+    points: dict[str, int]
+    sources: list[str]
+    panels_cut: bool  # the panels read their row limit and may undercount
+    sensitive: int  # sensitive-data signals in the window, the AI Watch card's rule
+    recalculating: bool = False  # the AI rollup's corrected days are still being built
+
+
+@router.get("/ai/activity")
+async def ai_activity_get(
+    request: Request,
+    user: CurrentUser,
+    start: UtcDateTime | None = None,
+    end: UtcDateTime | None = None,
+    days: Annotated[int, Query(ge=1, le=90)] = 7,
+    tz: Annotated[str, Query(max_length=64)] = "UTC",
+) -> ActivityOut:
+    """AI usage Activity (ADR-0054, D283): use over time, services, and approval for the
+    window, and one table of Claude Code sessions, Activity by hour rows, Microsoft 365
+    Copilot conversations (D284), and browser sessions (ADR-0056 row 6, D291; not in the
+    panels) with a score from the flags in `app.ai.flags`, on the caller's sources, at most
+    the last 90 days.
+    Names, counts, and times only. Without View people in AI usage, machines stand in for
+    names (D242). Audited ai.view_people when names are shown, else ai.view."""
+    app = request.app
+    at = app_now(request)
+    start, end = _window(start, end, at, days)
+    stop = end or at
+    first = start or stop - timedelta(days=days)
+    first, stop = first.replace(second=0, microsecond=0), stop.replace(second=0, microsecond=0)
+    allowed = await run_in_threadpool(permitted_sources, app.state.meta, user)
+    named_ok = can_view_people(user)
+    cache: PageCache = app.state.page_cache
+    key = ("ai_activity", scope_key(allowed), first, stop, tz, named_ok)
+    hit = cache.get(key)
+    if hit is None:
+        watch: AiWatch = app.state.ai_watch
+        hours = (await run_in_threadpool(watch.settings)).hours(app.state.config.schedules.timezone)
+        ident = await run_in_threadpool(app.state.identities.load)
+        templates = {x.source_id: x.template_id for x in app.state.sources.list()}
+        marks = [
+            m
+            for m in await run_in_threadpool(app.state.alert_items.marks, first, stop)
+            if allowed is None or set(m.sources) <= set(allowed)
+        ]  # the detections whose sources the caller may read, for their chips
+        out = await run_in_threadpool(
+            ai_activity, app.state.ai_usage, app.state.ai_catalog, app.state.engine, allowed,
+            first, stop, tz, hours, ident.domains, at, templates, marks, ident, user.role,
+        )  # fmt: skip
+        rows = [ActivityRowOut(**_slots(r)) for r in out.rows]
+        if not named_ok:
+            rows = [
+                r.model_copy(update={"person": mask_person(r.person, r.device), "masked": True})
+                for r in rows
+            ]
+        hit = ActivityOut(
+            start=out.start, end=out.end, days=[ActivityDayOut(**_slots(d)) for d in out.days],
+            services=[ActivitySliceOut(**_slots(x)) for x in out.services],
+            approval=out.approval, rows=rows, cut=out.cut, hours=out.hours,
+            labels=flags.LABELS, points=flags.POINTS, sources=out.sources,
+            panels_cut=out.panels_cut, sensitive=out.sensitive,
+            recalculating=await run_in_threadpool(app.state.ai_rollup.rebuilding),
+        )  # fmt: skip
+        cache.put(key, hit)
+    result: ActivityOut = hit
+    await run_in_threadpool(
+        audit_ai_view, _audit(request).audit, user, client_ip(request), "ai.activity",
+        first, stop, result.sources,
+        named_ok and any(r.person and not r.masked for r in result.rows),
+    )  # fmt: skip
+    return result
+
+
+class ActivityDrillOut(BaseModel):
+    sql: str  # with `{from}` and `{to}`, as every drill (ADR-0039)
+    start: datetime  # the row's first event
+    end: datetime  # just after its last event
+
+
+@router.get("/ai/activity/drill")
+async def ai_activity_drill(
+    request: Request,
+    _: CurrentUser,
+    service_id: Annotated[str, Query(max_length=64)],
+    first: UtcDateTime,
+    last: UtcDateTime,
+    address: Annotated[list[str], Query(max_length=50)] = [],  # noqa: B006  # FastAPI default
+    machine: Annotated[list[str], Query(max_length=50)] = [],  # noqa: B006  # FastAPI default
+    thread: Annotated[str | None, Query(min_length=1, max_length=512)] = None,
+    app: Annotated[str | None, Query(max_length=128)] = None,
+    kind: Literal["browser"] | None = None,
+    named: bool = False,
+) -> ActivityDrillOut:
+    """Logs SQL for one Activity by hour row (ADR-0054 row 4): the events of its service from
+    the addresses and machines its hours were read from (the row's `addresses` and
+    `machines`), over its time; for a Copilot conversation (D284), the interactions of its
+    `thread`; for a Browser row (ADR-0056), the records of its `machine`s, `named` when the
+    row has a person. It names no person, so every viewer gets the same SQL (D242).
+    Server-built (rule 13); Logs runs it on the caller's own view, audited there."""
+    if service_id not in {s.id for s in _catalog(request).services()}:
+        raise ParamInvalidError("Not a service in the catalog")
+    table = _catalog(request).domain_table()
+    try:
+        if kind == "browser":
+            sql = browser_events_sql(table, service_id, machine, named)
+        elif thread is not None:
+            sql = thread_sql([thread], [app] if app else None, address)
+        else:
+            sql = events_sql(table, service_id, address, machine)
+    except ValueError as exc:
+        raise ParamInvalidError("Give the row's thread, addresses, or machines") from exc
+    return ActivityDrillOut(sql=sql, start=first, end=last + timedelta(seconds=1))
 
 
 @router.get("/ai/catalog")
@@ -672,6 +590,31 @@ def _answer_mcp_reviews(request: Request, user: User) -> None:
         _answer_review(request, user, subject, status)
 
 
+class DetectionsBody(BaseModel):
+    """Each detection's switch and settings (ADR-0055); ranges are checked by
+    `app.ai.detections.checked`."""
+
+    mcp_failures: bool = True
+    failures: int = 3
+    minutes: int = 5
+    session_tokens: bool = True
+    tokens: int = 2_000_000
+    paste_site: bool = True
+    paste_domains: list[Annotated[str, Field(max_length=253)]] = Field(
+        default_factory=lambda: list(detections.PASTE_SITES), max_length=MAX_PASTE_SITES
+    )
+    copilot_jailbreak: bool = True
+    copilot_xpia: bool = True
+    copilot_label: bool = True
+    labels: list[Annotated[str, Field(max_length=128)]] = Field(
+        default_factory=list, max_length=detections.MAX_IDS
+    )
+    copilot_connector: bool = True
+    connectors: list[Annotated[str, Field(max_length=128)]] = Field(
+        default_factory=lambda: list(detections.FIRST_PARTY), max_length=detections.MAX_IDS
+    )
+
+
 class WatchOut(BaseModel):
     enabled: bool
     include_unreviewed: bool
@@ -680,6 +623,11 @@ class WatchOut(BaseModel):
     updated_at: str | None
     updated_by: str | None
     agents: bool = False
+    work_days: list[int]
+    work_start: str
+    work_end: str
+    timezone: str = "UTC"  # the install's (`schedules.timezone`): working hours are in it
+    detections: DetectionsBody
 
 
 class WatchIn(BaseModel):
@@ -688,12 +636,32 @@ class WatchIn(BaseModel):
     sensitive: bool = True
     target_ids: list[str] = Field(default_factory=list, max_length=10)
     agents: bool = False
+    # Working hours for AI usage's After hours flag (D283); left out, the saved ones stay.
+    work_days: list[int] | None = Field(default=None, max_length=7)
+    work_start: str | None = Field(default=None, max_length=5)
+    work_end: str | None = Field(default=None, max_length=5)
+    detections: DetectionsBody | None = None  # left out, the saved ones stay
+
+
+def _watch_out(s: WatchSettings, tz: str) -> WatchOut:
+    return WatchOut(**{**_slots(s), "detections": detections.plain(s.detections)}, timezone=tz)
+
+
+def _hours(body: WatchIn) -> tuple[list[int], str, str] | None:
+    """The working hours sent, all three or none: a part alone is refused, never dropped."""
+    parts = (body.work_days, body.work_start, body.work_end)
+    if all(p is None for p in parts):
+        return None
+    if body.work_days is None or body.work_start is None or body.work_end is None:
+        raise ParamInvalidError("Send the working days, start, and end together")
+    return body.work_days, body.work_start, body.work_end
 
 
 @router.get("/ai/watch")
 async def get_watch(request: Request, _: AdminUser) -> WatchOut:
     watch: AiWatch = request.app.state.ai_watch
-    return WatchOut(**_slots(await run_in_threadpool(watch.settings)))
+    tz = request.app.state.config.schedules.timezone
+    return _watch_out(await run_in_threadpool(watch.settings), tz)
 
 
 @router.put("/ai/watch")
@@ -708,8 +676,15 @@ async def put_watch(body: WatchIn, request: Request, user: AdminUser) -> WatchOu
         user.user_id,
         client_ip(request),
         body.agents,
+        _hours(body),
+        None if body.detections is None else _rules(body.detections),
     )
-    return WatchOut(**_slots(s))
+    return _watch_out(s, request.app.state.config.schedules.timezone)
+
+
+def _rules(body: DetectionsBody) -> detections.Settings:
+    lists = {n: tuple(getattr(body, n)) for n in ("paste_domains", "labels", "connectors")}
+    return detections.Settings(**{**body.model_dump(), **lists})
 
 
 class FailingOut(BaseModel):
@@ -789,67 +764,6 @@ async def set_data_level(
     )
     (svc,) = [s for s in await run_in_threadpool(_catalog(request).services) if s.id == service_id]
     return _service_out(svc)
-
-
-class AgentItemOut(BaseModel):
-    kind: str
-    name: str
-
-
-class AgentMachineOut(BaseModel):
-    name: str
-    last_seen: str
-    events_24h: int
-
-
-class AgentOut(BaseModel):
-    kind: str
-    agent: str
-    label: str
-    owners: list[str]
-    machine: str | None  # the machine it ran on last
-    machines: list[AgentMachineOut]  # every machine, newest first, with its own counts
-    first_seen: str
-    last_seen: str
-    events_24h: int
-    state: str
-    new_items: list[AgentItemOut]
-    usual_peak: int | None
-    recent_peak: int | None
-    # True: no owners, the label by machine, and a key by place, for a viewer without View
-    # people in AI usage (D242).
-    masked: bool = False
-    owners_hidden: int = 0  # owners left out of a masked row
-
-
-@router.get("/ai/agents")
-async def ai_agents(request: Request, user: CurrentUser) -> list[AgentOut]:
-    """AI agents (Claude Code per machine and person, MCP clients per machine, API keys)
-    and what changed in the last 24 hours against the 30 days before, from the sources
-    the caller may read. Without View people in AI usage, no owners and labels by machine
-    (D242). Audited ai.view_people when owners are shown, else ai.view."""
-    meta: MetaDB = request.app.state.meta
-    allowed = await run_in_threadpool(permitted_sources, meta, user)
-    engine: QueryEngine = request.app.state.engine
-    at = app_now(request)
-    rows = await run_in_threadpool(agents, engine, allowed, at)
-    named_ok = can_view_people(user)
-    # How many owners each shown row hides, so a masked Owner cell says "Hidden" where an
-    # agent had owners and stays empty where it had none, as for every viewer (D242).
-    pairs = masked_agents(rows) if not named_ok else [(a, None) for a in rows]
-    await run_in_threadpool(
-        audit_ai_view, _audit(request).audit, user, client_ip(request), "ai.agents",
-        at - timedelta(days=AGENT_DAYS), at, allowed,
-        named_ok and any(a.owners for a, _ in pairs),
-    )  # fmt: skip
-    return [
-        AgentOut(
-            **{**_slots(a), "machines": [_slots(m) for m in a.machines]},
-            masked=not named_ok,
-            owners_hidden=len(o.owners) if o is not None else 0,
-        )
-        for a, o in pairs
-    ]
 
 
 class SessionOut(BaseModel):
@@ -943,7 +857,8 @@ async def ai_sessions(
     at = app_now(request)
     # With `start`, exactly the page's time (Agents, PR 639); `days` otherwise.
     start, end = _window(start, end, at, days)
-    rows = await run_in_threadpool(sessions, engine, allowed, at, days, idle, start, end)
+    index = await run_in_threadpool(request.app.state.ai_usage.first_seen, allowed)
+    rows = await run_in_threadpool(sessions, engine, allowed, at, days, idle, start, end, index)
     if person:
         # As the rest of the person page: the part the caller's scope shows (T70, D219,
         # D223), the same kept set for the same days.
@@ -1046,7 +961,8 @@ async def ai_session_summary(
     engine: QueryEngine = request.app.state.engine
     idle = request.app.state.config.agents.session_idle_minutes
     at = app_now(request)
-    s = await run_in_threadpool(session_summary, engine, allowed, session_id, at, days, idle)
+    index = await run_in_threadpool(request.app.state.ai_usage.first_seen, allowed)
+    s = await run_in_threadpool(session_summary, engine, allowed, session_id, at, days, idle, index)
     named_ok = can_view_people(user)
     await run_in_threadpool(
         audit_ai_view, _audit(request).audit, user, client_ip(request), "ai.session_summary",
@@ -1165,136 +1081,10 @@ def _masked_account(row: AccountRowOut, i: int) -> AccountRowOut:
     )  # fmt: skip
 
 
-class ToolRowOut(BaseModel):
-    tool: str
-    mcp: bool
-    status: str
-    people: int
-    devices: int
-    calls: int
-    failed: int
-    first_seen: str | None
-    last_seen: str | None
-    drill: str
-
-
-class SessionPartsOut(BaseModel):
-    listed: int = 0  # hook-plugin sessions with a prompt or a tool call
-    empty: int = 0  # hook-plugin sessions with neither (hidden by default)
-    telemetry_only: int = 0  # sessions only Claude Code telemetry reported
-
-
-class AgentsOverviewOut(BaseModel):
-    days: int
-    start: str
-    end: str
-    before: str
-    has_source: bool
-    history: HistoryOut
-    sessions: KpiOut | None
-    people: KpiOut | None
-    calls: KpiOut | None
-    failed: KpiOut | None
-    mcp_not_approved: KpiOut | None
-    late_devices: KpiOut | None
-    mcp_unreviewed: int = 0  # MCP servers seen in the window, still unreviewed
-    # The window read (`start` to `end` above): the last 90 days of the choice, PR 639.
-    read_start: str = ""
-    read_end: str = ""
-    # The Sessions tile in parts that add up to it (listed + empty + telemetry_only).
-    session_parts: SessionPartsOut = SessionPartsOut()
-    missing_devices: list[str]
-    tools: list[ToolRowOut]
-
-
-@router.get("/agents/overview")
-async def agents_overview_get(
-    request: Request,
-    user: CurrentUser,
-    days: Annotated[int, Query(ge=1, le=90)] = 7,
-    start: UtcDateTime | None = None,
-    end: UtcDateTime | None = None,
-) -> AgentsOverviewOut:
-    """Agents > Overview and Tools (ADR-0038 section 6): sessions, people, tool calls,
-    failures, MCP servers not approved, late or silent devices, and one row per tool, from
-    the hooks plugin sources the caller may read; `days` back from now, or with `start`
-    exactly the page's time (PR 639). The MCP counts are the MCP servers table's own rows
-    (`Usage.mcp`) for the same window. Audited ai.view."""
-    at = app_now(request)
-    asked_end = end
-    start, end = _window(start, end, at, days)
-    # The MCP servers table's rows for the window read, bounded as the page asks AI usage
-    # for them: the start to the minute, the end the chosen one taken to the next minute
-    # (inclusive) or open. So the counts and the table they open are one answer.
-    mcp_from = (start or at - timedelta(days=days)).replace(second=0, microsecond=0)
-    mcp_to = None
-    if asked_end is not None:
-        whole = asked_end.replace(second=0, microsecond=0)
-        mcp_to = whole if whole == asked_end else whole + timedelta(minutes=1)
-    mcp_scope = await _scope(request, user, mcp_from, mcp_to)
-    mcp_rows, mcp_read = await run_in_threadpool(
-        request.app.state.ai_usage.mcp_and_sources, mcp_scope
-    )
-    meta: MetaDB = request.app.state.meta
-    allowed = await run_in_threadpool(permitted_sources, meta, user)
-    srcs = [
-        (s.source_id, s.kind or "file", s.template_id) for s in request.app.state.sources.list()
-    ]
-    telemetry = source_classes(srcs).get("telemetry", [])
-    if allowed is not None:
-        telemetry = [s for s in telemetry if s in set(allowed)]
-    out = await run_in_threadpool(
-        agents_overview,
-        request.app.state.engine,
-        _catalog(request),
-        telemetry,
-        at,
-        days,
-        mcp_rows,
-        start,
-        end,
-    )
-    await run_in_threadpool(
-        _audit(request).audit.write,
-        "ai.view",
-        "success",
-        user.user_id,
-        client_ip(request),
-        # Every source this request read: the overview's and the MCP table's (rule 2.14).
-        {"sources_in_scope": sorted(set(out.sources) | set(mcp_read)), "view": "agents_overview"},
-    )
-
-    def kpi(k: Any) -> KpiOut | None:
-        return KpiOut(**_slots(k)) if k is not None else None
-
-    return AgentsOverviewOut(
-        days=out.days,
-        start=out.start,
-        end=out.end,
-        before=out.before,
-        has_source=out.has_source,
-        history=HistoryOut(
-            compared=out.history.compared,
-            since=out.history.since,
-            starts=out.history.starts,
-        ),
-        sessions=kpi(out.sessions),
-        people=kpi(out.people),
-        calls=kpi(out.calls),
-        failed=kpi(out.failed),
-        mcp_not_approved=kpi(out.mcp_not_approved),
-        late_devices=kpi(out.late_devices),
-        mcp_unreviewed=out.mcp_unreviewed,
-        read_start=out.start,
-        read_end=out.end,
-        session_parts=SessionPartsOut(**_slots(out.session_parts)),
-        missing_devices=out.missing_devices,
-        tools=[ToolRowOut(**_slots(t)) for t in out.tools],
-    )
-
-
-InventoryType = Literal["service", "agent", "mcp", "m365_app"]
+InventoryType = Literal["service", "agent", "mcp", "claude_account", "m365_app"]
 Exporter = Annotated[User, Depends(require_role("admin", "analyst"))]
+# Inventory types whose rows name people: an agent's owners, a Claude account's email.
+NAMED_TYPES = ("agent", "claude_account")
 
 
 class ExclusionOut(BaseModel):
@@ -1314,10 +1104,14 @@ class InventoryItemOut(BaseModel):
     last_seen: str | None
     where: list[str]
     excluded: ExclusionOut | None
+    # A Claude account's tier and the evidence behind it (ADR-0054 row 8); None otherwise.
+    tier: str | None = None
+    evidence: str | None = None
 
 
 class InventoryOut(BaseModel):
     days: int
+    recalculating: bool = False  # the AI rollup's corrected days are still being built
     items: list[InventoryItemOut]
     sources_in_scope: list[str]
     # True: agents show machines, never their owners' names (D242).
@@ -1326,6 +1120,9 @@ class InventoryOut(BaseModel):
     to_review: int = 0
     # Active items marked Not approved, counted by the same server rule as the count.
     not_approved: int = 0
+    # Organization email domains are set: without them no Claude account is a company
+    # account, and the Inventory says so (owner, 2026-11-21).
+    domains_set: bool = True
 
 
 class ExcludeIn(BaseModel):
@@ -1335,12 +1132,24 @@ class ExcludeIn(BaseModel):
 
 
 async def _inventory(
-    request: Request, user: User, days: int, reviewed_only: bool = False
+    request: Request, user: User, days: int, reviewed_only: bool = False, ident: Any = None
 ) -> tuple[list[Any], list[str]]:
+    """`ident`: the identity settings the caller read, so its other uses agree with the
+    tiers; read here when not given. People are counted over the part of it the caller's
+    rows show (`identity.page_map`), the whole map only for an administrator."""
     meta: MetaDB = request.app.state.meta
     allowed = await run_in_threadpool(permitted_sources, meta, user)
-    ident = await run_in_threadpool(request.app.state.identities.load)
+    if ident is None:
+        ident = await run_in_threadpool(request.app.state.identities.load)
     excluded = await run_in_threadpool(Exclusions(meta).all)
+    srcs = [
+        (s.source_id, s.kind or "file", s.template_id) for s in request.app.state.sources.list()
+    ]
+    kinds = source_classes(srcs)
+
+    def mine(ids: list[str]) -> list[str]:
+        return ids if allowed is None else [s for s in ids if s in set(allowed)]
+
     return await run_in_threadpool(
         inventory,
         request.app.state.engine,
@@ -1353,6 +1162,9 @@ async def _inventory(
         days,
         can_view_people(user),
         reviewed_only,
+        mine(kinds.get("telemetry", [])),
+        mine(kinds.get("m365", [])),
+        user.role,
     )
 
 
@@ -1366,16 +1178,20 @@ def _item_out(i: Any) -> InventoryItemOut:
 async def ai_inventory(
     request: Request, user: CurrentUser, days: Annotated[int, Query(ge=1, le=90)] = 30
 ) -> InventoryOut:
-    """Everything AI seen (ADR-0038 section 7): services, agents, MCP servers, and
-    Microsoft 365 apps with a granted consent, each with its exclusion if any. Without
-    View people in AI usage, agents show machines instead of owners (D242). Audited
-    ai.view_people when an agent with an owner is listed with names, else ai.view."""
-    items, sources = await _inventory(request, user, days)
+    """Everything AI seen (ADR-0038 section 7): services, agents, MCP servers, Claude
+    accounts with their tiers (ADR-0054 row 8), and Microsoft 365 apps with a granted
+    consent, each with its exclusion if any. Without View people in AI usage, agents show
+    machines instead of owners and accounts their first device (D242). Audited
+    ai.view_people when an agent with an owner or an account is listed with names, else
+    ai.view."""
+    # One read of the identity settings for the tiers and the domains note.
+    ident = await run_in_threadpool(request.app.state.identities.load)
+    items, sources = await _inventory(request, user, days, ident=ident)
     named_ok, at = can_view_people(user), app_now(request)
     await run_in_threadpool(
         audit_ai_view, _audit(request).audit, user, client_ip(request), "ai.inventory",
         at - timedelta(days=days), at, sources,
-        named_ok and any(i.type == "agent" and i.people for i in items),
+        named_ok and any(i.type in NAMED_TYPES and i.people for i in items),
     )  # fmt: skip
     return InventoryOut(
         days=days,
@@ -1384,6 +1200,8 @@ async def ai_inventory(
         masked=not named_ok,
         to_review=to_review(items),
         not_approved=not_approved(items),
+        domains_set=bool(ident and ident.domains),
+        recalculating=await run_in_threadpool(request.app.state.ai_rollup.rebuilding),
     )
 
 
@@ -1428,7 +1246,7 @@ async def ai_inventory_export(
 ) -> Response:
     """The current view as a file (row 22): admins and analysts only, every export
     audited `ai.inventory_export` with its filters and row count. Without View people in
-    AI usage, agents show machines, as on the page (D242)."""
+    AI usage, agents and accounts show machines, as on the page (D242)."""
     items, sources = await _inventory(request, user, days)
     rows = [
         i for i in items
@@ -1442,8 +1260,9 @@ async def ai_inventory_export(
         _audit(request).audit.write, "ai.inventory_export", "success", user.user_id,
         client_ip(request), detail,
     )  # fmt: skip
-    if can_view_people(user) and any(i.type == "agent" for i in rows):
-        # Agent names carry their owners for this caller: a named export (ADR-0029 G3, G4).
+    if can_view_people(user) and any(i.type in NAMED_TYPES and i.people for i in rows):
+        # Agent names carry their owners and account names are emails for this caller: a
+        # named export (ADR-0029 G3, G4).
         await run_in_threadpool(
             _audit(request).audit.write, "ai.export_people", "success", user.user_id,
             client_ip(request), {**detail, "surface": "ai.inventory_export"},

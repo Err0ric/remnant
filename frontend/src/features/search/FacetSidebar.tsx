@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type MouseEvent } from "react";
 import { Truncate } from "@/components/Truncate";
-import { ApiError, api, type FacetRequest } from "@/lib/api";
+import { ApiError, api, type FacetRequest, type FacetValue } from "@/lib/api";
 import { columnLabel, SEVERITY } from "@/lib/search";
 import { filterTerm } from "@/lib/simpleSearch";
 
@@ -48,24 +48,20 @@ const SEARCH_NAME: Record<string, string> = {
 };
 
 const STATUS: Record<string, string> = { "0": "Unknown", "1": "Success", "2": "Failure" };
-const CLASSES: Record<string, string> = {
-  "1001": "File activity",
-  "1007": "Process activity",
-  "3001": "Account change",
-  "3002": "Authentication",
-  "3003": "Authorize session",
-  "4001": "Network activity",
-  "4002": "HTTP activity",
-  "4003": "DNS activity",
-  "6003": "API activity",
-};
-
-function label(field: string, value: string | null): string {
+function label(field: string, v: FacetValue): string {
+  const { value } = v;
   if (value === null || value === "") return "(no value)";
   if (field === "severity_id") return SEVERITY[Number(value)]?.label ?? value;
   if (field === "status_id") return STATUS[value] ?? value;
-  if (field === "class_uid") return CLASSES[value] ? `${CLASSES[value]} (${value})` : value;
+  if (field === "class_uid") return v.label ? `${v.label} (${value})` : value;
   return value;
+}
+
+/** What a value's row shows: a class by the server's name only (its number is in the
+ * button's title and accessible name), cut at the end with that title when the panel is
+ * too narrow; any other label or value as it is. */
+function shown(field: string, v: FacetValue, text: string): string {
+  return field === "class_uid" && v.label ? v.label : text;
 }
 
 const OPEN_KEY = "search-facets-open";
@@ -202,9 +198,9 @@ export function FacetSidebar({
                 <h3 className="mb-1 text-xs text-text-muted">{columnLabel(f.field)}</h3>
                 <ul className="flex flex-col gap-px">
                   {f.values.map((v) => {
-                    const text = label(f.field, v.value);
+                    const text = label(f.field, v);
                     return (
-                      <li key={v.value ?? "\u0000"} className="group flex items-center gap-1">
+                      <li key={v.value ?? "\u0000"} className="group flex items-start gap-1">
                         <button
                           type="button"
                           disabled={!clickable}
@@ -212,7 +208,7 @@ export function FacetSidebar({
                           title={clickable ? `Filter to ${text}` : text}
                           // The value whole, however it is cut (D257), then its count.
                           aria-label={`${text} ${v.count.toLocaleString()}`}
-                          className="relative flex min-w-0 flex-1 items-center gap-2 rounded px-1.5 py-0.5 text-left text-sm enabled:hover:bg-surface-head disabled:cursor-default"
+                          className="relative flex min-w-0 flex-1 items-start gap-2 rounded px-1.5 py-0.5 text-left text-sm enabled:hover:bg-surface-head disabled:cursor-default"
                         >
                           <span
                             aria-hidden="true"
@@ -221,7 +217,7 @@ export function FacetSidebar({
                           />
                           {v.value && text === v.value ? (
                             // A long source id or name is cut in the middle (D257); the
-                            // button's title holds it whole. Labels ("Authentication") are not.
+                            // button's title holds it whole. Labels in words are not.
                             <span className="relative min-w-0 flex-1 font-mono">
                               <Truncate
                                 value={text}
@@ -230,10 +226,12 @@ export function FacetSidebar({
                               />
                             </span>
                           ) : (
+                            // App labels (class, severity, status) in the body face; raw
+                            // values in mono (DESIGN 3). One line, so every row is one height.
                             <span
-                              className={`relative min-w-0 flex-1 truncate ${v.value ? "font-mono" : "italic text-text-secondary"}`}
+                              className={`relative min-w-0 flex-1 truncate ${v.value ? "" : "italic text-text-secondary"}`}
                             >
-                              {text}
+                              {shown(f.field, v, text)}
                             </span>
                           )}
                           <span className="relative shrink-0 font-mono tabular-nums text-text-secondary">

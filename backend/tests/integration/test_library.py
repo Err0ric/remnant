@@ -59,10 +59,10 @@ def engine(tmp_path_factory: pytest.TempPathFactory) -> Any:
         if not sample.is_file():
             continue
         norm = TemplateNormalizer(parse_template((STARTER / f"{t}.yaml").read_text()), t)
+        # The fixtures are the collector's lines, a connector's marked so (D284).
         for text in sample.read_text().splitlines():
-            rows.append(
-                norm.normalize(DecodedLine(text=text, bytes_invalid=False, truncated=False))
-            )
+            line = DecodedLine(text=text, bytes_invalid=False, truncated=False, connector=True)
+            rows.append(norm.normalize(line))
     LakeWriter(app.state.engine._lake).write(rows)
     return app.state.engine
 

@@ -1,0 +1,67 @@
+schema_version: 1
+id: browser_ai
+name: Browser extension AI website use (metadata only)
+version: 1.0.0
+author: starter-pack
+description: >-
+  Records from the browser extension (ADR-0056) as its receiver stores them, one per
+  line: a visit to an AI website (start, end, active seconds while the tab had focus),
+  prompts sent (count and total characters), files uploaded (count, total bytes, and each
+  file's name, type by extension, and size), and pastes (count and total characters).
+  Never prompt text, file contents, page titles, or full addresses: the receiver drops
+  any field it does not know. The person is the account the browser shows, else the
+  managed policy's value; the machine is the device name from policy; the address is the
+  one the report came from. These rows are the browser's own report: they are kept apart
+  from DNS, proxy, and firewall rows and never counted again as network AI use.
+category: application
+vendor: generic
+classification_default: local_only
+
+envelope:
+  type: none
+
+match:
+  regex: '^\{"event":"browser\.(?:visit|prompt|upload|paste)","time":"'
+  min_confidence: 0.95
+
+payload:
+  format: json
+  json: { root: "$" }
+
+transforms:
+  - { field: time, op: timestamp, args: { format: iso8601 } }
+
+mapping:
+  class_uid: 6003            # API Activity, as the other AI templates
+  fields:
+    time: { from: time }
+    actor_user_name: { from: account }
+    device_hostname: { from: device }
+    dst_endpoint_hostname: { from: host }
+    src_endpoint_ip: { from: client }
+    message: { from: event }
+    activity_id:
+      from: event
+      map:
+        browser.visit: 2
+        browser.prompt: 1
+        browser.upload: 1
+        browser.paste: 1
+
+tests:
+  - name: a visit names the site, the person, and the device
+    input: '{"event":"browser.visit","time":"2026-11-23T09:15:00Z","host":"chatgpt.com","account":"alice@example.com","device":"ws-0042","extension_version":"1.0.0","start":"2026-11-23T09:00:00Z","end":"2026-11-23T09:15:00Z","active_seconds":540,"client":"192.0.2.10","token_id":"5b1f0c2e-0000-4000-8000-000000000001"}'
+    expect:
+      parse_status: ok
+      class_uid: 6003
+      fields: { dst_endpoint_hostname: chatgpt.com, actor_user_name: alice@example.com, device_hostname: ws-0042, src_endpoint_ip: 192.0.2.10, message: browser.visit, activity_id: 2 }
+  - name: an upload keeps counts and file names in unmapped
+    input: '{"event":"browser.upload","time":"2026-11-23T09:20:00Z","host":"claude.ai","account":"bob@example.com","extension_version":"1.0.0","count":1,"total_bytes":48213,"files":[{"name":"q3-plan.pdf","type":"pdf","size":48213}],"client":"192.0.2.11","token_id":"5b1f0c2e-0000-4000-8000-000000000002"}'
+    expect:
+      parse_status: ok
+      fields: { dst_endpoint_hostname: claude.ai, actor_user_name: bob@example.com, message: browser.upload, activity_id: 1 }
+  - name: a paste with no account or device
+    input: '{"event":"browser.paste","time":"2026-11-23T09:21:00Z","host":"gemini.google.com","extension_version":"1.0.0","count":2,"total_chars":1800,"client":"192.0.2.12","token_id":"5b1f0c2e-0000-4000-8000-000000000003"}'
+    expect:
+      parse_status: ok
+      fields: { dst_endpoint_hostname: gemini.google.com, message: browser.paste, activity_id: 1 }

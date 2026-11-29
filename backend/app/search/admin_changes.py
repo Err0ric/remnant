@@ -15,14 +15,21 @@ change by an app is buried. Each change here is one row per operation (D122) wit
   changes rank above routine updates, which the page hides by default.
 
 Consents stay on the Apps tab (D122). Everything is SQL over `events`; no model is called.
+Beside it, `entra_change` reads one Entra record's changes in Python for the admin change
+view (ADR-0053 row 1), so one module reads Entra change details.
 """
 
 from __future__ import annotations
 
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from app.engine.admin_changes import OP
 from app.search import drill
 
 TS = drill.TS
-OP = "lower(rtrim(trim(message), '.'))"
 DIR = "template_id = 'm365_directory_audit'"
 MGMT = (
     "template_id = 'm365_management_activity'"
@@ -75,8 +82,10 @@ def _rank() -> str:
     return f"CASE {cases} ELSE 0 END"
 
 
-ADMIN_SQL = (
-    "WITH names AS (\n"  # noqa: S608  # fixed SQL text
+# An app's name by its service principal id, from the directory audits in the scope: the one
+# rule for the Admin tab and the admin change view (review of 690).
+NAMES = (
+    "names AS (\n"  # noqa: S608  # fixed SQL text
     "  SELECT lower(id) AS id, any_value(name) AS name FROM (\n"
     "    SELECT json_extract_string(raw, '$.initiatedBy.app.servicePrincipalId') AS id,\n"
     "           json_extract_string(raw, '$.initiatedBy.app.displayName') AS name\n"
@@ -90,7 +99,10 @@ ADMIN_SQL = (
     "  ) WHERE nullif(id, '') IS NOT NULL AND nullif(name, '') IS NOT NULL\n"
     "    AND name <> 'Unknown'\n"
     "  GROUP BY 1\n"
-    "),\n"
+    ")"
+)
+ADMIN_SQL = (
+    f"WITH {NAMES},\n"  # noqa: S608  # fixed SQL text
     "r AS (\n"
     f"  SELECT {TS} AS ts, {OP} AS op, actor_user_name AS who, event_id, status_id,\n"
     "         coalesce(resource_name,\n"
@@ -185,3 +197,71 @@ ADMIN_SQL = (
     "FROM n\n"
     "ORDER BY rank DESC, time DESC"
 )
+
+
+@dataclass(frozen=True, slots=True)
+class EntraChange:
+    """One Entra record's change details, from either feed."""
+
+    operation: str  # "Add member to role", no trailing period
+    targets: list[tuple[str, str | None]]  # name or UPN, and its type when the feed says
+    properties: list[tuple[str, str, str]]  # name, old, new, as shown
+
+
+def shown(x: Any) -> str:
+    """An Entra value as shown: Entra writes values as JSON text (`"[\\"x\\"]"`,
+    `"\\"x\\""`), so one level of JSON quoting or a one-item list is taken off and any
+    other text is kept as written. Only ever read as JSON data, never evaluated."""
+    text = "" if x is None else x if isinstance(x, str) else json.dumps(x)
+    try:
+        inner = json.loads(text)
+    except ValueError:
+        return text
+    if isinstance(inner, list) and len(inner) <= 1:
+        inner = inner[0] if inner else None
+    return inner if isinstance(inner, str) else "" if inner is None else text
+
+
+def _list(x: Any) -> list[dict[str, Any]]:
+    return [y for y in x if isinstance(y, dict)] if isinstance(x, list) else []
+
+
+def _named(name: Any) -> str:
+    """A target's name, a deleted user's renamed UPN back to the plain UPN, as the Admin tab
+    shows it (`DELETED_UPN`)."""
+    m = re.match(DELETED_UPN, str(name).lower())
+    return m.group(1) if m else str(name)
+
+
+def entra_change(raw: str) -> EntraChange | None:
+    """The record's operation, targets, and modified properties, from a Graph directory
+    audit (`targetResources[*].modifiedProperties`) or a Management API record of the
+    AzureActiveDirectory workload (`ObjectId`, `ModifiedProperties`); None for anything
+    else. The containers the Admin tab ignores (`NOT_PROPERTIES`) are left out here too."""
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    if "Operation" in doc:  # the Management API shape
+        if doc.get("Workload") != "AzureActiveDirectory":
+            return None
+        op, obj = str(doc.get("Operation") or ""), doc.get("ObjectId")
+        targets: list[tuple[str, str | None]] = [(_named(obj), None)] if obj else []
+        props = [(p.get("Name"), p.get("OldValue"), p.get("NewValue"))
+                 for p in _list(doc.get("ModifiedProperties"))]  # fmt: skip
+    else:
+        op, props = str(doc.get("activityDisplayName") or ""), []
+        targets = []
+        for t in _list(doc.get("targetResources")):
+            name = t.get("userPrincipalName") or t.get("displayName")
+            if name and name != "Unknown":  # Entra's "no name" (owner, 2026-11-01)
+                targets.append((_named(name), str(t["type"]) if t.get("type") else None))
+            props += [(p.get("displayName"), p.get("oldValue"), p.get("newValue"))
+                      for p in _list(t.get("modifiedProperties"))]  # fmt: skip
+    return EntraChange(
+        op.strip().rstrip("."),
+        targets,
+        [(str(n), shown(o), shown(x)) for n, o, x in props if n and n not in NOT_PROPERTIES],
+    )

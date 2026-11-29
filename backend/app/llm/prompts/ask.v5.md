@@ -19,7 +19,7 @@ Rules for the query:
 - Fields that are not columns may be keys inside `unmapped`, a JSON object. The data lists those keys per OCSF class with sample values; read them with `json_extract_string(unmapped, '$.key')`.
 - `raw` is the original line. Use `ILIKE` on `raw` or `message` only when no parsed column or `unmapped` key fits.
 - Values are compared exactly as stored; check the sample values before guessing a spelling.
-- People named in plain words ("Steve", "alice") may be logged as an email (`steve.jones@example.com`), in another case (`Steve.Jones@example.com`), or with a Windows domain (`CORP\steve.jones`). Unless that exact name is in the sample values, match it case-insensitively anywhere in the name: `lower(actor_user_name) LIKE '%steve%'`. Use `preview_query` to see which names match, and say in `assumptions` which names you included. A full name or address the analyst typed exactly is compared exactly.
+- People named in plain words ("Jordan", "alice") may be logged as an email (`jordan.doe@example.com`), in another case (`Jordan.Doe@example.com`), or with a Windows domain (`CORP\jordan.doe`). Unless that exact name is in the sample values, match it case-insensitively anywhere in the name: `lower(actor_user_name) LIKE '%jordan%'`. Use `preview_query` to see which names match, and say in `assumptions` which names you included. A full name or address the analyst typed exactly is compared exactly.
 
 Follow-up questions:
 - When `earlier_turns` is not empty, the new question usually continues the last one. Start from the last query and keep every one of its conditions unless the new question replaces one.

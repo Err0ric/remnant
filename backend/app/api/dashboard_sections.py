@@ -55,7 +55,7 @@ class RowOut(BaseModel):
 class HistoryOut(BaseModel):
     compared: bool
     since: datetime | None
-    # While not compared: when the window before will be covered ("Comparisons start").
+    # While not compared: when the window before will be covered ("comparisons start").
     starts: datetime | None = None
 
 
@@ -155,7 +155,7 @@ async def dashboard_sections(
         out = sections(
             app.state.engine, meta, scope, srcs, places, geo, window, app.state.ai_watch.now(),
             app.state.m365_rollup, PARTS if part is None else (part,), tz,
-            app.state.auth_rollup,
+            app.state.auth_rollup, app.state.identities.load(), _viewer.role,
         )  # fmt: skip
         data = to_json(out)
         data["geoip_date"] = app.state.feeds.state("geoip_country").installed_at

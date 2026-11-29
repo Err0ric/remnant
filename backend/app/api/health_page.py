@@ -62,6 +62,7 @@ class RollupOut(BaseModel):
     today_cutoff: str | None
     state: str
     reason: str | None
+    recalculating: tuple[int, int] | None = None  # (days to recalculate, built)
 
 
 class ClientErrorOut(BaseModel):

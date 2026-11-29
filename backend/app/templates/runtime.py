@@ -100,6 +100,7 @@ class TemplateNormalizer:
             EnvelopeParser(env_cfg, clock=clock) if template.envelope.type == "syslog" else None
         )
         self._payload = build_payload_parser(template.payload)
+        self._connector_only = template.match.connector_only
         self._transforms = TransformRunner(list(template.transforms), self._tz, clock)
         self._used = {ref for m in template.mapping.fields.values() for ref in m.sources}
         if template.mapping.lookup:
@@ -155,6 +156,13 @@ class TemplateNormalizer:
 
         result: PayloadResult = self._payload.parse(text)
         fields = result.fields
+        only = self._connector_only
+        if only and not line.connector and result.ok and str(fields.get(only.field)) in only.values:
+            # Read the way the mapping reads it, so no spelling of the line slips past
+            # (D284): stored as written, parsed by nothing here.
+            self._stamp(row, line, "failed", ["connector_only"])
+            row["message"] = None
+            return row
         consumed: set[str] = set()
         if result.ok:
             errors.extend(self._transforms.apply(fields))

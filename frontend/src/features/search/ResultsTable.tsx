@@ -129,6 +129,8 @@ interface ResultsTableProps {
   placeOnHover?: boolean;
   /** A library query's own words for no rows (D274), in place of the generic advice. */
   emptyDetail?: string;
+  /** A free-text column that gives way before the app names (a sign-in's reason). */
+  shrinkFirst?: string;
 }
 
 export function ResultsTable({
@@ -146,6 +148,7 @@ export function ResultsTable({
   counted = false,
   placeOnHover = false,
   emptyDetail,
+  shrinkFirst,
 }: ResultsTableProps) {
   const geoOf = (v: unknown) => (geo && typeof v === "string" ? geo[v] : undefined);
   const intelOf = (v: unknown) =>
@@ -178,15 +181,29 @@ export function ResultsTable({
   // width so the raw line and actions never sit off screen.
   const scroller = useRef<HTMLDivElement>(null);
   const [paneWidth, setPaneWidth] = useState<number | null>(null);
+  // Columns past the right edge, not scrolled to yet.
+  const [more, setMore] = useState(false);
+  const [headH, setHeadH] = useState(0); // the header row's height: the cue sits in it
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const update = () => setPaneWidth(el.clientWidth);
+    const edge = () => setMore(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    const update = () => {
+      setPaneWidth(el.clientWidth);
+      setHeadH(el.querySelector<HTMLElement>('[role="row"]')?.offsetHeight ?? 0);
+      edge();
+    };
     update();
-    if (typeof ResizeObserver === "undefined") return;
+    el.addEventListener("scroll", edge, { passive: true });
+    if (typeof ResizeObserver === "undefined") return () => el.removeEventListener("scroll", edge);
     const observer = new ResizeObserver(update);
     observer.observe(el);
-    return () => observer.disconnect();
+    const grid = el.querySelector('[role="treegrid"]');
+    if (grid) observer.observe(grid);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", edge);
+    };
   }, []);
   const all = result.columns.map((c, i) => ({ c, i })).filter(({ c }) => !HIDDEN_COLUMNS.has(c));
   const chosen = all.filter(({ c }) => !hidden.includes(c));
@@ -225,6 +242,7 @@ export function ResultsTable({
       const g = placeOnHover ? undefined : geoOf(v);
       return (g ? geoShort(g).length + 2 : 0) + (intelOf(v) ? 2 : 0);
     },
+    shrinkFirst,
   );
 
   if (result.rows.length === 0) {
@@ -272,6 +290,27 @@ export function ResultsTable({
         className={cn("overflow-x-auto", view === "raw" && "hidden")}
         style={compact ? ({ "--row-h": "30px" } as CSSProperties) : undefined}
       >
+        {more && view !== "raw" ? (
+          // A zero-height strip that stays at the visible left while the table scrolls, so
+          // the control sits at the visible right edge over the header row; inside the
+          // scroller, so the pager stays beside it (the smoke test's shape).
+          <div className="sticky left-0 z-10 h-0">
+            <button
+              type="button"
+              aria-label="Show more columns"
+              data-more-columns=""
+              title="Show more columns"
+              onClick={() => {
+                const el = scroller.current;
+                el?.scrollBy({ left: Math.round(el.clientWidth * 0.8), behavior: "smooth" });
+              }}
+              className="absolute right-0 top-0 flex items-center border-l border-border bg-surface-head px-1.5 text-text-secondary hover:text-text"
+              style={{ height: headH || undefined }}
+            >
+              <ChevronRight size={16} aria-hidden />
+            </button>
+          </div>
+        ) : null}
         {/* A treegrid: rows expand to show the event (aria-expanded needs this role). */}
         <div
           role="treegrid"

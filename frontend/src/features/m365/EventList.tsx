@@ -36,10 +36,28 @@ const LABELS: Readonly<Record<string, string>> = {
   person: "Person",
   reason: "Reason",
   result: "Result",
-  status_id: "Status",
+  // status_id is "Status" in the shared columnLabel (lib/search.ts).
 };
 // Event ids of a consent: for Open in Logs, not a column to read.
 const HIDDEN = ["event_ids"];
+
+// Sign-ins only: columns the tab's own filters or title decide (Real failures,
+// Interactive) or that are often empty, shown only when they differ between the rows
+// returned.
+const SAME_SAYS_NOTHING = ["outcome", "interactive", "severity_id"];
+
+/** The list's hidden columns. On Sign-ins also the device (in each open row, as on the
+ * person page) and each of `SAME_SAYS_NOTHING` that reads the same on every row (a column
+ * of "·", or of "failed" under Real failures, says nothing, as the address page's Kind),
+ * so the reason and app read whole at 1440px (polish pass, 2026-11-23). */
+export function hiddenFor(r: QueryResult, list: string): string[] {
+  if (list !== "sign_ins") return HIDDEN;
+  const same = SAME_SAYS_NOTHING.filter((c) => {
+    const i = r.columns.indexOf(c);
+    return i >= 0 && r.rows.length > 1 && r.rows.every((row) => row[i] === r.rows[0]?.[i]);
+  });
+  return [...HIDDEN, "device_hostname", ...same];
+}
 
 /** One tab's events over the page window, in the Search table (ADR-0038 section 5). */
 export function EventList({ title, sql, list, filter, m, controls, noun }: EventListProps) {
@@ -86,8 +104,13 @@ export function EventList({ title, sql, list, filter, m, controls, noun }: Event
           compact
           geo={q.data.geo}
           labels={LABELS}
-          hidden={HIDDEN}
+          hidden={hiddenFor(q.data, list)}
           counted
+          // Where the list has a Country column, the place goes on hover, as the person
+          // page's list has it, and the width to the app names (polish pass, 2026-11-23).
+          placeOnHover={q.data.columns.includes("country")}
+          // A sign-in's reason gives way before its app name; other lists keep theirs.
+          shrinkFirst={list === "sign_ins" ? "reason" : undefined}
         />
       ) : null}
     </section>

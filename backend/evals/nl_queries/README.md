@@ -34,8 +34,8 @@ The run is in-process and uses a temporary data folder. It goes through the real
 Follow-up cases carry `history`: the earlier questions and their reference SQL, sent as the
 conversation so far, the way the Search bar's Refine sends it. They cover "show me all of these
 for alice", "break that down by host", "count them", "what about successful ones", and person
-names logged in other forms (`Steve` as `steve.jones@example.com`, `Steve.Jones@example.com`,
-`CORP\steve.jones` in the `idp_signin` source).
+names logged in other forms (`Jordan` as `jordan.doe@example.com`, `Jordan.Doe@example.com`,
+`CORP\jordan.doe` in the `idp_signin` source).
 
 Compare prompt versions on the same model:
 

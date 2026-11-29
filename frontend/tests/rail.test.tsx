@@ -33,13 +33,12 @@ describe("Rail (ADR-0052 section 3.2, redesign build row 4)", () => {
     expect(ids.length + 1).toBeLessThanOrEqual(10); // plus Settings
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of ids) expect(AREAS.some((a) => a.id === id)).toBe(true);
-    // Microsoft 365 is no area: its lists are views of Logs (ADR-0052 section 3.3).
-    expect(AREAS.some((a) => a.id === "m365")).toBe(false);
-    const logs = AREAS.find((a) => a.id === "logs");
-    expect(logs?.tabs.filter((t) => t.view).map((t) => t.tab)).toEqual([
-      "sign-ins",
-      "mail",
-      "admin",
+    // Microsoft 365 is under Investigate, below People & devices (owner, 2026-11-18).
+    expect(RAIL_GROUPS.find((g) => g.id === "investigate")?.areas).toEqual([
+      "logs",
+      "ask",
+      "people",
+      "m365",
     ]);
   });
 
@@ -51,11 +50,14 @@ describe("Rail (ADR-0052 section 3.2, redesign build row 4)", () => {
       "Logs",
       "Ask AI",
       "People & devices",
+      "Microsoft 365",
       "AI usage",
-      "Agents",
       "Health",
       "Settings",
     ]);
+    // Each page has its own icon: the icon-only rail tells them apart by it alone.
+    const icons = entries(nav).map((a) => a.querySelector("svg")?.getAttribute("class"));
+    expect(new Set(icons).size).toBe(icons.length);
     const here = entries(nav).filter((a) => a.hasAttribute("aria-current"));
     expect(here.map((a) => a.dataset.railEntry)).toEqual(["alerts"]);
     // Alerts lists its tabs (D268): the entry is the current section, Queue the page.

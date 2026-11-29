@@ -577,3 +577,39 @@ def test_a_line_stored_without_its_newline_stays_marked(lake: dict[str, Any]) ->
         "SELECT count(*) FROM events WHERE parse_errors LIKE '%no_newline%'", QueryScope(None)
     )
     assert others.rows[0][0] == 1
+
+
+@pytest.mark.parametrize(("kind", "parsed"), [("m365", True), ("file", False)])
+def test_a_reparse_parses_copilot_only_on_the_connectors_source(
+    lake: dict[str, Any], kind: str, parsed: bool
+) -> None:
+    """A Copilot record waiting for its template is parsed by a reparse only on a
+    Microsoft 365 connector source, as ingest parses it (D284)."""
+    line = json.dumps({
+        "CreationTime": "2026-10-14T17:02:11", "Id": "6b2f3a10-0000-4000-8000-000000000009",
+        "Operation": "CopilotInteraction", "RecordType": 261, "Workload": "Copilot",
+        "UserId": "bob@example.com", "CopilotEventData": {"AppHost": "Word", "ThreadId": "t-9"},
+    }, separators=(",", ":"))  # fmt: skip
+    norm = TemplateMissingNormalizer(
+        SourceSpec(source_id="m365", format="json"), "m365_management_activity",
+        clock=lambda: NOW,
+    )  # fmt: skip
+    row = norm.normalize(DecodedLine(text=line, bytes_invalid=False, truncated=False))
+    assert row is not None
+    lake["writer"].write([row])
+    registry = lake["registry"]
+    template = registry.get("m365_management_activity")
+
+    def make(clock: Callable[[], datetime]) -> TemplateNormalizer:
+        return TemplateNormalizer(template, "m365", clock=clock, tables=registry.tables)
+
+    job = reparse.Reparser(
+        lake["lake"], lake["ledger"], make, "m365_management_activity", kind=kind
+    )
+    assert job.run("m365", 30, TODAY).rows == 1
+    res = QueryEngine(lake["lake"]).run(
+        "SELECT ai_thread_id, parse_errors FROM events", QueryScope(None)
+    )
+    thread, errors = res.rows[0]
+    assert (thread == "t-9") is parsed
+    assert ("connector_only" in (errors or "")) is not parsed

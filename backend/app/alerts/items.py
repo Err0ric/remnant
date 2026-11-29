@@ -105,6 +105,16 @@ class AlertItem:
     # How many devices and addresses the raise named, when it said (more than `devices`
     # when the list was cut at MAX_NAMES); None for items that never said.
     devices_total: int | None = None
+    # What an AI detection matched, when its drill needs it (ADR-0055): the paste sites of
+    # a paste-site item (rule 7), or the sensitivity label ids or plugin and agent ids a
+    # Copilot item matched (rules 3 and 4); empty for every other item.
+    hosts: list[str] = field(default_factory=list)
+    # An AI detection's AI usage service, the UTC hour of its hit ("YYYY-MM-DDTHH"), and the
+    # Activity rows it is about (ADR-0055 row 4): sessions (rules 5 and 6) or Copilot threads,
+    # for its chip, and a Copilot rule's drill. None and empty for every other item.
+    service: str | None = None
+    hit_hour: str | None = None
+    row_keys: list[str] = field(default_factory=list)
     history: list[ItemEvent] = field(default_factory=list)
     # The group (ADR-0043 row 1): one open item per entity, rule, and day; repeats add to
     # `count` and `changes` and move `last_seen`.
@@ -196,6 +206,8 @@ class AlertItems:
         people: list[str] | None = None,
         devices: list[str] | None = None,
         devices_total: int | None = None,
+        hosts: list[str] | None = None,
+        mark: tuple[str | None, str | None, list[str]] | None = None,
         group: tuple[str, str] | None = None,
         change: str | None = None,
         follows: str | None = None,
@@ -225,6 +237,9 @@ class AlertItems:
         item_id = str(uuid.uuid4())
         who = _names(people)
         dev = _names(devices)
+        hosted = json.dumps(sorted(set(hosts))) if hosts else None
+        service, hit_hour, keys = mark or (None, None, [])
+        row_keys = json.dumps(sorted(set(keys))) if keys else None
         line = (change or why or title)[:300]
         with self._meta.connect() as con:
             if ref_id is not None:
@@ -243,7 +258,8 @@ class AlertItems:
                         " range_end = coalesce(?, range_end),"
                         " severity = coalesce(?, severity),"
                         " people = coalesce(?, people), devices = coalesce(?, devices),"
-                        " devices_total = CASE WHEN ? IS NULL THEN devices_total ELSE ? END"
+                        " devices_total = CASE WHEN ? IS NULL THEN devices_total ELSE ? END,"
+                        " hosts = coalesce(?, hosts), row_keys = coalesce(?, row_keys)"
                         " WHERE item_id = ? AND state = 'open'",
                         (
                             title[:300],
@@ -258,6 +274,8 @@ class AlertItems:
                             dev,
                             dev,
                             devices_total,
+                            hosted,
+                            row_keys,
                             had["item_id"],
                         ),
                     )
@@ -304,8 +322,10 @@ class AlertItems:
             con.execute(
                 "INSERT INTO alert_items (item_id, kind, subject, ref_id, title, detail, why,"
                 " count, sources, owner_id, shared, range_start, range_end, created_at, severity,"
-                " people, devices, entity, rule, day, last_seen, changes, follows, devices_total)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " people, devices, entity, rule, day, last_seen, changes, follows, devices_total,"
+                " hosts, service, hit_hour, row_keys)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     item_id,
                     kind,
@@ -331,6 +351,10 @@ class AlertItems:
                     json.dumps({"lines": [line], "more": 0}) if group is not None else None,
                     follows if before is not None else None,
                     devices_total if dev is not None else None,
+                    hosted,
+                    service,
+                    hit_hour,
+                    row_keys,
                 ),
             )
             mute = con.execute(
@@ -420,6 +444,40 @@ class AlertItems:
         item = self._load(con, r["item_id"])
         item.rose = rose or back
         return item
+
+    def note(self, kind: Kind, entity: str, rule: str, at: tuple[str, str], text: str) -> bool:
+        """Add `text` to the detail of the open item of this group raised or grown between
+        `at` (UTC ISO times), once (ADR-0055 rule 5 on the burst alert). False: none."""
+        with self._meta.connect() as con:
+            r = con.execute(
+                "SELECT item_id, detail FROM alert_items WHERE kind = ? AND entity = ?"
+                " AND rule = ? AND state = 'open' AND (created_at BETWEEN ? AND ?"
+                " OR last_seen BETWEEN ? AND ?) ORDER BY created_at DESC",
+                (kind, entity, rule, *at, *at),
+            ).fetchone()
+            if r is None:
+                return False
+            if text not in r["detail"]:
+                con.execute(
+                    "UPDATE alert_items SET detail = ? WHERE item_id = ?",
+                    (f"{r['detail']} {text}".strip()[:1_000], r["item_id"]),
+                )
+        return True
+
+    def marks(self, start: datetime, end: datetime) -> list[AlertItem]:
+        """AI detection items whose hit falls in [start, end), for their chips on AI usage
+        Activity (ADR-0055 row 4): open or closed, except closed as a false positive. The
+        caller keeps those whose sources the viewer may read."""
+        lo = start.astimezone(UTC).strftime("%Y-%m-%dT%H")
+        hi = end.astimezone(UTC).strftime("%Y-%m-%dT%H")
+        with self._meta.connect() as con:
+            rows = con.execute(
+                "SELECT a.*, NULL AS run_schedule FROM alert_items a WHERE a.kind = 'ai_watch'"
+                " AND a.service IS NOT NULL AND a.hit_hour BETWEEN ? AND ?"
+                " AND coalesce(a.close_reason, '') <> 'false_positive' LIMIT 20000",
+                (lo, hi),
+            ).fetchall()
+        return [self.render(_item(r)) for r in rows]
 
     def merge_open_duplicates(self) -> int:
         """Once at start (ADR-0043 row 5): give open items raised before grouping their
@@ -980,6 +1038,10 @@ def _item(r: sqlite3.Row) -> AlertItem:
         people=json.loads(r["people"] or "[]"),
         devices=json.loads(r["devices"] or "[]"),
         devices_total=r["devices_total"],
+        hosts=json.loads(r["hosts"] or "[]"),
+        service=r["service"],
+        hit_hour=r["hit_hour"],
+        row_keys=json.loads(r["row_keys"] or "[]"),
         entity=r["entity"],
         rule=r["rule"],
         day=r["day"],

@@ -9,6 +9,7 @@ import { openDrill } from "@/lib/drill";
 import { InlineError } from "@/components/InlineError";
 import { When } from "@/components/When";
 import { SectionTitle } from "@/components/SectionTitle";
+import { AdminChangeView } from "@/features/search/AdminChangeView";
 
 const TITLE = "Admin changes";
 const ORIGIN = `Microsoft 365 > ${TITLE}`;
@@ -150,7 +151,8 @@ function ChangeRow({ c, m, timeZone }: RowProps) {
           </button>
         </td>
         <td className="whitespace-nowrap px-2 py-1.5">
-          <When iso={c.time} timeZone={timeZone} />
+          {/* As the event tables below it on this tab: seconds, mono (owner, 2026-11-19). */}
+          <When iso={c.time} timeZone={timeZone} seconds className="font-mono" />
         </td>
         <td className="min-w-0 px-2 py-1.5">
           <span className="font-mono">{c.actor}</span>
@@ -203,6 +205,15 @@ function ChangeRow({ c, m, timeZone }: RowProps) {
         <tr className="border-b border-border bg-surface-head">
           <td />
           <td colSpan={7} className="px-2 py-1.5 text-sm text-text-secondary">
+            {c.eventIds[0] ? (
+              // The server picks the record to explain from the group (ADR-0053 row 2).
+              <AdminChangeView
+                eventId={c.eventIds[0]}
+                at={c.time}
+                ids={c.eventIds.slice(1, 20)}
+                timeZone={timeZone}
+              />
+            ) : null}
             {c.appId ? (
               <div>
                 App id: <span className="font-mono">{c.appId}</span>

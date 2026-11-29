@@ -1,16 +1,18 @@
 schema_version: 1
 id: dns_windows
 name: Windows DNS Server debug log
-version: 1.0.0
+version: 1.1.0
 author: starter-pack
 description: >-
   PACKET lines from the Windows DNS Server debug log (dns.log, enabled under Debug
   Logging with "Log packets for debugging"). The remote address is the peer of this
-  server: the source for received packets, the destination for sent ones. Question names
+  server. It is the source only in a query this server received, where it is the machine
+  that asks; in every other packet it is the destination: a client getting its answer, or
+  another DNS server this one asked or heard back from. Question names
   in (3)www(7)example(3)com(0) form are rewritten as www.example.com. The file's header
   block and non-PACKET lines do not parse and are kept as failed rows with raw intact.
-  Dates are read month-first (en-US): servers in day-first locales need a copy with the
-  date format changed (see the transforms).
+  Dates are read month-first (en-US), ISO-style, or dotted day-first: servers in day-first
+  locales that write slashes need a copy with the date format changed (see the transforms).
 category: dns
 vendor: windows
 classification_default: local_only
@@ -30,19 +32,24 @@ payload:
   format: regex
   regex:
     patterns:
-      - '^(?P<date>\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}) (?P<clock>\d{1,2}:\d{2}:\d{2})(?: (?P<ampm>[AP]M))? (?P<thread_id>[0-9A-Fa-f]+) PACKET\s+(?P<packet_id>[0-9A-Fa-f]+) (?P<protocol>UDP|TCP) (?P<direction>Snd|Rcv) (?P<remote_ip>[0-9A-Fa-f.:]+)\s+(?P<xid>[0-9A-Fa-f]+)\s+(?:(?P<qr>R)\s+)?(?P<opcode>[A-Z?])\s+\[(?P<flags_hex>[0-9A-Fa-f]{4})\s+(?P<flag_chars>[ATDR]*)\s+(?P<rcode>[A-Z]+)\]\s+(?P<qtype>[A-Za-z0-9?]+)\s+(?P<qname>\S+)\s*$'
+      - '^(?P<date>\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}) (?P<clock>\d{1,2}:\d{2}:\d{2})(?: (?P<ampm>[AP]M))? (?P<thread_id>[0-9A-Fa-f]+) PACKET\s+(?P<packet_id>[0-9A-Fa-f]+) (?P<protocol>UDP|TCP) (?P<direction>Snd|Rcv) (?P<remote_ip>[0-9A-Fa-f.:]+)\s+(?P<xid>[0-9A-Fa-f]+)\s+(?:(?P<qr>R)\s+)?(?P<opcode>[A-Z?])\s+\[(?P<flags_hex>[0-9A-Fa-f]{4})\s+(?P<flag_chars>[ATDR ]{0,8}?)\s+(?P<rcode>[A-Z]+)\]\s+(?P<qtype>[A-Za-z0-9?]+)\s+(?P<qname>\S+)\s*$'
 
 transforms:
   # The debug log writes dates in the server's locale. This template reads month-first
-  # (en-US) and ISO-style dates only. Day-first locales that also use AM/PM (en-AU, en-NZ,
-  # en-IN) look the same and WOULD PARSE WITH DAY AND MONTH SWAPPED for days 1 to 12:
-  # for those servers, copy this template and change the first format to
-  # '%d/%m/%Y %I:%M:%S %p'. Other forms are reported as a transform error.
+  # (en-US), ISO-style, and dotted day-first dates (27.11.2026, which no locale writes month
+  # first). Day-first locales that write slashes (en-GB, en-AU, en-IN) are not read: with
+  # AM/PM they look like US dates and WOULD PARSE WITH DAY AND MONTH SWAPPED for days 1 to
+  # 12, and with a 24-hour clock they are reported as a transform error. For those servers,
+  # copy this template and change the first format to '%d/%m/%Y %I:%M:%S %p' or
+  # '%d/%m/%Y %H:%M:%S'.
   - { field: date, op: join, args: { with: [clock, ampm], into: event_time, sep: " " } }
-  - { field: event_time, op: timestamp, args: { format: ['%m/%d/%Y %I:%M:%S %p', '%Y-%m-%d %H:%M:%S'] } }
-  - { field: direction, op: join, args: { with: [remote_ip], into: peer, sep: "|" } }
-  - { field: peer, op: regex_extract, args: { pattern: '^Rcv\|(.+)$', into: src_ip, optional: true } }
-  - { field: peer, op: regex_extract, args: { pattern: '^Snd\|(.+)$', into: dst_ip, optional: true } }
+  - { field: event_time, op: timestamp, args: { format: ['%m/%d/%Y %I:%M:%S %p', '%Y-%m-%d %H:%M:%S', '%d.%m.%Y %H:%M:%S'] } }
+  # Rcv without R: a query from the machine that asks. Snd with R: its answer. Snd without R
+  # and Rcv with R: this server asking another DNS server (a forwarder) and hearing back;
+  # that server is never the one that asks.
+  - { field: direction, op: join, args: { with: [qr], into: flow, sep: "|" } }
+  - { field: flow, op: pick, args: { from: { Rcv: remote_ip }, into: src_ip } }
+  - { field: flow, op: pick, args: { from: { "Snd|R": remote_ip, Snd: remote_ip, "Rcv|R": remote_ip }, into: dst_ip } }
   - { field: qname, op: replace, args: { pattern: '\(\d{1,3}\)', with: "." } }
   - { field: qname, op: strip, args: { chars: "." } }
   - { field: rcode, op: join, args: { with: [qr], into: rcode_reply, sep: ":" } }
@@ -69,8 +76,30 @@ tests:
     expect:
       parse_status: ok
       fields: { activity_id: 2, status_id: 2, dst_endpoint_ip: 10.20.1.5, message: xj3k9q2v.example.org }
-  - name: IPv6 peer and ISO-style 24-hour date
+  - name: answer from another DNS server, IPv6 and ISO-style 24-hour date
     input: "2026-10-09 20:42:00 1A2B PACKET  000001D3A1B2C3E0 TCP Rcv 2001:db8::5     0c11 R Q [8081   DR  NOERROR] AAAA   (7)example(3)net(0)"
     expect:
       parse_status: ok
-      fields: { activity_id: 2, status_id: 1, src_endpoint_ip: "2001:db8::5", message: example.net }
+      fields: { activity_id: 2, status_id: 1, src_endpoint_ip: null, dst_endpoint_ip: "2001:db8::5", message: example.net }
+  - name: dotted day-first date with a 24-hour clock
+    input: "27.10.2026 20:41:12 0E5C PACKET  000001D3A1B2C3D0 UDP Rcv 10.20.1.5       9f3a   Q [0001   D   NOERROR] A      (3)www(7)example(3)com(0)"
+    expect:
+      parse_status: ok
+      fields: { src_endpoint_ip: 10.20.1.5, message: www.example.com, time: "2026-10-27T20:41:12+00:00" }
+  - name: query this server sends to a forwarder
+    input: "10/9/2026 8:41:12 PM 0E5C PACKET  000001D3A1B2C3D1 UDP Snd 203.0.113.53    1d2f   Q [0001   D   NOERROR] A      (7)chatgpt(3)com(0)"
+    expect:
+      parse_status: ok
+      fields: { activity_id: 1, src_endpoint_ip: null, dst_endpoint_ip: 203.0.113.53, message: chatgpt.com }
+  - name: authoritative answer sent to a client
+    input: "10/9/2026 8:41:13 PM 0E5C PACKET  000001D3A1B2C3D2 UDP Snd 10.20.1.5       5b47 R Q [8085 A DR  NOERROR] A      (8)intranet(4)corp(7)example(0)"
+    expect:
+      parse_status: ok
+      class_uid: 4003
+      fields: { activity_id: 2, status_id: 1, src_endpoint_ip: null, dst_endpoint_ip: 10.20.1.5, message: intranet.corp.example }
+
+changes:
+  - version: 1.1.0
+    note: "Answers flagged authoritative ('[8085 A DR  NOERROR]') parse; before, the space inside the flags made the line fail. An answer received from another DNS server stores that server in dst_endpoint_ip, not src_endpoint_ip: src_endpoint_ip is only ever the machine that asks. Dotted day-first dates (27.11.2026 14:02:11) are read."
+    summary: "Answers for the server's own zones are now read. A DNS server that only answered this one is no longer stored as the machine that asked."
+    fields: [src_endpoint_ip, dst_endpoint_ip]

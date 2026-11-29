@@ -14,19 +14,23 @@ from typing import Any, Literal
 
 from app.core.timing import in_context
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.engine.signin_classes import ACCESS_OUTCOME, REAL_FAILURE
+from app.engine.signin_classes import ACCESS_OUTCOME
+from app.search.addresses import address_sql
 from app.search.entities import (
     CLASS_NAMES,
+    FAILED_SIGNIN,
+    NOT_BY_OUTCOME,
     RECORD_LIKE,
     SIGNIN,
     WHERE,
     failed_class,
     quote,
     search_sql,
+    signin_outcome,
     user_filter_sql,
     user_where,
 )
-from app.search.identity import IdentityMap
+from app.search.identity import IdentityMap, by_person, people, shown
 
 TIMEOUT_S = 20
 Kind = Literal["user", "ip", "host"]
@@ -34,7 +38,7 @@ Kind = Literal["user", "ip", "host"]
 # Sign-ins by outcome for the page's filter (D158): real failures, then each class of a
 # Microsoft 365 sign-in that is not counted, then every sign-in.
 SLICES: tuple[tuple[str, str, str], ...] = (
-    ("failed", "Real failures", f"{SIGNIN} AND {REAL_FAILURE}"),
+    ("failed", "Real failures", FAILED_SIGNIN),
     ("interrupted", "Interrupted", f"{SIGNIN} AND {failed_class('interrupted')}"),
     ("expired", "Expired", f"{SIGNIN} AND {failed_class('expired')}"),
     ("other", "Other", f"{SIGNIN} AND {failed_class('other')}"),
@@ -46,20 +50,22 @@ SLICE_COUNTS = ",\n       ".join(f"count(*) FILTER (WHERE {cond})" for _, _, con
 TOTALS_SQL = f"""
 SELECT count(*),
        count(*) FILTER (WHERE {SIGNIN}),
-       count(*) FILTER (WHERE {SIGNIN} AND status_id = 1),
-       count(*) FILTER (WHERE {SIGNIN} AND {REAL_FAILURE}),
-       count(DISTINCT nullif(trim(actor_user_name), '')) FILTER (WHERE {SIGNIN}),
-       count(DISTINCT coalesce(nullif(dst_endpoint_hostname, ''), nullif(device_hostname, ''))),
+       count(*) FILTER (WHERE {signin_outcome("succeeded")}),
+       count(*) FILTER (WHERE {FAILED_SIGNIN}),
+       histogram(nullif(trim(actor_user_name), '')) FILTER (WHERE {SIGNIN}),
        count(DISTINCT {{addr}}) FILTER (WHERE NOT {{service}}),
        min(coalesce(time, time_observed)),
        max(coalesce(time, time_observed)),
        list(DISTINCT source_id),
        count(DISTINCT {{addr}}) FILTER (WHERE {{service}}),
-       {SLICE_COUNTS}
+       {SLICE_COUNTS},
+       count(*) FILTER (WHERE {signin_outcome("succeeded")} AND {NOT_BY_OUTCOME})
 FROM {{rows}}
 WHERE {{where}}"""  # noqa: S608  # fixed SQL text
 
-ADDR = "coalesce(nullif(src_endpoint_ip, ''), nullif(dst_endpoint_ip, ''))"
+# The source address, else the destination, as before; a loopback one is no address (D293)
+# and is not replaced by the row's other side.
+ADDR = address_sql("coalesce(nullif(src_endpoint_ip, ''), nullif(dst_endpoint_ip, ''))")
 # Microsoft 365's own addresses (Exchange Online, SharePoint, the Graph back end) appear on
 # server-side records such as mail access by Exchange; they are not where the person was
 # (owner, 2026-10-31: "177 seen addresses" in 7 days). Microsoft's AS 8075 when the ASN
@@ -139,16 +145,15 @@ def record_summary(name: str, who: Any, address: Any, learned: Any) -> str:
     return text
 
 
-# Users are counted by their sign-ins (SIGNIN), so "Users tried" and its numbers agree
-# with the Sign-ins number; hosts by every event that names them.
-TARGETS_SQL = """
-SELECT 'host' AS kind, {target} AS value, count(*) AS n FROM {rows}
-WHERE {where} AND {target} IS NOT NULL GROUP BY 2
-UNION ALL
-SELECT 'user', nullif(trim(actor_user_name), ''), count(*) FROM {rows}
-WHERE {where} AND {signin} AND nullif(trim(actor_user_name), '') IS NOT NULL GROUP BY 2
-ORDER BY n DESC
-LIMIT 40"""
+# Hosts by every event that names them, the entity's own name aside: the busiest LISTED
+# and how many there are in all, the Hosts number. Users come from the totals' sign-ins
+# per name (SIGNIN), so "Users tried", its list, and the Sign-ins number agree.
+LISTED = 10
+TARGETS_SQL = f"""
+SELECT {{target}} AS value, count(*) AS n, count(*) OVER () AS total FROM {{rows}}
+WHERE {{where}} AND {{target}} IS NOT NULL AND lower({{target}}) <> {{own}} GROUP BY 1
+ORDER BY n DESC, value
+LIMIT {LISTED}"""  # noqa: S608  # fixed SQL text; the own name is a quoted literal
 
 
 @dataclass(slots=True)
@@ -198,6 +203,9 @@ class Summary:
     search_sql: str = ""
     read: list[str] = field(default_factory=list)
     service_addresses: int = 0  # Microsoft 365's own, on server-side records
+    # Of `succeeded`, those the lane shows on a card named by their own line ("User-ID
+    # login", SPEC), not on Sign-in succeeded: the rest of Succeeded (BY_OUTCOME).
+    succeeded_by_line: int = 0
     # This entity's sign-ins by outcome, each opening its rows in Search (D158).
     sign_in_slices: list[SignInSlice] = field(default_factory=list)
 
@@ -264,12 +272,16 @@ def entity_summary(
                 ("summary.activities", acts_sql),
                 (
                     "summary.targets",
-                    TARGETS_SQL.format(rows=rows, where=where, target=TARGET, signin=SIGNIN),
+                    TARGETS_SQL.format(
+                        rows=rows, where=where, target=TARGET, own=quote(value.lower())
+                    ),
                 ),
             )
         ]
         totals, acts, tgts = (r.result() for r in runs)
-    t: list[Any] = list(totals.rows[0]) if totals.rows else [0] * 9 + [[], 0] + [0] * len(SLICES)
+    t: list[Any] = (
+        list(totals.rows[0]) if totals.rows else [0] * 8 + [[], 0] + [0] * (len(SLICES) + 1)
+    )
     activities = []
     for outcome, class_uid, who, target, n, first, last, example in acts.rows:
         # Exactly the row's events: its class and the same outcome rule that grouped it.
@@ -307,13 +319,18 @@ def entity_summary(
         }
         for act in activities:
             act.example = plain.get(act.example, act.example)
-    # The entity itself is not its own target (a host's own name, a user's own name).
-    own = {value.lower()}
-    targets = [
-        Target(kind=str(k), value=str(v), events=int(n))  # type: ignore[arg-type]  # 'host' or 'user' from the SQL
-        for k, v, n in tgts.rows
-        if v and str(v).lower() not in own
-    ][:20]
+    # Users by person (`identity.people`, over the caller's scoped map): one row each,
+    # with its names' sign-ins added up, shown by one of the names (`identity.shown`).
+    signins = {str(k): int(v) for k, v in dict(t[4] or {}).items() if k}
+    persons = by_person(signins, ident)
+    # The entity itself is not its own target (a host's own name, a person's own names).
+    if kind == "user":
+        persons.pop(ident.key(value), None)
+    users = sorted(
+        (Target("user", shown(ns), sum(signins[x] for x in ns)) for ns in persons.values()),
+        key=lambda x: (-x.events, x.value),
+    )
+    targets = [Target("host", str(v), int(n)) for v, n, _ in tgts.rows] + users[:LISTED]
     return Summary(
         kind=kind,
         value=value,
@@ -321,13 +338,14 @@ def entity_summary(
         sign_ins=int(t[1] or 0),
         succeeded=int(t[2] or 0),
         failed=int(t[3] or 0),
-        users=int(t[4] or 0),
-        hosts=int(t[5] or 0),
-        addresses=int(t[6] or 0),
-        first_seen=_iso(t[7]),
-        last_seen=_iso(t[8]),
-        sources=sorted(str(s) for s in (t[9] or [])),
-        service_addresses=int(t[10] or 0),
+        users=len(people(signins, ident)),
+        hosts=int(tgts.rows[0][2]) if tgts.rows else 0,
+        addresses=int(t[5] or 0),
+        first_seen=_iso(t[6]),
+        last_seen=_iso(t[7]),
+        sources=sorted(str(s) for s in (t[8] or [])),
+        service_addresses=int(t[9] or 0),
+        succeeded_by_line=int(t[10 + len(SLICES)] or 0),
         activities=activities,
         targets=targets,
         search_sql=search_sql(literal),
@@ -335,7 +353,7 @@ def entity_summary(
             SignInSlice(
                 key,
                 label,
-                int(t[11 + i] or 0),
+                int(t[10 + i] or 0),
                 drill_sql(f"{literal} AND {cond}"),
             )
             for i, (key, label, cond) in enumerate(SLICES)

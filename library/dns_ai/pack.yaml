@@ -1,14 +1,14 @@
 schema_version: 1
 id: dns_ai
 name: DNS and AI services
-version: 1.1.0
+version: 1.1.1
 description: AI services seen in DNS, by device, plus the DNS questions that find odd names.
 queries:
 - id: ai_services_dns
   name: AI services from DNS
   description: 'Queries to well-known AI services in DNS logs, per service: how many queries and from
     how many client addresses. Reads parsed DNS events only (class_uid 4003, where the DNS template put
-    the queried name in message). Vendor ad and measurement hosts (service "-") are left out. The AI usage
+    the queried name in message), each lookup once (one lookup per client, name, and second, from the query lines the source logs, or its answers when it logs none). Vendor ad and measurement hosts (service "-") are left out. The AI usage
     page uses the full, reviewable catalog; this is a starting point to adapt.'
   tags:
   - ai
@@ -25,16 +25,23 @@ queries:
       ('bzr.openai.com', '-'), ('bzrcdn.openai.com', '-')
     ),
     q AS (
-      SELECT event_id, src_endpoint_ip, lower(rtrim(message, '.')) AS qname
+      SELECT DISTINCT source_id, coalesce(nullif(src_endpoint_ip, ''), nullif(src_endpoint_hostname, ''), device_hostname) AS client,
+             date_trunc('second', time) AS t,
+             lower(rtrim(message, '.')) AS qname
       FROM events
-      WHERE class_uid = 4003 AND time BETWEEN {{start}} AND {{end}}
+      WHERE class_uid = 4003
+        AND dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) <> 'onward'
+        AND (dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) = 'query'
+          OR NOT EXISTS (SELECT 1 FROM events k WHERE k.class_uid = 4003 AND k.source_id = events.source_id
+            AND dns_line(k.activity_id, k.src_endpoint_ip, k.src_endpoint_hostname, k.dst_endpoint_ip) = 'query'
+            AND CAST(k.time AS DATE) = CAST(events.time AS DATE)
+            AND k.time BETWEEN {{start}} AND {{end}}))
+        AND time BETWEEN {{start}} AND {{end}}
     ),
     best AS (
-      SELECT q.event_id, any_value(q.src_endpoint_ip) AS client,
-             arg_max(ai.service, length(ai.domain)) AS service,
-             max_by(ai.domain, length(ai.domain)) AS domain
+      SELECT q.source_id, q.client, q.t, q.qname, arg_max(ai.service, length(ai.domain)) AS service
       FROM q JOIN ai ON q.qname = ai.domain OR ends_with(q.qname, '.' || ai.domain)
-      GROUP BY q.event_id
+      GROUP BY ALL
     )
     SELECT service, count(DISTINCT client) AS clients, count(*) AS queries
     FROM best
@@ -75,15 +82,23 @@ queries:
       ('bzr.openai.com', '-'), ('bzrcdn.openai.com', '-')
     ),
     q AS (
-      SELECT event_id, time AS t, src_endpoint_ip AS ip, lower(rtrim(message, '.')) AS qname
+      SELECT DISTINCT source_id, date_trunc('second', time) AS t, src_endpoint_ip AS ip,
+             coalesce(nullif(src_endpoint_ip, ''), nullif(src_endpoint_hostname, ''), device_hostname) AS client,
+             lower(rtrim(message, '.')) AS qname
       FROM events
-      WHERE class_uid = 4003 AND time BETWEEN {{start}} AND {{end}}
+      WHERE class_uid = 4003
+        AND dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) <> 'onward'
+        AND (dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) = 'query'
+          OR NOT EXISTS (SELECT 1 FROM events k WHERE k.class_uid = 4003 AND k.source_id = events.source_id
+            AND dns_line(k.activity_id, k.src_endpoint_ip, k.src_endpoint_hostname, k.dst_endpoint_ip) = 'query'
+            AND CAST(k.time AS DATE) = CAST(events.time AS DATE)
+            AND k.time BETWEEN {{start}} AND {{end}}))
+        AND time BETWEEN {{start}} AND {{end}}
     ),
     best AS (
-      SELECT q.event_id, any_value(q.t) AS t, any_value(q.ip) AS ip,
-             arg_max(ai.service, length(ai.domain)) AS service
+      SELECT q.source_id, q.t, q.ip, q.client, q.qname, arg_max(ai.service, length(ai.domain)) AS service
       FROM q JOIN ai ON q.qname = ai.domain OR ends_with(q.qname, '.' || ai.domain)
-      GROUP BY q.event_id
+      GROUP BY ALL
     ),
     leases AS (
       SELECT time AS t,
@@ -133,12 +148,23 @@ queries:
   normal: Your own domains, Microsoft, Google, and update servers at the top.
   suggested_schedule: daily
   flag: null
-  description: Queried names (class 4003, the name is in message) with queries and clients.
+  description: Queried names (class 4003, the name is in message) with queries and clients, each lookup
+    once (one lookup per client, name, and second, from the query lines the source logs, or its answers when it logs none).
   sql: |-
-    SELECT lower(rtrim(message, '.')) AS name, count(*) AS queries,
-           count(DISTINCT src_endpoint_ip) AS clients, max(time) AS last_seen
+    SELECT lower(rtrim(message, '.')) AS name,
+           count(DISTINCT (source_id, coalesce(nullif(src_endpoint_ip, ''), nullif(src_endpoint_hostname, ''), device_hostname),
+                           date_trunc('second', time))) AS queries,
+           count(DISTINCT coalesce(nullif(src_endpoint_ip, ''), nullif(src_endpoint_hostname, ''), device_hostname)) AS clients,
+           max(time) AS last_seen
     FROM events
-    WHERE class_uid = 4003 AND time BETWEEN {{start}} AND {{end}}
+    WHERE class_uid = 4003
+      AND dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) <> 'onward'
+      AND (dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) = 'query'
+        OR NOT EXISTS (SELECT 1 FROM events k WHERE k.class_uid = 4003 AND k.source_id = events.source_id
+          AND dns_line(k.activity_id, k.src_endpoint_ip, k.src_endpoint_hostname, k.dst_endpoint_ip) = 'query'
+          AND CAST(k.time AS DATE) = CAST(events.time AS DATE)
+          AND k.time BETWEEN {{start}} AND {{end}}))
+      AND time BETWEEN {{start}} AND {{end}}
     GROUP BY 1
     ORDER BY queries DESC
     LIMIT 200
@@ -169,10 +195,19 @@ queries:
     vowels.
   sql: |-
     WITH n AS (
-      SELECT lower(rtrim(message, '.')) AS name, split_part(lower(message), '.', 1) AS label,
-             src_endpoint_ip AS client, time
+      SELECT DISTINCT source_id, lower(rtrim(message, '.')) AS name,
+             split_part(lower(message), '.', 1) AS label,
+             coalesce(nullif(src_endpoint_ip, ''), nullif(src_endpoint_hostname, ''), device_hostname) AS client,
+             date_trunc('second', time) AS time
       FROM events
-      WHERE class_uid = 4003 AND time BETWEEN {{start}} AND {{end}}
+      WHERE class_uid = 4003
+        AND dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) <> 'onward'
+        AND (dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) = 'query'
+          OR NOT EXISTS (SELECT 1 FROM events k WHERE k.class_uid = 4003 AND k.source_id = events.source_id
+            AND dns_line(k.activity_id, k.src_endpoint_ip, k.src_endpoint_hostname, k.dst_endpoint_ip) = 'query'
+            AND CAST(k.time AS DATE) = CAST(events.time AS DATE)
+            AND k.time BETWEEN {{start}} AND {{end}}))
+        AND time BETWEEN {{start}} AND {{end}}
     )
     SELECT name, count(*) AS queries, count(DISTINCT client) AS clients, max(time) AS last_seen
     FROM n

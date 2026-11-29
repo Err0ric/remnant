@@ -9,8 +9,8 @@ from typing import Any
 
 from app.ingest.writer import LakeWriter
 from app.meta.db import MetaDB
-from tests.integration.test_agents_overview import _hook
 from tests.integration.test_m365_consents import _write
+from tests.integration.test_mcp_rows import _hook
 from tests.integration.test_schedules import make_lab
 
 
@@ -175,9 +175,9 @@ def test_one_to_review_number_for_every_place_and_every_caller(
     count, and AI usage's Needs attention line state one number, from one server rule
     (`to_review`), on the caller's own sources, over the Inventory's 30 days."""
     from app.ai.inventory import to_review
-    from tests.integration.test_agents_overview import HOOK
     from tests.integration.test_ai_rollup import _dns
     from tests.integration.test_m365_consents import _row
+    from tests.integration.test_mcp_rows import HOOK
 
     pin_now(datetime(2026, 11, 1, 12, 0, tzinfo=UTC))
     lab = make_lab(tmp_path)
@@ -238,3 +238,18 @@ def test_one_to_review_number_for_every_place_and_every_caller(
     assert places(admin) == {"header": 2, "rail": 2, "rows": 2, "names": ["deepseek", "jira"]}
     assert places(ana) == {"header": 1, "rail": 1, "rows": 1, "names": ["jira"]}
     assert to_review([]) == 0
+
+
+def test_the_inventory_says_when_organization_domains_are_not_set(
+    tmp_path: Path, pin_now: Callable[[datetime], None]
+) -> None:
+    """Without organization domains no Claude account is a company account (owner,
+    2026-11-21): the Inventory carries the fact, as the Accounts tab did."""
+    pin_now(datetime(2026, 11, 1, 12, 0, tzinfo=UTC))
+    lab = make_lab(tmp_path)
+    admin, h = lab["admin"], lab["h"]
+    assert admin.get("/api/ai/inventory").json()["domains_set"] is False
+    assert admin.put(
+        "/api/identities/domains", json={"domains": ["example.com"]}, headers=h
+    ).is_success
+    assert admin.get("/api/ai/inventory").json()["domains_set"] is True

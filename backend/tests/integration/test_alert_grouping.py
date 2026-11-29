@@ -16,6 +16,7 @@ from app.ai.watch import is_mcp_item
 from app.alerts.items import AlertItems
 from app.meta.audit import AuditLog
 from app.meta.db import MetaDB
+from app.search.identity import IdentityMap
 
 NOW = datetime(2026, 11, 3, 18, 0, tzinfo=UTC)  # 10:00 in Los Angeles
 
@@ -182,7 +183,7 @@ def test_personal_account_is_medium_once_and_blocked_burst_is_high(
 
     w = watch_mod.AiWatch(
         meta, Engine(), None, None, AuditLog(meta), None,  # type: ignore[arg-type]  # fakes with only what _agents uses
-        clock=clock, items=items, domains=lambda: ["example.com"], blocked_burst=10,
+        clock=clock, items=items, identities=lambda: IdentityMap(["example.com"]), blocked_burst=10,
     )  # fmt: skip
     monkeypatch.setattr(watch_mod, "agents", lambda *a, **k: [])
     assert len(w._account_and_blocked(NOW)) == 2

@@ -13,6 +13,14 @@ export interface Drill {
   to: string;
   /** "Dashboard > Identity > Failed sign-ins". */
   origin: string;
+  /** One sentence after the window, where the query reads more than the number counted. */
+  note?: string;
+}
+
+/** A browser session's drill names no person (D242), so it reads every account's records on
+ * the row's devices in its time; the Logs page says so (owner, 2026-11-26). */
+export function devicesNote(devices: number): string {
+  return `Includes all activity from ${devices > 1 ? "these devices" : "this device"} in this time.`;
 }
 
 const SCROLL_KEY = "dashboard.scroll";
@@ -61,7 +69,7 @@ export function openDrill(d: Drill): void {
     sql: placeholderSql(d.sql),
     range: coveringRange(d.from),
     window: { from: d.from, to: d.to },
-    origin: `From ${d.origin}, ${when(d.from)} to ${when(d.to)}`,
+    origin: `From ${d.origin}, ${when(d.from)} to ${when(d.to)}${d.note ? `. ${d.note}` : ""}`,
   });
   navigate("logs");
 }

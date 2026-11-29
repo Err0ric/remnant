@@ -65,6 +65,8 @@ class RollupStatus:
     today_cutoff: str | None
     state: str  # healthy | attention | unhealthy | unknown
     reason: str | None
+    # A routine recalculation after an update (D294), not a fault: (days, of them built).
+    recalculating: tuple[int, int] | None = None
 
 
 def _iso(t: datetime | None) -> str | None:
@@ -112,4 +114,5 @@ def status(name: str, rollup: Rollup, log: RunLog, now: datetime) -> RollupStatu
         today_cutoff=mark.get("cutoff"),
         state=state,
         reason=reason,
+        recalculating=getattr(rollup, "recalculating", lambda: None)(),
     )

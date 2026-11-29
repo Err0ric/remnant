@@ -13,6 +13,7 @@ import duckdb
 import pytest
 
 from app.core.schema import duckdb_create_table_sql
+from app.engine import persons
 from app.search import entity_signals, targeted
 
 
@@ -25,6 +26,7 @@ def _scans(node: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _plan_scans(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
     con = duckdb.connect()
+    con.execute(persons.macro_sql())  # as every query connection has it
     con.execute(duckdb_create_table_sql("events"))
     con.execute("CREATE MACRO is_internal(x) AS false")
     # One failed sign-in, so the optimizer keeps the scans an empty table would fold away.

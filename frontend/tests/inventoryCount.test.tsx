@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mockApi } from "./mockApi";
+import { mockApi, type MockAuth } from "./mockApi";
 import { choose, optionLabels } from "./choose";
 
 /** A mix: an unreviewed service and MCP server, an approved and a not approved one, and an
@@ -46,9 +46,16 @@ function mix() {
   ];
 }
 
-async function open(path: string, role: "admin" | "analyst", inventory = mix()) {
+type Items = NonNullable<MockAuth["inventory"]>;
+
+async function open(
+  path: string,
+  role: "admin" | "analyst",
+  inventory: Items = mix(),
+  domainsSet = true,
+) {
   window.history.replaceState(null, "", path);
-  const spy = mockApi("Codename", { mode: "login", signedIn: true, role, inventory });
+  const spy = mockApi("Codename", { mode: "login", signedIn: true, role, inventory, domainsSet });
   vi.resetModules();
   const { loadBranding } = await import("@/lib/branding");
   await loadBranding();
@@ -120,9 +127,9 @@ describe("One to-review number (owner, 2026-11-16)", () => {
     ).toBe(true);
   });
 
-  it("draws the same Needs attention line on all three tabs, from the Inventory's numbers", async () => {
+  it("draws the same Needs attention line on every tab, from the Inventory's numbers", async () => {
     const seen: string[][] = [];
-    for (const path of ["/ai", "/ai/people", "/ai/inventory"]) {
+    for (const path of ["/ai", "/ai/inventory"]) {
       await open(path, "admin");
       await screen.findByRole("region", { name: "Needs attention" });
       await vi.waitFor(() => expect(strip()).toContain("2 items to review"));
@@ -136,9 +143,8 @@ describe("One to-review number (owner, 2026-11-16)", () => {
       "1 sensitive-data signal",
     ]);
     expect(seen[1]).toEqual(seen[0]);
-    expect(seen[2]).toEqual(seen[0]);
     // Each opens the Inventory filtered to what it counts.
-    await open("/ai/people", "admin");
+    await open("/ai", "admin");
     await screen.findByRole("region", { name: "Needs attention" });
     await vi.waitFor(() => expect(strip()).toContain("1 item marked Not approved"));
     await userEvent.click(screen.getByRole("button", { name: "1 item marked Not approved" }));
@@ -159,7 +165,7 @@ describe("One to-review number (owner, 2026-11-16)", () => {
     expect(new URLSearchParams(window.location.hash.slice(1)).get("time")).toBe("30d");
     await screen.findByRole("region", { name: "AI inventory" });
     const tabs = screen.getByRole("navigation", { name: "AI usage tabs" });
-    await userEvent.click(within(tabs).getByRole("link", { name: "Services" }));
+    await userEvent.click(within(tabs).getByRole("link", { name: "Activity" }));
     const time = await screen.findByRole("group", { name: "Time" });
     expect(within(time).getByRole("button", { name: "30 days" })).toHaveAttribute(
       "aria-pressed",
@@ -207,8 +213,8 @@ describe("One to-review number (owner, 2026-11-16)", () => {
     expect(csv).toHaveAttribute("title", "Export the items listed below as CSV");
   });
 
-  it("states the same number on the other tabs, which keep their time control", async () => {
-    await open("/ai/services", "admin");
+  it("states the same number on Activity, which keeps its time control", async () => {
+    await open("/ai", "admin");
     const attention = await screen.findByRole("region", { name: "Needs attention" });
     await vi.waitFor(() => expect(attention).toHaveTextContent("2 items to review"));
     expect(attention).not.toHaveTextContent(/unreviewed AI service|in use/);
@@ -232,7 +238,7 @@ describe("The Inventory tab's controls (owner, 2026-11-16)", () => {
     await screen.findByRole("region", { name: "AI inventory" });
     expect(screen.queryByRole("group", { name: "Time" })).toBeNull();
     expect(screen.queryByText(/Against the previous/)).toBeNull();
-    expect(within(tabs).getByRole("link", { name: "Services" })).toHaveAttribute(
+    expect(within(tabs).getByRole("link", { name: "Activity" })).toHaveAttribute(
       "href",
       "/ai#time=30d",
     );
@@ -258,6 +264,40 @@ describe("The Inventory tab's controls (owner, 2026-11-16)", () => {
     // One type and one status chosen: no grouping does anything, so Group by goes.
     await choose(within(card).getByRole("combobox", { name: "Type" }), "mcp");
     expect(within(card).queryByRole("combobox", { name: "Group by" })).toBeNull();
+  });
+
+  it("says when organization domains are not set, with a way to set them", async () => {
+    const account = {
+      type: "claude_account",
+      key: "alice@example.com",
+      name: "alice@example.com",
+      status: null,
+      excluded: null,
+      people: 1,
+      devices: 1,
+      first_seen: "2026-10-20T10:00:00+00:00",
+      last_seen: "2026-10-30T10:00:00+00:00",
+      where: ["Hooks"],
+    };
+    await open("/ai/inventory", "admin", [...mix(), account], false);
+    const card = await screen.findByRole("region", { name: "AI inventory" });
+    const note = await within(card).findByRole("note");
+    expect(note).toHaveTextContent(
+      "Organization domains are not set, so no Claude account can count as a company account.",
+    );
+    expect(within(note).getByRole("button", { name: "Set organization domains" })).toBeEnabled();
+    // Another type chosen: the note is about Claude accounts, so it goes; with no Claude
+    // account listed it never shows.
+    await choose(within(card).getByRole("combobox", { name: "Type" }), "mcp");
+    expect(within(card).queryByRole("note")).toBeNull();
+    // Not an administrator: the Identities page is not theirs, so no link, only who can.
+    cleanup();
+    await open("/ai/inventory", "analyst", [...mix(), account], false);
+    const theirs = await within(
+      await screen.findByRole("region", { name: "AI inventory" }),
+    ).findByRole("note");
+    expect(theirs).toHaveTextContent("An administrator sets them in Identities.");
+    expect(within(theirs).queryByRole("button")).toBeNull();
   });
 
   it("names the header's exports for what they export, and turns them off with nothing listed", async () => {

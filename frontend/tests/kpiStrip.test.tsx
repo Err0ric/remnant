@@ -103,7 +103,13 @@ describe("Dashboard KPI strip (DESIGN.md 6.3, redesign build row 17)", () => {
 
   it("says Not set, with where to set it, while approved countries are not chosen", () => {
     show(
-      { identity: { failed: kpi(3, null), outside: null } },
+      {
+        identity: {
+          failed: kpi(3, null),
+          outside: null,
+          history: { compared: false, since: null, starts: "2026-12-04T00:00:00Z" },
+        },
+      },
       { m365: true, other: false, any: true },
     );
     const tile = document.querySelector(
@@ -114,11 +120,21 @@ describe("Dashboard KPI strip (DESIGN.md 6.3, redesign build row 17)", () => {
     expect(
       screen.getByRole("link", { name: /^Sign-ins outside approved countries: Not set/ }),
     ).toHaveAttribute("href", "/enrichment");
-    // No data for the window before: "No earlier data", never a change from zero (item 9).
+    // No data for the window before: never a change from zero (item 9), and in the Identity
+    // section's own words, its full line on hover (the review of #723).
     const failed = document.querySelector('[data-kpi="Failed sign-ins"]') as HTMLElement;
-    expect(failed.querySelector("[data-change]")).toHaveAttribute("data-change", "none");
-    expect(failed).toHaveTextContent("No earlier data");
+    const none = failed.querySelector("[data-change]");
+    expect(none).toHaveAttribute("data-change", "none");
+    expect(none).toHaveTextContent(/^No comparison yet$/);
+    expect(none).toHaveAttribute(
+      "title",
+      "No comparison yet: comparisons start Dec 4, once the 7 days before have data",
+    );
     expect(failed).not.toHaveTextContent("↑");
+    // On its own line under the number, as the other tiles' lines are.
+    expect(failed.querySelector("[data-change]")?.parentElement).toHaveClass(
+      "[&>[data-change=none]]:basis-full",
+    );
   });
 
   it("draws its full tile count before any answer, each tile a skeleton (item 27)", () => {

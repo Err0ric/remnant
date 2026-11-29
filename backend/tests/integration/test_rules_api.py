@@ -17,7 +17,7 @@ BASE = "https://siem.example.internal"
 
 LINUX = """title: Linux keyword
 id: 11111111-1111-4111-8111-111111111111
-author: Jane Doe
+author: Jordan Doe
 level: medium
 logsource: {product: linux}
 detection:
@@ -118,7 +118,7 @@ def test_import_pins_accepted_rules_disabled_and_reports_refusals(lab: dict[str,
     rules = lab["analyst"].get("/api/rules").json()  # every role can list
     assert [(r["title"], r["enabled"], r["author"]) for r in rules] == [
         ("Failed logon", False, "A One, B Two"),
-        ("Linux keyword", False, "Jane Doe"),
+        ("Linux keyword", False, "Jordan Doe"),
     ]
     assert rules[0]["service"] == "security" and len(rules[0]["sha256"]) == 64
     assert audit(lab) == [("rule.import", "success")]

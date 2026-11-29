@@ -47,7 +47,7 @@ async def m365_overview(
         srcs = [(s.source_id, s.kind or "file", s.template_id) for s in app.state.sources.list()]
         out = overview(
             app.state.engine, scope, srcs, places, window, app.state.ai_watch.now(),
-            app.state.m365_rollup, tz,
+            app.state.m365_rollup, tz, app.state.identities.load(), _viewer.role,
         )  # fmt: skip
         data = to_dict(out)
         data["updated_at"] = clock.now()  # "updated N s ago" on the page (D147)

@@ -86,7 +86,7 @@ def app(tmp_path: Path) -> Any:
 
 
 def _risk(app: Any, allowed: list[str] | None = None) -> tuple[set[str], dict[str, Targeted]]:
-    ranked, _, _, spl = entity_risk(
+    ranked, _, _, spl, _ = entity_risk(
         app.state.engine, app.state.meta, allowed, QueryScope(allowed, START, END), IDENT, None
     )
     return {r.value for r in ranked["user"]}, {t.value: t for t in spl.rows}
@@ -113,16 +113,23 @@ def test_only_the_callers_sources_count(app: Any) -> None:
 
 
 def test_a_successful_sign_in_moves_a_name_to_users(app: Any) -> None:
+    """minecraft becomes a person; oracle, a role name, is no longer only a target, but it
+    is an account, not a person (D292)."""
     LakeWriter(app.state.engine._lake).write(
         _rows(
             "linux_sshd",
-            [_ssh(50, "web-01", "Accepted password for oracle from 10.20.1.9 port 6 ssh2")],
+            [_ssh(50, "web-01", "Accepted password for oracle from 10.20.1.9 port 6 ssh2"),
+             _ssh(51, "web-01", "Accepted password for minecraft from 10.20.1.9 port 7 ssh2")],
             "lin",
         )
-    )
+    )  # fmt: skip
     users, targeted = _risk(app)
-    assert "oracle" in users and "oracle" not in targeted
-    assert {"root", "ubuntu", "minecraft"} == set(targeted)
+    assert "minecraft" in users and "oracle" not in users
+    assert {"root", "ubuntu"} == set(targeted)
+    found = entity_risk(
+        app.state.engine, app.state.meta, None, QueryScope(None, START, END), IDENT, None
+    )[4]
+    assert [r.value for r in found.accounts] == ["oracle"] and found.accounts_total == 1
 
 
 def test_places_from_enrichment_and_nothing_when_off() -> None:

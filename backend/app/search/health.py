@@ -55,8 +55,10 @@ TIMEOUT_S = 20
 State = Literal["healthy", "attention", "unhealthy", "unknown"]
 HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,62})(\.[a-z0-9]([a-z0-9-]{0,62}))*\.?$")
 
-# Every event matched by any address or host column, as one lower-case key per value;
-# host names also match by their first label, so "fs01" finds FS01.corp.example. Times
+# Every event matched by any address or host column, as one lower-case key per value; the
+# names a machine logs or connects under also match by their first label, so "fs01" finds
+# FS01.corp.example. A destination host matches by its whole name only: it is what another
+# machine asked for, and websites share first labels (mail, www, portal) with devices. Times
 # are the event's own, never later than when it was received (a clock running ahead
 # cannot make a silent device look alive).
 DEVICE_SQL = """
@@ -65,8 +67,7 @@ WITH k AS (
     lower(src_endpoint_ip), lower(dst_endpoint_ip), lower(device_ip),
     lower(device_hostname), lower(src_endpoint_hostname), lower(dst_endpoint_hostname),
     split_part(lower(device_hostname), '.', 1),
-    split_part(lower(src_endpoint_hostname), '.', 1),
-    split_part(lower(dst_endpoint_hostname), '.', 1)
+    split_part(lower(src_endpoint_hostname), '.', 1)
   ])) AS key
   FROM events
 )

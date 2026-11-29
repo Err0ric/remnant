@@ -50,6 +50,7 @@ import ask_slow  # noqa: E402  # sibling script
 import bench_compare as bc  # noqa: E402  # sibling script, standard library only
 import dashboard_shift  # noqa: E402  # sibling script
 import devauth  # noqa: E402  # same
+import runend  # noqa: E402  # same
 
 PASSWORD = "smoke-test-password-1"  # noqa: S105  # synthetic accounts on a throwaway install only
 ROLES = (("alice", "admin"), ("bob", "analyst"), ("carol", "auditor"))
@@ -66,6 +67,11 @@ REDIRECTS: tuple[tuple[str, str, dict[str, str]], ...] = (
     ("/settings", "/sources", {}),
     ("/investigate/ask", "/ask-ai", {"auditor": "/investigate/logs"}),
     ("/overview", "/health", {}),
+    # Agents merged into AI usage (ADR-0054).
+    ("/agents", "/ai", {}),
+    ("/agents/mcp", "/ai/inventory", {}),
+    ("/agents/accounts", "/ai/inventory", {}),
+    ("/ai/services", "/ai", {}),
     ("/no-such-page", "/no-such-page", {}),
 )
 NOT_FOUND = "Page not found"
@@ -288,11 +294,16 @@ def parallel(base: str, extra: list[str]) -> list[str]:
         for _, role in ROLES
     ]  # fmt: skip
     problems: list[str] = []
-    for kid, (_, role) in zip(kids, ROLES, strict=True):
-        out, _ = kid.communicate()
-        problems += [x[5:] for x in out.splitlines() if x.startswith("FAIL ")]
-        if kid.returncode != 0:
-            problems.append(f"{role}: the browser run stopped: {out.strip()[-300:]}")
+    try:
+        for kid, (_, role) in zip(kids, ROLES, strict=True):
+            out, _ = kid.communicate()
+            problems += [x[5:] for x in out.splitlines() if x.startswith("FAIL ")]
+            if kid.returncode != 0:
+                problems.append(f"{role}: the browser run stopped: {out.strip()[-300:]}")
+    finally:  # a stopped run: each child closes its own browser (runend)
+        for kid in kids:
+            if kid.poll() is None:
+                kid.terminate()
     return problems
 
 
@@ -308,6 +319,7 @@ def main() -> int:
     ap.add_argument("--ask-only", action="store_true", help="with --lake: only the Ask step")
     ap.add_argument("--python", default=str(ROOT / "backend" / ".venv" / "bin" / "python"))
     args = ap.parse_args()
+    runend.exit_on_term()  # a stopped run stops its server and browsers too
     tmp = Path(tempfile.mkdtemp(prefix="smoke-"))
     proc = model = proxy = None
     try:

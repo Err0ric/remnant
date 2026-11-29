@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { KpiTile } from "@/components/KpiTile";
 import { api, type PageWindow } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { compareLine, NOT_COMPARED } from "./History";
+import { previousPhrase } from "./pageWindow";
 import { kpiKeys, type DashboardShape } from "./shape";
 
 const num = (n: number) => n.toLocaleString();
@@ -121,6 +123,11 @@ export function KpiStrip({
       if (!identity.data) return waiting(key, identity);
       const id = identity.data.identity;
       if (!id) return missing(key, ABOUT[key] ?? "");
+      // Not compared: the Identity section's own words (`compareLine`).
+      const uncompared = () => ({
+        text: NOT_COMPARED,
+        title: compareLine(false, id.history.starts, previousPhrase(window)),
+      });
       if (key === "failed")
         return (
           <KpiTile
@@ -129,6 +136,7 @@ export function KpiStrip({
             value={num(id.failed.value)}
             tone={id.failed.value ? "text" : "muted"}
             change={id.failed.before === null ? null : id.failed.value - id.failed.before}
+            uncompared={id.failed.before === null ? uncompared() : undefined}
             page="m365"
             tab="sign-ins"
             opens="Microsoft 365 sign-ins"
@@ -142,6 +150,7 @@ export function KpiStrip({
           value={num(id.outside.value)}
           tone={id.outside.value ? "text" : "muted"}
           change={id.outside.before === null ? null : id.outside.value - id.outside.before}
+          uncompared={id.outside.before === null ? uncompared() : undefined}
           page="m365"
           tab="sign-ins"
           opens="Microsoft 365 sign-ins"

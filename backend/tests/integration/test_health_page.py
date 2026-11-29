@@ -9,9 +9,11 @@ from typing import Any
 import pytest
 
 from app.core.errors import ParamInvalidError
+from app.ingest.writer import LakeWriter
 from app.search.health import DeviceWatch, evaluate, normalize
 from tests.integration.test_alert_targets import Receiver
 from tests.integration.test_schedules import make_lab
+from tests.templates.test_pan_url_host import line, parse
 
 T = datetime(2026, 10, 9, 20, 44, tzinfo=UTC)
 
@@ -61,6 +63,23 @@ def test_devices_are_seen_in_events_by_host_or_address(lab: dict[str, Any]) -> N
     ana = {d["name"]: d for d in checks(lab["ana"])["devices"]}
     assert ana["Bastion"]["state"] == "healthy" and ana["DC"]["state"] == "unknown"
     assert ana["Bastion"]["target_ids"] == []
+
+
+def test_a_website_does_not_stand_in_for_a_device_of_the_same_short_name(
+    lab: dict[str, Any],
+) -> None:
+    """A destination host is what another machine asked for. Its full name matches a
+    watched device (ADR-0019 row 4); its first label does not, or a silent device listed
+    as `mail` would look alive while anyone opens mail.example.com."""
+    row = parse(line("url", "mail.example.com/inbox"))
+    assert row["dst_endpoint_hostname"] == "mail.example.com"
+    LakeWriter(lab["app"].state.engine._lake).write([row])
+    assert add(lab, name="Mail server", match="mail").status_code == 201
+    assert add(lab, name="Mail site", match="mail.example.com").status_code == 201
+    assert add(lab, name="Firewall", match="pa-fw01").status_code == 201
+    got = {d["name"]: d for d in checks(lab["admin"])["devices"]}
+    assert got["Mail server"]["state"] == "unknown", got["Mail server"]
+    assert got["Mail site"]["state"] == "healthy" and got["Firewall"]["state"] == "healthy"
 
 
 def test_changes_are_admin_only_validated_and_audited(lab: dict[str, Any]) -> None:

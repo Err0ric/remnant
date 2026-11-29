@@ -5,6 +5,7 @@ sets the field to None and reports an error code; it never raises on log content
 regex_extract or map with `optional: true` that does not match changes nothing and is no
 error. For to_int and timestamp, "-" and "" mean "no value" and become None without an
 error. `pick` copies the field named by this field's value (Inbound -> the remote address).
+`count` gives the number of items in a list (the resources a Copilot interaction read).
 """
 
 import re
@@ -92,6 +93,15 @@ class TransformRunner:
                 if found is not None:
                     fields[str(t.args["into"])] = found
                 continue  # no matching entry is no error: the list holds other names
+            if t.op == "count":
+                if isinstance(value, list):
+                    fields[str(t.args["into"])] = len(value)
+                continue  # not a list is no error: the record has no such list
+            if t.op == "collect":
+                found = _collect(value, str(t.args["key"]))
+                if found:
+                    fields[str(t.args["into"])] = found
+                continue  # no list or no values is no error: the target stays empty
             if t.op == "pick":
                 ref = t.args["from"].get(str(value)) if not isinstance(value, dict | list) else None
                 picked = get_path(fields, ref) if ref is not None else MISSING
@@ -127,6 +137,23 @@ def _find(value: Any, a: dict[str, Any]) -> Any:
             out = item.get(a["value"])
             return out if isinstance(out, str | int | float | bool) else None
     return None
+
+
+def _collect(value: Any, key: str) -> str | None:
+    """Each object's `key` in a list, distinct and sorted, joined with commas: text values
+    only, none holding a comma, at most 200 objects read."""
+    if not isinstance(value, list):
+        return None
+    got = {
+        str(item[key])
+        for item in value[:200]
+        if isinstance(item, dict)
+        and isinstance(item.get(key), str | int)
+        and not isinstance(item.get(key), bool)
+        and "," not in str(item[key])
+        and str(item[key]).strip()
+    }
+    return ",".join(sorted(got)) or None
 
 
 def _prepare(t: Transform) -> regex.Pattern[str] | None:

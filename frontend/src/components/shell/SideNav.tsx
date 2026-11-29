@@ -2,12 +2,12 @@ import { useEffect, useId, type FocusEvent, type MouseEvent } from "react";
 import {
   Activity,
   Bell,
+  Building2,
   Cpu,
   LayoutGrid,
   MessageCircleQuestion,
   Search,
   Settings,
-  SquareTerminal,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -65,8 +65,8 @@ const ICONS: Record<string, LucideIcon> = {
   logs: Search,
   ask: MessageCircleQuestion,
   people: Users,
+  m365: Building2,
   ai: Cpu,
-  agents: SquareTerminal,
   health: Activity,
 };
 

@@ -5,7 +5,7 @@
     python3 scripts/screenshots/capture.py [--url http://127.0.0.1:8090] [--out docs/images]
 
 Captures Dashboard, Logs (a Simple search with one row open), Ask AI (question, SQL, rows,
-and a summary citing events), the Microsoft 365 admin view of Logs, AI usage, Agents >
+and a summary citing events), the Microsoft 365 Admin tab, AI usage, Agents >
 Sessions with the busiest session open, Health, and the command palette. Each is taken in
 dark as `<name>.png` and in light as `<name>-light.png`. Needs Python Playwright with
 Chromium. A shot that cannot find what it waits for, or shows a loading or error state,
@@ -42,6 +42,7 @@ SEARCH = 'sshd "failed password" src_ip:203.0.113.*'
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import devauth  # noqa: E402  # sibling script, standard library only
+import runend  # noqa: E402  # same
 from stand_in_model import QUESTION  # noqa: E402
 
 # The demo's administrator (made by scripts/demo/load.py through the setup link).
@@ -159,7 +160,7 @@ def ask(page: Page, url: str) -> None:
 
 
 def m365_admin(page: Page, url: str) -> None:
-    page.goto(url + "/investigate/views/admin")
+    page.goto(url + "/investigate/microsoft-365/admin")
     page.get_by_text("Admin changes", exact=True).wait_for(timeout=WAIT_MS)
 
 
@@ -169,7 +170,7 @@ def ai_usage(page: Page, url: str) -> None:
 
 
 def agents(page: Page, url: str, session: str) -> None:
-    page.goto(f"{url}/agents/sessions#session={session}")
+    page.goto(f"{url}/ai#open={session}")
     pane = page.get_by_role("region", name="Session detail")
     pane.wait_for(timeout=WAIT_MS)
     pane.get_by_label("This session in numbers").wait_for(timeout=WAIT_MS)
@@ -251,6 +252,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=ROOT / "docs" / "images")
     ap.add_argument("--only", action="append", help="take only this shot (repeatable): ask")
     args = ap.parse_args()
+    runend.exit_on_term()  # a stopped run closes its browser and stand-in model too
     url = args.url.rstrip("/")
     try:
         call(url, "GET", "/api/auth/state")

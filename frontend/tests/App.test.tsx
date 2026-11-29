@@ -67,12 +67,13 @@ describe("App shell", () => {
       );
     const rows = (name: string) => entries(within(nav).getByRole("region", { name }));
     expect(rows("Monitor")).toEqual(["Dashboard", "Alerts"]);
-    expect(rows("Investigate")).toEqual(["Logs", "Ask AI", "People & devices"]);
-    expect(rows("AI")).toEqual(["AI usage", "Agents"]);
+    expect(rows("Investigate")).toEqual(["Logs", "Ask AI", "People & devices", "Microsoft 365"]);
+    expect(rows("AI")).toEqual(["AI usage"]); // Agents merged in (ADR-0054)
     const pinned = within(nav).getByRole("list", { name: "Health and settings" });
     expect(entries(pinned)).toEqual(["Health", "Settings"]);
-    // At most 10 entries for an administrator; only the current page (Logs) lists its tabs.
-    expect(nav.querySelectorAll("[data-rail-entry]").length).toBeLessThanOrEqual(10);
+    // 9 entries for an administrator (ADR-0054 row 1: the slot Reports needs, D280); only
+    // the current page (Logs) lists its tabs.
+    expect(nav.querySelectorAll("[data-rail-entry]").length).toBe(9);
     expect(nav.querySelectorAll("ul ul")).toHaveLength(1);
     expect(within(nav).queryAllByRole("button")).toEqual([]);
     expect(
@@ -80,7 +81,10 @@ describe("App shell", () => {
         .getAllByRole("link")
         .map((a) => a.textContent),
     ).toEqual(["Search", "Saved searches", "Library"]);
-    expect(within(nav).queryByText("Microsoft 365")).toBeNull();
+    expect(within(nav).getByRole("link", { name: "Microsoft 365" })).toHaveAttribute(
+      "href",
+      "/investigate/microsoft-365",
+    );
     expect(within(nav).getByRole("link", { name: "Logs" })).toHaveAttribute(
       "href",
       "/investigate/logs",
@@ -129,7 +133,7 @@ describe("App shell", () => {
   });
 
   it("marks the page as the current section and its open tab, when a tab is open", async () => {
-    window.history.replaceState(null, "", "/agents/sessions");
+    window.history.replaceState(null, "", "/ai/inventory");
     mockApi("Codename");
     vi.resetModules();
     const { loadBranding } = await import("@/lib/branding");
@@ -142,16 +146,16 @@ describe("App shell", () => {
       />,
     );
     const nav = await screen.findByRole("navigation", { name: "Primary" });
-    expect(within(nav).getByRole("link", { name: "Agents" })).toHaveAttribute(
+    expect(within(nav).getByRole("link", { name: "AI usage" })).toHaveAttribute(
       "aria-current",
       "true",
     );
-    expect(within(nav).getByRole("link", { name: "Sessions" })).toHaveAttribute(
+    expect(within(nav).getByRole("link", { name: "Inventory" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    const tabs = await screen.findByRole("navigation", { name: "Agents tabs" });
-    expect(within(tabs).getByRole("link", { name: /^Sessions/ })).toHaveAttribute(
+    const tabs = await screen.findByRole("navigation", { name: "AI usage tabs" });
+    expect(within(tabs).getByRole("link", { name: /^Inventory/ })).toHaveAttribute(
       "aria-current",
       "page",
     );
@@ -327,6 +331,23 @@ describe("Empty results", () => {
 });
 
 describe("Results table controls", () => {
+  it("says the count once, in the header, and offers Columns only with columns", async () => {
+    await renderApp();
+    const card = await screen.findByRole("region", { name: "Results" });
+    await screen.findByText("Failed password for invalid user oracle");
+    const rows = card.querySelectorAll('[role="row"][aria-level="1"]').length;
+    // DESIGN 6.0 Counts: the header's "N items", never "N rows" again under the rows.
+    expect(within(card).getByText(new RegExp(`^${rows} items?`))).toBeVisible();
+    expect(within(card).queryByText(/^\d[\d,]* rows?\b/)).toBeNull();
+    expect(within(card).getByRole("button", { name: "Columns" })).toBeEnabled();
+    // The source count says what it counts: the sources read, not those with matches.
+    const read = within(card).getByText(/^· \d+ sources? read$/);
+    expect(read).toHaveAttribute(
+      "title",
+      expect.stringContaining("Fields > Source lists those with matching events"),
+    );
+  });
+
   it("sorts the shown rows by a header, then hides a column, then goes compact", async () => {
     await renderApp();
     const table = await screen.findByRole("treegrid", { name: "Search results" });

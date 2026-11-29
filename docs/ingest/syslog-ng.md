@@ -2,7 +2,7 @@
 
 syslog-ng receives syslog from your devices and writes files; Remnant tails the folder. Any Linux machine with syslog-ng, including the Remnant VM itself, can be the collector.
 
-**Tested** 2026-10-10 with syslog-ng 4.3.1 on Ubuntu 24.04: UDP and TCP, RFC 3164 and RFC 5424 senders, a hostile program name, folder tailed by Remnant, live lines visible within seconds.
+**Tested** 2026-10-10 with syslog-ng 4.3.1 on Ubuntu 24.04: UDP and TCP, RFC 3164 and RFC 5424 senders, a hostile program name, folder tailed by Remnant, live lines visible within seconds. Run again 2026-11-26 in a container with every starter template's sample lines: see [Getting more data in](../sources/README.md).
 
 ## 1. Install
 
@@ -17,8 +17,6 @@ On Debian and Ubuntu this replaces rsyslog. Use one or the other.
 Create `/etc/syslog-ng/conf.d/remnant.conf`:
 
 ```
-@include "scl.conf"
-
 # Accepts both RFC 3164 and RFC 5424 senders on UDP and TCP 514.
 source s_remnant_net {
   default-network-drivers(udp-port(514) tcp-port(514) rfc5424-tcp-port(601));
@@ -45,6 +43,7 @@ Why these choices (each was found or confirmed in testing):
 
 | Choice | Reason |
 |---|---|
+| No `@include "scl.conf"` line | Ubuntu's `/etc/syslog-ng/syslog-ng.conf` already includes it, and a second include stops syslog-ng from starting ("duplicate template"). If your main file lacks the line, add it there |
 | `default-network-drivers()` | A plain `network()` source assumes RFC 3164. Modern senders using RFC 5424 were mangled in testing: the program name became `1`. This driver detects both formats |
 | `${ISODATE}` in an RFC 5424 template | Adds the year and time zone that RFC 3164 devices leave out |
 | `${SOURCEIP}` for the folder | The address that actually sent the packet, not a hostname the sender can claim |

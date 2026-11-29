@@ -70,7 +70,7 @@ CHILD = textwrap.dedent(
     write_dns(tmp / "lake", per_day=50_000, days=2, end=datetime.now(UTC))
     c = _app(tmp, tmp / "lake", memory_mb=16, spill=True)
     start = (datetime.now(UTC) - timedelta(days=2)).isoformat()
-    res = c.get("/api/ai/usage", params={"start": start})
+    res = c.get("/api/ai/activity", params={"start": start})
     print("DONE", res.status_code, flush=True)
     """
 )

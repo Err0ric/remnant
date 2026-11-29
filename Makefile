@@ -10,6 +10,7 @@ backend-ci:
 
 frontend-ci:
 	python3 scripts/check-contrast.py
+	node --test "extension/tests/*.test.mjs"
 	cd frontend && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test && pnpm build
 
 dev-backend:

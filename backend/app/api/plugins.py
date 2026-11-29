@@ -16,6 +16,7 @@ from app.ai.claude_plugin import SCRIPT_SHA256
 from app.ai.claude_plugin import VERSION as PLUGIN_VERSION
 from app.ai.sessions import _ONE_COPY, _a
 from app.api.access import AdminUser, client_ip
+from app.api.browser import PATH as BROWSER_PATH
 from app.auth.service import AuthService
 from app.auth.tls import resolve_tls
 from app.core import clock
@@ -110,7 +111,7 @@ class MadeToken(TokenOut):
 LABELS = {"windows": "Claude Code for Windows", "posix": "Claude Code for macOS and Linux"}
 
 
-def _out(t: Token) -> TokenOut:
+def token_out(t: Token) -> TokenOut:
     out = {k: getattr(t, k) for k in TokenOut.model_fields if k != "machines"}
     machines = [MachineOut(host=m.host, last_seen=m.last_seen) for m in t.machines]
     return TokenOut(**out, machines=machines)
@@ -121,6 +122,9 @@ async def plugins(request: Request, _: AdminUser) -> PluginsOut:
     """Each plugin variant with its version, script hash, and the last 24 hours it sent;
     the OTLP sources; and every named token with the devices that used it."""
     srcs = [s for s in request.app.state.sources.list() if s.kind == "otlp"]
+    # Only OTLP sources' tokens, and unknown tokens the OTLP receiver refused: browser
+    # extension tokens are on Settings > Browser extension (ADR-0056 row 2).
+    otlp = {s.source_id for s in srcs}
     tokens: OtlpTokens = request.app.state.otlp_tokens
     engine: QueryEngine = request.app.state.engine
     now = clock.now()
@@ -150,7 +154,7 @@ async def plugins(request: Request, _: AdminUser) -> PluginsOut:
         sources=[
             {"source_id": s.source_id, "keep_content": bool(s.otlp_keep_content)} for s in srcs
         ],
-        tokens=[_out(t) for t in await run_in_threadpool(tokens.list)],
+        tokens=[token_out(t) for t in await run_in_threadpool(tokens.list) if t.source_id in otlp],
         public_url=request.app.state.public_url,
         certificate=certificate(request),
         unknown_tokens=[
@@ -217,14 +221,22 @@ def cert_names(pem: bytes) -> list[str]:
     return sorted(set(names))
 
 
+@router.get("/sources/{source_id}/otlp-tokens")
+async def list_tokens(source_id: str, request: Request, _: AdminUser) -> list[TokenOut]:
+    """One OTLP or browser source's named tokens, newest first, with their devices."""
+    tokens: OtlpTokens = request.app.state.otlp_tokens
+    return [token_out(t) for t in await run_in_threadpool(tokens.list, source_id)]
+
+
 @router.post("/sources/{source_id}/otlp-tokens")
 async def new_token(source_id: str, body: NewToken, request: Request, user: AdminUser) -> MadeToken:
-    """A named token for one deployment. Shown once (for a collector config); a plugin
-    download carries it without showing it. Audited source.otlp_token (never the token)."""
+    """A named token for one deployment (OTLP) or device (browser). Shown once (for a
+    collector config); a plugin download carries it without showing it. Audited
+    source.otlp_token (never the token)."""
     tokens: OtlpTokens = request.app.state.otlp_tokens
     made, plain = await run_in_threadpool(tokens.create, source_id, body.name, user.user_id)
     await _audit(request, "source.otlp_token", user.user_id, made, "create")
-    return MadeToken(**_out(made).model_dump(), token=plain)
+    return MadeToken(**token_out(made).model_dump(), token=plain)
 
 
 @router.delete("/sources/{source_id}/otlp-tokens/{token_id}")
@@ -235,7 +247,7 @@ async def revoke_token(
     tokens: OtlpTokens = request.app.state.otlp_tokens
     gone = await run_in_threadpool(tokens.revoke, token_id, source_id, user.user_id)
     await _audit(request, "source.otlp_token", user.user_id, gone, "revoke")
-    return _out(gone)
+    return token_out(gone)
 
 
 class TestRecordOut(BaseModel):
@@ -270,23 +282,26 @@ def test_payload(session_id: str, at: datetime) -> dict[str, Any]:
 async def send_test_record(
     source_id: str, token_id: str, request: Request, user: AdminUser
 ) -> TestRecordOut:
-    """Post one synthetic SessionStart with this deployment's token through the real
-    receiver (`POST /api/otlp/v1/logs`, in process) and report its HTTP result, so the
-    server side can be checked without a client. Audited source.otlp_token (never the
-    token)."""
+    """Post one synthetic record with this token through its own real receiver, in
+    process, and report its HTTP result, so the server side can be checked without a
+    client: a SessionStart to `POST /api/otlp/v1/logs`, or for a browser source one paste
+    of no characters at a reserved host, naming no one, to `POST /browser/v1/events`.
+    Audited source.otlp_token (never the token)."""
     tokens: OtlpTokens = request.app.state.otlp_tokens
     owner, plain = await run_in_threadpool(tokens.plain, token_id)
     if owner != source_id:
         raise NotFoundError("No such token, or it was revoked")
     now = clock.now()
     sid = f"server-test-{now.strftime('%Y%m%dT%H%M%SZ')}"
+    found = [s for s in request.app.state.sources.list() if s.source_id == source_id]
+    path, body = ("/api/otlp/v1/logs", test_payload(sid, now))
+    if found and found[0].kind == "browser":
+        record = {"kind": "paste", "time": now.isoformat(), "host": "server-test.invalid",
+                  "extension_version": "0", "count": 1, "total_chars": 0}  # fmt: skip
+        path, body = (BROWSER_PATH, {"records": [record]})
     transport = httpx.ASGITransport(app=request.app)
     async with httpx.AsyncClient(transport=transport, base_url=str(request.base_url)) as c:
-        res = await c.post(
-            "/api/otlp/v1/logs",
-            json=test_payload(sid, now),
-            headers={"Authorization": f"Bearer {plain}"},
-        )
+        res = await c.post(path, json=body, headers={"Authorization": f"Bearer {plain}"})
     ok = res.status_code == 200
     detail = "Accepted: the receiver took the record with this token." if ok else _reason(res)
     auth: AuthService = request.app.state.auth

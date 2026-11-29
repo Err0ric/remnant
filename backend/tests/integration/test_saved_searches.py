@@ -80,7 +80,7 @@ def lab(tmp_path: Path) -> dict[str, object]:
             headers=h,
         )
     ids = {}
-    for name, role in (("ana", "analyst"), ("bo", "analyst"), ("aud", "auditor")):
+    for name, role in (("ana", "analyst"), ("ivan", "analyst"), ("aud", "auditor")):
         res = admin.post("/api/users", json={"username": name, "role": role}, headers=h).json()
         ids[name] = res["user"]["user_id"]
         admin.post(
@@ -193,20 +193,21 @@ def test_undefined_placeholder_and_non_select_rejected_at_save(lab: dict[str, ob
 
 
 def test_private_searches_are_invisible_to_others(lab: dict[str, object]) -> None:
-    ana, bo = as_user(lab, "ana"), as_user(lab, "bo")
+    ana, ivan = as_user(lab, "ana"), as_user(lab, "ivan")
     ana.post("/api/searches", json=dict(FAILED, id="mine", visibility="private"))
-    assert [s["id"] for s in bo.get("/api/searches").json()] == []
-    assert bo.get("/api/searches/mine").status_code == 404
-    assert run(bo, "mine").status_code == 404  # type: ignore[union-attr]
+    assert [s["id"] for s in ivan.get("/api/searches").json()] == []
+    assert ivan.get("/api/searches/mine").status_code == 404
+    assert run(ivan, "mine").status_code == 404  # type: ignore[union-attr]
 
 
 def test_only_the_owner_edits_admins_may_delete(lab: dict[str, object]) -> None:
-    ana, bo = as_user(lab, "ana"), as_user(lab, "bo")
+    ana, ivan = as_user(lab, "ana"), as_user(lab, "ivan")
     ana.post("/api/searches", json=FAILED)
     assert (
-        bo.put("/api/searches/failed_by_user", json=dict(FAILED, name="hijack")).status_code == 403
+        ivan.put("/api/searches/failed_by_user", json=dict(FAILED, name="hijack")).status_code
+        == 403
     )
-    assert bo.delete("/api/searches/failed_by_user").status_code == 403
+    assert ivan.delete("/api/searches/failed_by_user").status_code == 403
     assert (
         ana.put("/api/searches/failed_by_user", json=dict(FAILED, name="Renamed")).status_code
         == 200
@@ -228,9 +229,9 @@ def test_auditor_runs_shared_searches_but_cannot_create(lab: dict[str, object]) 
 
 
 def test_duplicate_id_conflicts(lab: dict[str, object]) -> None:
-    ana, bo = as_user(lab, "ana"), as_user(lab, "bo")
+    ana, ivan = as_user(lab, "ana"), as_user(lab, "ivan")
     ana.post("/api/searches", json=dict(FAILED, visibility="private"))
-    assert bo.post("/api/searches", json=FAILED).status_code == 409
+    assert ivan.post("/api/searches", json=FAILED).status_code == 409
 
 
 def test_list_filters_by_tag(lab: dict[str, object]) -> None:
@@ -244,7 +245,7 @@ def test_list_filters_by_tag(lab: dict[str, object]) -> None:
 
 
 def test_yaml_export_import_round_trip(lab: dict[str, object]) -> None:
-    ana, bo = as_user(lab, "ana"), as_user(lab, "bo")
+    ana, ivan = as_user(lab, "ana"), as_user(lab, "ivan")
     ana.post("/api/searches", json=FAILED)
     exported = ana.get("/api/searches/failed_by_user/export")
     assert exported.headers["content-type"].startswith("application/yaml")
@@ -253,16 +254,16 @@ def test_yaml_export_import_round_trip(lab: dict[str, object]) -> None:
     assert doc["params"] == FAILED["params"]
 
     doc["id"] = "imported_copy"
-    res = bo.post(
+    res = ivan.post(
         "/api/searches/import",
         content=yaml.safe_dump(doc),
         headers={"Content-Type": "application/yaml"},
     )
     assert res.status_code == 201, res.text
-    copy = bo.get("/api/searches/imported_copy").json()
+    copy = ivan.get("/api/searches/imported_copy").json()
     assert copy["owner_id"] != doc["owner_id"]  # the importer owns it
     assert copy["visibility"] == "private"  # imports start private
-    assert run(bo, "imported_copy").json()["rows"] == [["alice", 4], ["bob", 2]]
+    assert run(ivan, "imported_copy").json()["rows"] == [["alice", 4], ["bob", 2]]
 
 
 @pytest.mark.parametrize(

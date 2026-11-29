@@ -6,6 +6,7 @@ import { navigate } from "@/lib/route";
 const WHAT: Record<string, string> = {
   "ai_watch.events": "the check for new AI use",
   "ai_watch.agents": "the agent change check",
+  "ai_watch.detections": "the detections",
   "ai_watch.review": "the hourly review",
   "page.ai_watch": "the refresh of these numbers",
 };

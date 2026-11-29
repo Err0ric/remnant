@@ -20,7 +20,7 @@ Use this for security devices that do not send logs to this server themselves bu
 
 1. **Health > Watched devices > Watch a device** (administrators).
 2. **Name**: what people should see, for example `Site A network sensor`.
-3. **IP address or host name**: matched in the source and destination address columns and the device, source, and destination host name columns. A short name like `sensor-a` also matches `sensor-a.corp.example`.
+3. **IP address or host name**: matched in the source and destination address columns and the device, source, and destination host name columns. A short name like `sensor-a` also matches `sensor-a.corp.example` where the device itself logs or connects (the device and source host name columns); a destination host name matches by its whole name only, so a website such as `mail.example.com` does not count for a device listed as `mail`.
 4. **Unhealthy after silent for**: 5 minutes to 24 hours. Pick something longer than the device's quietest normal gap.
 5. Optional alert targets: one alert when it goes silent, one when it is seen again.
 

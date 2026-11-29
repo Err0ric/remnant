@@ -10,10 +10,18 @@ import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.core.errors import ConfigError
 from app.core.net import parse_trusted
@@ -368,6 +376,17 @@ class EnrichmentConfig(_Strict):
     place_documentation_ranges: bool = False
 
 
+class BrowserConfig(_Strict):
+    # The browser extension's ids (ADR-0056 row 5): the receiver at /browser/v1/events
+    # answers CORS for `chrome-extension://<id>` of these only, and refuses any other
+    # Origin. Chrome and Edge ids are 32 letters a to p. Empty: no browser Origin allowed.
+    extension_ids: list[Annotated[str, StringConstraints(pattern=r"^[a-p]{32}$")]] = Field(
+        default_factory=list, max_length=10
+    )
+
+    _split_ids = field_validator("extension_ids", mode="before")(_split_commas)
+
+
 class AppConfig(_Strict):
     server: ServerConfig = Field(default_factory=ServerConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
@@ -385,6 +404,7 @@ class AppConfig(_Strict):
     sources: SourcesConfig = Field(default_factory=SourcesConfig)
     alerts: AlertsConfig = Field(default_factory=AlertsConfig)
     ask: AskConfig = Field(default_factory=AskConfig)
+    browser: BrowserConfig = Field(default_factory=BrowserConfig)
 
 
 def _env_overrides(environ: Mapping[str, str]) -> dict[str, Any]:

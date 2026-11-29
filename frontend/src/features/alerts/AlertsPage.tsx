@@ -611,7 +611,7 @@ function AlertDetail({ item, canClose, isAdmin, reasons }: DetailProps) {
     onSuccess: () => client.invalidateQueries({ queryKey: ["alerts"] }),
   });
   const guide = guideFor(item);
-  const sql = evidenceSql(item);
+  const sql = item.drill ?? evidenceSql(item);
   const changes = item.changes ?? [];
   // Opens the alert's own events in Logs, an hour either side of what fired. No number on
   // the button: `item.count` is people, runs, or times by kind, never a count of events.
@@ -1108,6 +1108,13 @@ function countText(item: AlertItem): string {
   const n = (item.count ?? 0).toLocaleString();
   if (item.rule === "blocked_calls")
     return `${n} blocked or failed ${item.count === 1 ? "call" : "calls"}`;
+  if (item.rule === "mcp_failures")
+    return `${n} failed or interrupted ${item.count === 1 ? "call" : "calls"}`;
+  if (item.rule === "session_tokens") return `${n} tokens without cache`;
+  if (item.rule === "paste_site")
+    return `${n} ${item.count === 1 ? "lookup or connection" : "lookups or connections"}`;
+  if (item.rule?.startsWith("copilot_"))
+    return `${n} Copilot ${item.count === 1 ? "interaction" : "interactions"}`;
   if (item.kind === "gap" || item.rule === "agent_change" || item.rule === "agent_busy")
     return `${n} ${item.count === 1 ? "time" : "times"} today`;
   if (item.kind !== "ai_watch") return `${n} ${item.count === 1 ? "row" : "rows"}`;

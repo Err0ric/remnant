@@ -2,7 +2,7 @@
 
 Remnant reads log files from folders. rsyslog receives syslog from your devices and writes those files. This guide turns any Linux machine with rsyslog (including the Remnant VM itself) into that collector.
 
-**Tested** 2026-10-10 with rsyslog 8.2312.0 on Ubuntu 24.04: UDP, TCP, and legacy RFC 3164 senders, folder tailed by Remnant, live lines visible within seconds.
+**Tested** 2026-10-10 with rsyslog 8.2312.0 on Ubuntu 24.04: UDP, TCP, and legacy RFC 3164 senders, folder tailed by Remnant, live lines visible within seconds. Run again 2026-11-26 in a container with every starter template's sample lines: see [Getting more data in](../sources/README.md) for what each source needs.
 
 ## 1. Receive and write one file per sender and program
 
@@ -30,6 +30,7 @@ Check and apply:
 
 ```bash
 sudo mkdir -p /var/log/remote
+sudo chown syslog:adm /var/log/remote   # Ubuntu: rsyslog runs as user syslog. Skip where it runs as root (Debian, RHEL)
 sudo rsyslogd -N1                 # config check, expect "End of config validation run"
 sudo systemctl restart rsyslog
 ```
@@ -54,7 +55,7 @@ On each Linux sender, `/etc/rsyslog.d/90-forward.conf`:
 
 Then `sudo systemctl restart rsyslog`. TCP with a queue survives collector restarts; use `protocol="udp"` only for devices that cannot do TCP.
 
-Network devices (firewalls, switches, access points, Proxmox): set the remote syslog server to `COLLECTOR_IP`, port 514.
+Network devices (firewalls, switches, access points, Proxmox): set the remote syslog server to `COLLECTOR_IP`, port 514. A Palo Alto firewall must send the IETF format through rsyslog: [Getting more data in](../sources/README.md#palo-alto-firewall).
 
 Quick test from any Linux box:
 
@@ -80,7 +81,7 @@ Remnant treats every line as untrusted input, but a flood of fake lines still co
    - Docker: set `LOGS_DIR=/var/log/remote` in `.env`. It is mounted read-only at `/logs`, and the container joins group `adm` (`LOGS_GID=4`) because rsyslog on Debian and Ubuntu writes files as `syslog:adm`, mode 0640. On other distributions check with `stat -c %g /var/log/remote/*/*.log` and set `LOGS_GID` to match.
    - Without Docker: set `APP__PATHS__ALLOWED_ROOTS=/var/log/remote` and add the service account to the group: `sudo usermod -aG adm <user>`.
 2. **Settings > Sources and connectors > Add source**: format **Syslog**, path `/logs` (Docker) or `/var/log/remote`, file pattern `**/*.log`.
-3. Status shows **Reading** within a few seconds; new lines are picked up as rsyslog writes them.
+3. Status shows **Flowing** within a few seconds; new lines are picked up as rsyslog writes them.
 
 ## 5. Rotation
 

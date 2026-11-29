@@ -97,7 +97,7 @@ def test_identity_drills_pass_the_guard_with_bounds_filled() -> None:
     from app.search.dashboard import FAILED_SIGNIN, changes_drill, outside_where
 
     fill = {"{from}": "2026-10-24T00:00:00+00:00", "{to}": "2026-10-30T11:37:00+00:00"}
-    sqls = [changes_drill(k) for k in ("inbox", "role", "ca")]
+    sqls = [changes_drill(), changes_drill("role grant"), changes_drill("conditional access")]
     sqls += [drill_sql(blocked=True), drill_sql(blocked=False)]
     sqls += [drill.events(FAILED_SIGNIN), drill.events(outside_where(["m365_signin"], ("us",)))]
     for sql in sqls:

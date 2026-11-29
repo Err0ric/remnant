@@ -1,6 +1,8 @@
 """D133: Dashboard sections load one part at a time and are kept 60 s per caller's sources
 and window; a cached answer is still audited, and is never served to another scope."""
 
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -40,7 +42,9 @@ def test_sections_by_part_cached_and_audited(tmp_path: Path) -> None:
     assert admin.status_code == 200
 
 
-def test_a_change_clears_kept_pages(tmp_path: Path) -> None:
+def test_a_change_clears_kept_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pin_now: Callable[[datetime], None]
+) -> None:
     """D135: AI Watch is kept 60 s, and any change made in the app clears it, so a review
     shows at once."""
     lab = make_lab(tmp_path)
@@ -53,8 +57,15 @@ def test_a_change_clears_kept_pages(tmp_path: Path) -> None:
     assert admin.put("/api/ai/watch", json=settings, headers=h).status_code == 200
     admin.get("/api/ai/watch/summary", params={"days": 7})
     assert audit(lab, "ai.view")[-1].get("cached", False) is False
-    # AI usage: the start is taken to the minute, so a reload is the same question.
+    # AI usage Activity: the start is taken to the minute, so a reload is the same question
+    # ("now" pinned, so the two requests cannot fall on two sides of a minute).
+    import app.api.ai as ai_api
+
+    pin_now(datetime.now(UTC))
+
+    real, calls = ai_api.ai_activity, []
+    monkeypatch.setattr(ai_api, "ai_activity", lambda *a: calls.append(a) or real(*a))
     start = "2026-10-01T10:00:12.345+00:00"
-    admin.get("/api/ai/usage", params={"start": start})
-    admin.get("/api/ai/usage", params={"start": "2026-10-01T10:00:40+00:00"})
-    assert audit(lab, "ai.view")[-1].get("cached", False) is True
+    admin.get("/api/ai/activity", params={"start": start})
+    admin.get("/api/ai/activity", params={"start": "2026-10-01T10:00:40+00:00"})
+    assert len(calls) == 1

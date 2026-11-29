@@ -1,16 +1,21 @@
-"""The merge queue's lock and heavy.sh (owner order, 2026-11-12): heavy jobs run only
-while no running queue holds the lock. Runs the shell scripts in a throwaway git
-repository; never the real queue (queue.sh stops at its first check here)."""
+"""The merge queue's lock and heavy.sh (owner orders, 2026-11-12 and 2026-11-27): heavy
+jobs run only while no running queue holds the lock, and one at a time. Runs the shell
+scripts in a throwaway git repository; never the real queue (queue.sh stops at its first
+check here)."""
 
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
 DEV = Path(__file__).resolve().parents[3] / "scripts" / "dev"
+# The development scripts are not in the published tree (.gitattributes), where this file is.
+pytestmark = pytest.mark.skipif(not DEV.is_dir(), reason="scripts/dev is not published")
 
 
 @pytest.fixture
@@ -25,7 +30,10 @@ def _clean() -> dict[str, str]:
     """The environment without a running queue's own variables: a queue that runs this suite
     exports REMNANT_QUEUE_COPY and REMNANT_QUEUE_LOCK_LIB, and a queue.sh under test that saw
     them would skip its own copy step and use the real queue's lock."""
-    return {k: v for k, v in os.environ.items() if not k.startswith("REMNANT_QUEUE_")}
+    return {
+        k: v for k, v in os.environ.items()
+        if not k.startswith("REMNANT_QUEUE_") and k != "REMNANT_HEAVY"  # this suite's own job
+    }  # fmt: skip
 
 
 def sh(repo: Path, script: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -36,10 +44,11 @@ def sh(repo: Path, script: str, **env: str) -> subprocess.CompletedProcess[str]:
     )  # fmt: skip
 
 
-def heavy(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def heavy(repo: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["sh", str(DEV / "heavy.sh"), *args], cwd=repo, capture_output=True, text=True
-    )
+        ["sh", str(DEV / "heavy.sh"), *args],
+        cwd=repo, capture_output=True, text=True, env={**_clean(), **env},
+    )  # fmt: skip
 
 
 def lock_path(repo: Path) -> Path:
@@ -100,6 +109,182 @@ def test_wait_runs_once_the_lock_is_gone(repo: Path) -> None:
         assert (waiting.returncode, out) == (0, "ran\n") and "Waiting for the merge queue" in err
     finally:
         holder.kill()
+
+
+def _job(repo: Path, *extra: str) -> tuple[subprocess.Popen[bytes], int, Path]:
+    """heavy.sh running a job that sleeps: its shell, the job's own pid, and the heavy lock."""
+    heavy_lock = lock_path(repo).with_name("remnant-heavy.lock")
+    pidfile = repo / f"job-{time.monotonic_ns()}"
+    shell = subprocess.Popen(
+        ["sh", str(DEV / "heavy.sh"), *extra, "sh", "-c", f'echo $$ > "{pidfile}"; exec sleep 30'],
+        cwd=repo, env=_clean(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )  # fmt: skip
+    for _ in range(200):  # until it holds the lock and the job runs
+        if (
+            pidfile.exists()
+            and pidfile.read_text().strip()
+            and "cmd=" in (heavy_lock.read_text() if heavy_lock.exists() else "")
+        ):
+            break
+        time.sleep(0.05)
+    return shell, int(pidfile.read_text()), heavy_lock
+
+
+def _end(*pids: int) -> None:
+    for pid in pids:
+        try:
+            os.kill(pid, 9)
+        except ProcessLookupError:
+            pass
+
+
+def test_a_second_heavy_job_is_refused_while_one_runs(repo: Path) -> None:
+    first, job, heavy_lock = _job(repo)
+    try:
+        assert f"pid={first.pid}\npr=heavy\n" in heavy_lock.read_text()
+        res = heavy(repo, "sh", "-c", "echo ran")
+        assert res.returncode == 75 and res.stdout == ""
+        assert res.stderr.startswith(f"Another heavy job is running (pid {first.pid} since 20")
+        assert ": sh -c echo $$ > " in res.stderr  # the running job's command, cut to a line
+        assert "). One heavy job runs at a time: sh -c echo ran" in res.stderr
+        # A job the holder starts itself is part of it.
+        inner = heavy(repo, "sh", "-c", "echo inner", REMNANT_HEAVY=str(first.pid))
+        assert (inner.returncode, inner.stdout) == (0, "inner\n")
+        # With --wait the second runs once the first job has ended.
+        waiting = subprocess.Popen(
+            ["sh", str(DEV / "heavy.sh"), "--wait", "sh", "-c", "echo ran"],
+            cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env={**_clean(), "REMNANT_HEAVY_POLL_S": "0.1"},
+        )  # fmt: skip
+        time.sleep(0.5)
+        assert waiting.poll() is None
+        os.kill(job, 15)  # the job is stopped: its shell ends with the job's code
+        assert first.wait(10) == 143
+        # Released: the waiter, polling every 0.1 s, may already hold the lock again.
+        try:
+            held = heavy_lock.read_text()
+        except FileNotFoundError:
+            held = ""
+        assert f"pid={first.pid}\n" not in held
+        out, err = waiting.communicate(timeout=10)
+        assert (waiting.returncode, out) == (0, "ran\n") and "Waiting for the heavy job" in err
+    finally:
+        _end(job, first.pid)
+
+
+def test_the_heavy_lock_is_removed_when_the_job_ends(repo: Path) -> None:
+    """Left behind, it would hold up every heavy job and the queue for a job that ended
+    (review of #757)."""
+    heavy_lock = lock_path(repo).with_name("remnant-heavy.lock")
+    seen = repo / "seen"
+    res = heavy(repo, "sh", "-c", f'cat "{heavy_lock}" > "{seen}"; exit 7')
+    assert res.returncode == 7  # the command's own exit code
+    assert "pr=heavy" in seen.read_text() and "cmd=sh -c cat" in seen.read_text()  # held meanwhile
+    assert not heavy_lock.exists()
+
+
+def test_a_stop_sent_to_the_shell_alone_waits_for_the_job(repo: Path) -> None:
+    """The lock belongs to the job while the job runs: a shell that died at once on a stop
+    would leave a running job without it."""
+    shell, job, heavy_lock = _job(repo)
+    try:
+        shell.terminate()
+        time.sleep(0.5)
+        assert shell.poll() is None and heavy(repo, "true").returncode == 75
+        os.kill(job, 15)
+        assert shell.wait(10) == 143
+        assert not heavy_lock.exists()
+    finally:
+        _end(job, shell.pid)
+
+
+def test_a_lock_left_by_a_killed_shell_is_stale(repo: Path) -> None:
+    shell, job, heavy_lock = _job(repo)
+    try:
+        shell.kill()  # no trap runs: the lock stays, naming a process that is gone
+        shell.wait()
+        assert heavy_lock.exists()
+        assert heavy(repo, "true").returncode == 0
+    finally:
+        _end(job, shell.pid)
+
+
+def test_a_lock_whose_number_now_belongs_to_another_process_is_stale(repo: Path) -> None:
+    """After a restart, or once process numbers wrap, the number a dead taker wrote can be a
+    running program's: the lock is live only while that process started when the taker did."""
+    other = subprocess.Popen(["sleep", "30"])
+    try:
+        for name in ("heavy", "queue"):
+            assert sh(repo, f"queue_lock_take 501 {other.pid}", REMNANT_LOCK=name).returncode == 0
+            assert sh(repo, "queue_lock_live", REMNANT_LOCK=name).returncode == 0
+            # A reader in another time zone or locale sees the taker's own lock as live too.
+            far = sh(
+                repo, "queue_lock_live", REMNANT_LOCK=name, TZ="Asia/Kolkata", LC_ALL="de_DE.UTF-8"
+            )
+            assert far.returncode == 0
+            f = lock_path(repo).with_name(f"remnant-{name}.lock")
+            lines = [x for x in f.read_text().splitlines() if not x.startswith("born=")]
+            f.write_text("\n".join([*lines, "born=Thu Jan 1 00:00:00 2026"]) + "\n")
+            assert sh(repo, "queue_lock_live", REMNANT_LOCK=name).returncode == 1
+        assert heavy(repo, "true").returncode == 0
+    finally:
+        other.kill()
+
+
+def test_the_command_keeps_its_input_signals_and_runs_outside_a_repository(
+    repo: Path, tmp_path: Path
+) -> None:
+    res = subprocess.run(
+        ["sh", str(DEV / "heavy.sh"), "cat"],
+        cwd=repo, input="from a pipe\n", capture_output=True, text=True, env=_clean(),
+    )  # fmt: skip
+    assert (res.returncode, res.stdout) == (0, "from a pipe\n")
+    # With no input at all it still runs, and Ctrl-C still reaches a Python job.
+    closed = subprocess.run(
+        ["sh", "-c", f'sh "{DEV}/heavy.sh" sh -c "echo ran; exit 7" <&-'],
+        cwd=repo, capture_output=True, text=True, env=_clean(),
+    )  # fmt: skip
+    assert (closed.returncode, closed.stdout) == (7, "ran\n"), closed.stderr
+    # Ctrl-C reaches a Python job as it would without heavy.sh: ignored only where this
+    # suite itself was started with it ignored (as a background job of a script).
+    probe = "import signal; print(signal.getsignal(signal.SIGINT) == signal.SIG_IGN)"
+    mine = signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+    assert heavy(repo, sys.executable, "-c", probe).stdout == f"{mine}\n"
+    outside = tmp_path / "no-repo"
+    outside.mkdir()
+    for args in (("sh", "-c", "echo ran"), ("--wait", "sh", "-c", "echo ran")):
+        res = subprocess.run(
+            ["sh", str(DEV / "heavy.sh"), *args],
+            cwd=outside, capture_output=True, text=True, timeout=20,
+            env={**_clean(), "GIT_CEILING_DIRECTORIES": str(tmp_path)},
+        )  # fmt: skip
+        assert (res.returncode, res.stdout) == (0, "ran\n"), res.stderr
+
+
+def test_a_heavy_job_gives_way_to_a_queue_and_keeps_no_lock(repo: Path) -> None:
+    """heavy.sh takes its own lock before it looks for a queue (so a queue starting at the
+    same moment sees it), and must let go of it again when a queue is there: a lock kept by
+    a job that never ran would hold up the queue that made it give way."""
+    assert sh(repo, f"queue_lock_take 501 {os.getpid()}").returncode == 0
+    res = heavy(repo, "true")
+    assert res.returncode == 75 and "The merge queue is running PR 501" in res.stderr
+    assert not lock_path(repo).with_name("remnant-heavy.lock").exists()
+    # The same while it waits: the queue, looking for a heavy job, finds none. The waiting
+    # job says it waits only after it let go, and then sleeps a whole poll: checked there,
+    # not at a fixed moment (each poll takes the lock again for an instant).
+    waiting = subprocess.Popen(
+        ["sh", str(DEV / "heavy.sh"), "--wait", "true"], cwd=repo, stderr=subprocess.PIPE,
+        text=True, start_new_session=True, env={**_clean(), "REMNANT_HEAVY_POLL_S": "60"},
+    )  # fmt: skip
+    assert waiting.stderr is not None
+    try:
+        assert "Waiting for the merge queue to finish" in waiting.stderr.readline()
+        assert waiting.poll() is None
+        assert sh(repo, "queue_lock_live", REMNANT_LOCK="heavy").returncode == 1
+    finally:
+        os.killpg(waiting.pid, signal.SIGKILL)  # the shell and its sleep
+        waiting.wait()
+        waiting.stderr.close()
 
 
 def test_take_and_release(repo: Path) -> None:
@@ -314,3 +499,66 @@ def test_a_lock_from_another_host_counts_as_live(repo: Path) -> None:
     assert res.returncode == 75 and "PR 501" in res.stderr
     refused = sh(repo, "queue_lock_take 502")
     assert refused.returncode == 1 and "PR 501" in refused.stdout
+
+
+def test_the_queue_waits_for_a_running_heavy_job(repo: Path, tmp_path: Path) -> None:
+    holder = subprocess.Popen(["sleep", "30"])
+    try:
+        assert sh(repo, f"queue_lock_take heavy {holder.pid}", REMNANT_LOCK="heavy").returncode == 0
+        check = repo / "scripts" / "dev" / "session-check.sh"
+        check.parent.mkdir(parents=True, exist_ok=True)
+        check.write_text("exit 1\n")  # the queue stops at its first check, after the wait
+        queue = subprocess.Popen(
+            ["bash", str(DEV / "queue.sh"), "some-branch", "777"],
+            cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            env={**_clean(), "TMPDIR": str(tmp_path), "REMNANT_HEAVY_POLL_S": "0.1"},
+        )  # fmt: skip
+        for _ in range(200):  # until it holds its own lock (a slow machine takes its time)
+            if lock_path(repo).exists() and "pr=777" in lock_path(repo).read_text():
+                break
+            time.sleep(0.05)
+        time.sleep(0.5)
+        assert queue.poll() is None  # holding its own lock, waiting for the heavy job
+        assert "pr=777" in lock_path(repo).read_text()
+        holder.kill()
+        holder.wait()
+        out, _ = queue.communicate(timeout=20)
+        assert f"waiting for the heavy job with pid {holder.pid} to finish" in out
+        assert "STOP at 777" in out
+    finally:
+        holder.kill()
+
+
+def test_the_queue_stops_when_a_heavy_lock_never_goes(repo: Path, tmp_path: Path) -> None:
+    holder = subprocess.Popen(["sleep", "30"])
+    try:
+        assert sh(repo, f"queue_lock_take heavy {holder.pid}", REMNANT_LOCK="heavy").returncode == 0
+        res = subprocess.run(
+            ["bash", str(DEV / "queue.sh"), "some-branch", "777"],
+            cwd=repo, capture_output=True, text=True, timeout=30,
+            env={**_clean(), "TMPDIR": str(tmp_path), "REMNANT_HEAVY_POLL_S": "0.2", "REMNANT_HEAVY_WAIT_S": "1"},
+        )  # fmt: skip
+        assert res.returncode == 1
+        assert (
+            "STOP at 777: a heavy job has held" in res.stdout and "remnant-heavy.lock" in res.stdout
+        )
+        assert not lock_path(repo).exists()  # and the queue's own lock is gone
+    finally:
+        holder.kill()
+
+
+def test_a_lock_from_another_machine_says_so_and_the_wait_has_an_end(repo: Path) -> None:
+    """Its processes cannot be seen from here, so it never reads as stale: the refusal names
+    the file to remove, and --wait gives up instead of waiting for ever."""
+    assert sh(repo, f"queue_lock_take heavy {dead_pid()}", REMNANT_LOCK="heavy").returncode == 0
+    f = lock_path(repo).with_name("remnant-heavy.lock")
+    f.write_text("".join(
+        "host=elsewhere\n" if x.startswith("host=") else x for x in f.read_text().splitlines(True)
+    ))  # fmt: skip
+    res = heavy(repo, "true")
+    assert (
+        res.returncode == 75
+        and f"taken on another machine; if no job runs there, remove {f}" in res.stderr
+    )
+    res = heavy(repo, "--wait", "true", REMNANT_HEAVY_POLL_S="0.2", REMNANT_HEAVY_WAIT_S="1")
+    assert res.returncode == 75 and "Gave up after 0 minutes of waiting" in res.stderr

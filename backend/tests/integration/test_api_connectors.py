@@ -138,6 +138,26 @@ def test_m365_records_route_to_their_templates_with_raw_unchanged(lab: dict[str,
     assert status["state"] == "reading" and status["warnings"] == []
 
 
+def test_copilot_interactions_are_stored_as_metadata_only(lab: dict[str, Any]) -> None:
+    """D284 (4): a Copilot record that carries text (a prompt, an answer, a snippet of what
+    it read) is stored without it; the metadata stays."""
+    seed_m365(lab["fake"])
+    _, co = lab["fake"].blobs["Audit.General"][0]
+    co[0]["CopilotEventData"]["Messages"] = [
+        {"Id": "m1", "isPrompt": True, "JailbreakDetected": True, "Text": "PROMPT TEXT x9"}
+    ]
+    co[0]["CopilotEventData"]["AccessedResources"] = [
+        {"Id": "r1", "Type": "File", "XPIADetected": True, "Snippet": "SNIPPET TEXT x9"}
+    ]
+    assert add(lab, m365_body()).status_code == 201
+    lab["app"].state.ingest.run_once()
+    raws = [r[0] for r in rows(lab, "SELECT raw FROM events WHERE message = 'CopilotInteraction'")]
+    assert len(raws) == 3 and not any("x9" in r for r in raws)
+    flagged = [json.loads(r)["CopilotEventData"] for r in raws if "Messages" in r]
+    assert flagged[0]["Messages"] == [{"Id": "m1", "isPrompt": True, "JailbreakDetected": True}]
+    assert flagged[0]["AccessedResources"] == [{"Id": "r1", "Type": "File", "XPIADetected": True}]
+
+
 def test_m365_polls_every_5_minutes_and_never_reads_a_record_twice(lab: dict[str, Any]) -> None:
     seed_m365(lab["fake"])
     add(lab, m365_body())

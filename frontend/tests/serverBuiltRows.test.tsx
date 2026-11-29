@@ -32,11 +32,11 @@ describe("rows the server builds", () => {
 
   it("Microsoft 365 Mail and Admin lists", async () => {
     for (const [path, name] of [
-      ["/investigate/views/mail", "name=mail"],
-      ["/investigate/views/admin", "name=admin"],
+      ["/investigate/microsoft-365/mail", "name=mail"],
+      ["/investigate/microsoft-365/admin", "name=admin"],
       // The old Apps tab's lists are at the foot of the Admin view.
-      ["/investigate/views/admin", "name=consents"],
-      ["/investigate/views/admin", "name=registrations"],
+      ["/investigate/microsoft-365/admin", "name=consents"],
+      ["/investigate/microsoft-365/admin", "name=registrations"],
     ] as const) {
       // A fresh page and a fresh record of calls for each row.
       cleanup();

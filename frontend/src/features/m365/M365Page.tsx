@@ -49,15 +49,15 @@ const hourFmt = (d: Date) => d.toLocaleTimeString("en-US", { hour: "numeric" });
 const dayFmt = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 const VIEW_LABEL: Record<string, string> = {
-  "sign-ins": "Microsoft 365 sign-ins",
-  mail: "Microsoft 365 mail",
-  admin: "Microsoft 365 admin",
+  "sign-ins": "Sign-ins",
+  mail: "Mail",
+  admin: "Admin",
 };
 
-/** The Microsoft 365 views of Logs (ADR-0052 section 3.3): Sign-ins, Mail, and Admin, each
- * a set of lists the server builds and runs on the caller's own sources (rule 13), so they
- * need no SQL access and show no editor. Microsoft 365 has no area of its own: its
- * numbers are in the Dashboard's Identity section and its apps in the AI usage Inventory.
+/** Microsoft 365 under Investigate (owner, 2026-11-18): Sign-ins, Mail, and Admin, each a
+ * set of lists the server builds and runs on the caller's own sources (rule 13), so they
+ * need no SQL access and show no editor. Its headline numbers are also in the Dashboard's
+ * Identity section, and its apps in the AI usage Inventory.
  * One time window for the three views, remembered in this browser; every number opens its
  * rows (ADR-0039). */
 export function M365Page() {
@@ -80,7 +80,7 @@ export function M365Page() {
   const view = VIEW_LABEL[tab] ?? VIEW_LABEL["sign-ins"];
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <PageHeader title="Logs" count={view} />
+      <PageHeader title="Microsoft 365" />
       <div className="flex flex-col gap-4 p-5">
         <div className="flex flex-wrap items-center gap-3">
           <div role="group" aria-label="Time window" className="flex rounded border border-border">
@@ -128,7 +128,7 @@ export function M365Page() {
         ) : (
           <DrillScope
             bounds={m}
-            area={`Logs > ${view}`}
+            area={`Microsoft 365 > ${view}`}
             history={m.history}
             before={previousPhrase(win)}
           >
@@ -266,16 +266,22 @@ function Overview({ m }: { m: M365Overview }) {
       kpi={m.admin_changes}
       about={COUNTED.adminChanges}
       noun="changes"
-      context="Role grants and Conditional Access edits"
+      context="Roles, policies, apps, domains, and mail"
+    />,
+    <Kpi
+      key="m"
+      label="Mail security changes"
+      kpi={m.mail_security}
+      about={COUNTED.mailSecurity}
+      noun="changes"
+      context="Mail flow and filters; also in Admin changes"
     />,
   ];
   return (
     <>
       <NeedsAttention items={attention} />
       <Box label="Summary">
-        <div className="grid grid-cols-2 gap-px bg-border lg:grid-cols-4 min-[1400px]:grid-cols-7 [&>*:last-child]:col-span-2 min-[1400px]:[&>*:last-child]:col-span-1">
-          {kpis}
-        </div>
+        <div className="grid grid-cols-2 gap-px bg-border lg:grid-cols-4">{kpis}</div>
         <ul
           aria-label="Counts"
           className="flex flex-wrap gap-x-6 gap-y-1 border-t border-border px-3 py-2 text-sm"
@@ -324,7 +330,7 @@ function Overview({ m }: { m: M365Overview }) {
               title="Failure reasons"
               columns={["Reason", "Failed"]}
               rows={m.reasons}
-              cells={(r) => [<RowLink key="r" row={r} />, r.count.toLocaleString()]}
+              cells={(r) => [<RowLink key="r" row={r} wrap />, r.count.toLocaleString()]}
               empty="No failed sign-ins in this window."
             />
           </div>
@@ -371,9 +377,11 @@ interface RowLinkProps {
   row: M365Overview["reasons"][number];
   /** A long name is cut in the middle, the whole one in the title (D257). */
   cut?: boolean;
+  /** A sentence (a failure reason) wraps to two lines before it is cut. */
+  wrap?: boolean;
 }
 
-function RowLink({ row, cut = false }: RowLinkProps) {
+function RowLink({ row, cut = false, wrap = false }: RowLinkProps) {
   const drill = useDrill();
   const open = drill(row.drill, row.label);
   const text = cut ? <Truncate value={row.label} kind="name" inLink={!!open} /> : row.label;
@@ -382,9 +390,14 @@ function RowLink({ row, cut = false }: RowLinkProps) {
       type="button"
       data-drill=""
       onClick={open}
-      title={`${cut ? `${row.label}\n` : ""}Open ${row.count.toLocaleString()} events in Logs`}
+      // The whole value first: a reason or country cut at the card's edge reads on hover.
+      title={`${row.label}\nOpen ${row.count.toLocaleString()} events in Logs`}
       aria-label={cut ? row.label : undefined}
-      className={cn(DRILL, "max-w-full truncate text-left")}
+      className={cn(
+        DRILL,
+        "max-w-full text-left",
+        wrap ? "line-clamp-2 whitespace-normal [overflow-wrap:anywhere]" : "truncate",
+      )}
     >
       {text}
     </button>
@@ -393,27 +406,49 @@ function RowLink({ row, cut = false }: RowLinkProps) {
   );
 }
 
-/** Succeeded, failed, interrupted, expired, and other (D158; failures in warn, the rest
- * muted, never red): one bar of the window's split, then each failure class over time. */
+/** One color per sign-in class, for the bar, both legends, and the chart's lines (D158;
+ * failures in warn, never red, D123). Interrupted is a state, so a neutral token, never a
+ * series color (DESIGN 2) nor Succeeded's accent; the class chart draws no window before,
+ * so its muted gray is free there. */
+const CLASS_COLOR = {
+  Succeeded: "accent",
+  Failed: "warn",
+  Interrupted: "text-muted",
+  Expired: "series-neutral",
+  Other: "text-secondary",
+} as const;
+
+/** Succeeded, failed, interrupted, expired, and other: one bar of the window's split,
+ * then each failure class over time. */
 function Outcome({ m }: { m: M365Overview }) {
   const drill = useDrill();
   const o = m.outcome;
   if (!o) return null;
   const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
   const parts = [
-    { label: "Succeeded", n: sum(o.succeeded), color: "accent", sql: o.drill_succeeded },
-    { label: "Failed", n: sum(o.failed), color: "warn", sql: o.drill_failed },
-    { label: "Interrupted", n: sum(o.interrupted), color: "text-muted", sql: o.drill_interrupted },
+    {
+      label: "Succeeded",
+      n: sum(o.succeeded),
+      color: CLASS_COLOR.Succeeded,
+      sql: o.drill_succeeded,
+    },
+    { label: "Failed", n: sum(o.failed), color: CLASS_COLOR.Failed, sql: o.drill_failed },
+    {
+      label: "Interrupted",
+      n: sum(o.interrupted),
+      color: CLASS_COLOR.Interrupted,
+      sql: o.drill_interrupted,
+    },
     {
       label: "Expired",
       n: sum(o.expired ?? []),
-      color: "series-neutral",
+      color: CLASS_COLOR.Expired,
       sql: o.drill_expired ?? o.drill_failed,
     },
     {
       label: "Other",
       n: sum(o.other ?? []),
-      color: "text-secondary",
+      color: CLASS_COLOR.Other,
       sql: o.drill_other ?? o.drill_failed,
     },
   ];
@@ -470,11 +505,15 @@ function Outcome({ m }: { m: M365Overview }) {
           partial="so far"
           stacked
           series={[
-            { key: "o", label: "Other", values: o.other ?? [], color: "text-secondary" },
-            { key: "e", label: "Expired", values: o.expired ?? [], color: "series-neutral" },
-            // Not the muted gray: that is the dashed line of the window before.
-            { key: "i", label: "Interrupted", values: o.interrupted, color: "accent-text" },
-            { key: "f", label: "Failed", values: o.failed, color: "warn" },
+            { key: "o", label: "Other", values: o.other ?? [], color: CLASS_COLOR.Other },
+            { key: "e", label: "Expired", values: o.expired ?? [], color: CLASS_COLOR.Expired },
+            {
+              key: "i",
+              label: "Interrupted",
+              values: o.interrupted,
+              color: CLASS_COLOR.Interrupted,
+            },
+            { key: "f", label: "Failed", values: o.failed, color: CLASS_COLOR.Failed },
           ]}
           pointLabel={name}
           details={(i) =>
@@ -491,12 +530,10 @@ function Outcome({ m }: { m: M365Overview }) {
           ).toLocaleString()} expired, ${sum(o.other ?? []).toLocaleString()} other`}
           legend={
             <TrendLegend
-              items={[
-                { label: "Failed", color: "warn" },
-                { label: "Interrupted", color: "text-muted" },
-                { label: "Expired", color: "series-neutral" },
-                { label: "Other", color: "text-secondary" },
-              ]}
+              items={(["Failed", "Interrupted", "Expired", "Other"] as const).map((label) => ({
+                label,
+                color: CLASS_COLOR[label],
+              }))}
             />
           }
           onOpen={(i) =>

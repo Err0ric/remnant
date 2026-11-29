@@ -142,7 +142,7 @@ def test_only_offered_days_on_push_sources_and_never_the_built_in(lab: dict[str,
     _add(lab, "otel_collector", sender="collector")
     assert _patch(lab, "otel_collector", 5).status_code == 422  # not one of 1, 3, 7, 14, 30
     file_source = _patch(lab, "lin_auth", 7)
-    assert file_source.status_code == 400 and "OTLP and syslog" in file_source.text
+    assert file_source.status_code == 400 and "browser extension sources" in file_source.text
     assert _patch(lab, "nope", 7).status_code == 404
     lab["app"].state.server_events.ensure_source()
     assert _patch(lab, "server_events", 7).status_code == 400

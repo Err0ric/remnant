@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
@@ -24,6 +24,7 @@ from app.core.errors import NotFoundError, ParamInvalidError
 from app.core.ids import AUTO_PARSER
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.search.ask_drill import DrillError, drill_sql
+from app.search.identity import identity_values
 from app.search.library import Library
 from app.search.params import bind, compile_sql
 
@@ -109,10 +110,14 @@ def section(
     templates: set[str] | None,
     end: datetime,
     services: Sequence[Any] = (),
+    identities: Callable[[str], dict[str, Any]] | None = None,
 ) -> Section:
     """One section on the caller's scope. `templates` are those the caller's sources are
     set to (None: any), so a section whose query needs others runs nothing. `services`
-    are the live AI catalog's entries, for the AI section."""
+    are the live AI catalog's entries, for the AI section. `identities` gives the
+    Identities values a query's `{{person:...}}` needs for the caller (`identity_values`):
+    the AI section counts people by person. Without it (Ask's brief, which shows only the
+    section's count) nothing is bound and every name is its own person."""
     ip = address(ip)
     ref = SECTIONS[name]
     keys: list[str] = []
@@ -130,6 +135,7 @@ def section(
     if requires and templates is not None and not templates & set(requires):
         out.state, out.needs = "no_source", requires
         return out
+    params |= identities(sql) if identities else identity_values(sql, None)
 
     def run(text: str, cap: int | None, label: str) -> Any:
         return engine.run(

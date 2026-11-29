@@ -15,6 +15,8 @@ from app.engine.duckdb import QueryEngine, QueryScope
 from app.llm.ask_router import Route, route
 from app.llm.gate import LLMGate
 from app.search.ask_route import (
+    COLUMNS,
+    FILLS,
     Candidate,
     Entity,
     Plan,
@@ -24,6 +26,7 @@ from app.search.ask_route import (
     parse_time,
     plan,
     rank,
+    taken,
 )
 from app.search.identity import IdentityMap
 from app.search.library import Library
@@ -96,11 +99,12 @@ def route_question(
     candidates = rank(question, library, seen)
     sure = confident(question, candidates, entities)
     if sure is not None:
-        p = _plan(engine, sure, {}, entities, span, scope, now, ident)
+        c, read = sure
+        p = _plan(engine, c, dict(read), entities, span, scope, now, ident)
         if not p.unused:  # otherwise the router decides, exactly as before
             return Routed(
                 kind="data", by="forced" if forced == "data" else "library", span=span,
-                entities=entities, candidates=candidates, candidate=sure, plan=p,
+                entities=entities, candidates=candidates, candidate=c, plan=p,
                 via="library", route_ms=_ms(started),
             )  # fmt: skip
     r: Route = route(gate, actor_id, provider_id, question, candidates, entities, span)
@@ -152,4 +156,30 @@ def _plan(
     if uses_identities(q.sql):  # a zero-row describe: the columns need no links (T70, D219)
         values |= IdentityMap().sql_values()
     columns = output_columns(engine, q.sql, when, values)
-    return plan(q, columns, entities, params, ident)
+    # A person or address parameter with an empty default narrows by its own match (a
+    # substring for a person); where the output has that entity's column, the exact
+    # identity filter below does it instead, so linked accounts are kept (ADR-0057).
+    # Only for a value the question named, so an exact filter takes its place; a value the
+    # model read from a name code did not know keeps narrowing as before.
+    lower = {c.lower() for c in columns}
+    for p in q.params:
+        kind = FILLS.get(p.name)
+        if (
+            kind
+            and p.default == ""
+            and any(n in lower for n in COLUMNS[kind])
+            and taken_by(entities, kind, params.get(p.name))
+        ):
+            params[p.name] = ""
+    out = plan(q, columns, entities, params, ident)
+    # Every named entity is still an exact filter where the output has its column; one the
+    # output cannot filter on is fine only when a parameter of its kind took it (ADR-0057).
+    out.unused = [e for e in out.unused if not taken(e, q, chosen)]
+    return out
+
+
+def taken_by(entities: list[Entity], kind: str, value: object) -> bool:
+    """The question named this value as an entity of this kind."""
+    return bool(value) and any(
+        e.kind == kind and e.value.lower() == str(value).lower() for e in entities
+    )

@@ -43,7 +43,7 @@ def test_search_exports_facets_and_ask_never_use_a_kept_instance(tmp_path: Path)
     assert res.status_code == 200, res.text
     assert taken == []
     # A page section, the control: it does take one.
-    assert admin.get("/api/ai/usage").status_code == 200
+    assert admin.get("/api/ai/activity").status_code == 200
     assert taken
 
 

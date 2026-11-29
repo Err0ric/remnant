@@ -9,24 +9,28 @@ describe("Pages (ADR-0052 section 3.2)", () => {
       "Logs",
       "Ask AI",
       "People & devices",
+      "Microsoft 365",
       "AI usage",
-      "Agents",
       "Health",
     ]);
     const tabs = AREAS.flatMap((a) => a.tabs.map((t) => t.label));
-    expect(tabs).toContain("Collectors"); // log collectors, apart from the Agents page
+    expect(tabs).toContain("Collectors"); // log collectors, apart from the AI agents
     expect(tabs).not.toContain("Endpoint agents");
     // Saved searches is a tab of Logs, not a page of the rail.
     expect(areaOf("saved", "")?.area.id).toBe("logs");
     expect(areaOf("logs", "")?.tab.label).toBe("Search");
-    // Microsoft 365 is three views of Logs, not an area.
-    expect(areaOf("m365", "mail")?.area.id).toBe("logs");
-    expect(areaOf("m365", "mail")?.tab.label).toBe("Microsoft 365 mail");
+    // Microsoft 365 is its own area again (owner, 2026-11-18).
+    expect(areaOf("m365", "mail")?.area.id).toBe("m365");
+    expect(areaOf("m365", "mail")?.tab.label).toBe("Mail");
     expect(areaOf("investigate", "")?.area.label).toBe("People & devices");
     // Detect folds into Alerts.
     expect(areaOf("rules", "")?.area.id).toBe("alerts");
     expect(areaOf("schedules", "")?.area.id).toBe("alerts");
-    expect(areaOf("agents", "mcp")?.tab.label).toBe("MCP servers");
+    // Agents is merged into AI usage (ADR-0054): two tabs, Activity and Inventory.
+    expect(AREAS.find((a) => a.id === "ai")?.tabs.map((t) => t.label)).toEqual([
+      "Activity",
+      "Inventory",
+    ]);
   });
 });
 

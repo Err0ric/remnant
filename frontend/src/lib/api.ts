@@ -74,6 +74,24 @@ export interface UnknownToken {
   count: number;
 }
 
+/** Settings > Browser extension (ADR-0056 row 2): the signed build, the policy values to
+ * copy, and the browser sources' device tokens. */
+export interface BrowserExtensionInfo {
+  extension_id: string;
+  version: string;
+  update_url: string;
+  server_url: string;
+  policies: {
+    browser: string;
+    forcelist_key: string;
+    forcelist_value: string;
+    settings_key: string;
+    private_mode_value: string;
+  }[];
+  sources: string[];
+  tokens: OtlpToken[];
+}
+
 export interface PluginsInfo {
   version: string;
   variants: {
@@ -279,9 +297,17 @@ export interface FacetRequest {
   sources?: string[];
 }
 
+/** One counted value; `label` is its name in words where the server names it (an event
+ * class, from the server's one list). */
+export interface FacetValue {
+  value: string | null;
+  count: number;
+  label?: string | null;
+}
+
 export interface Facet {
   field: string;
-  values: { value: string | null; count: number }[];
+  values: FacetValue[];
 }
 
 /** Field counts. When counting the whole range took too long, they are from the newest
@@ -311,90 +337,77 @@ export interface AiService {
   data_level?: DataLevel | null;
 }
 
-export interface AiServiceUse {
-  service: AiService;
-  events: number;
-  people: number;
-  machines: number;
-  first_seen: string | null;
-  last_seen: string | null;
-  top_people: string[];
-  top_machines: string[];
-}
-
-export interface AiMcpUse {
-  name: string;
-  status: AiStatus;
-  calls: number;
-  people: number;
-  machines: number;
-  installs: number;
-  clients: string[];
-  first_seen: string | null;
-  last_seen: string | null;
-  sources: string[];
-}
-
-export interface AiPerson {
-  /** The name, or with `AiUsage.masked` the machine used most (or "Hidden"), D242. */
-  person: string;
-  /** A stable row key that is never a shown name: two people on one machine stay apart. */
+/** One row of AI usage Activity (ADR-0054, D283): a Claude Code session, or Activity by
+ * hour (one service, one person or device, split where 30 minutes pass with none). */
+export interface AiActivityRow {
+  /** A Claude Code session, Activity by hour (D283), a Copilot conversation (D284), or a
+   * Browser row, the browser extension's own report (ADR-0056 row 6). */
+  kind: "session" | "hourly" | "copilot" | "browser";
   key: string;
-  /** Null only if stored data was bad; the page shows "·" then. */
-  cost_usd: number | null;
-  tokens: number;
-  /** False: telemetry sent no cost or token metric, so both are unknown, not 0. */
-  cost_reported?: boolean;
-  sessions: number;
-  tool_calls: number;
-  errors: number;
-  sensitive: number;
-  models: string[];
-  /** plugin: telemetry or hooks only; network: DNS, firewall, or proxy to Claude only; both. */
-  seen_through?: "plugin" | "network" | "both";
-  /** Which plugin records: "telemetry", "hooks". */
-  via?: string[];
-  /** What DNS, firewall, or proxy logs saw for this person (network and both rows). */
-  network?: {
-    who: string;
-    services: string[];
-    lookups: number;
-    devices: number;
-    last_seen: string | null;
-  } | null;
-  /** A network name no plugin person matches: the plugin person it may be; left out when masked. */
-  maybe?: string | null;
-}
-
-export interface AiGone {
-  kind: "service" | "mcp";
-  id: string;
-  name: string;
+  /** The machine, or "Hidden", when `masked` (D242). */
+  person: string | null;
+  device: string | null;
+  service_id: string;
+  service: string;
   status: AiStatus;
-  last_seen: string | null;
+  /** Events, or tool calls for a session. */
+  activity: number;
+  first: string;
+  last: string;
+  sources: string[];
+  /** Scored flags, in the server's order; their labels and points are in the answer. */
+  flags: string[];
+  /** Shown, not scored: "personal_account", "blocked", "jailbreak", "xpia". */
+  chips: string[];
+  score: number;
+  session_id: string | null;
+  /** Where an Activity by hour row's hours were read from, for its events in Logs. */
+  addresses: string[];
+  machines: string[];
+  /** More addresses or machines than the drill names: Logs shows the first 50 of each. */
+  seen_cut: boolean;
+  /** A Copilot conversation's app (Word, Teams), its thread, and the resources it read. */
+  app_host?: string | null;
+  thread_id?: string | null;
+  resources?: number | null;
+  /** A Browser row's counts: active seconds, prompts, uploads, and pastes with their
+   * characters or bytes; never text or file names. */
+  active_seconds?: number | null;
+  prompts?: number | null;
+  prompt_chars?: number | null;
+  uploads?: number | null;
+  upload_bytes?: number | null;
+  pastes?: number | null;
+  paste_chars?: number | null;
+  masked: boolean;
 }
 
-export interface AiUsage {
-  services: AiServiceUse[];
-  /** Vendor hosts other sites load (ad and measurement tags): shown apart, not AI use. */
-  non_usage?: AiServiceUse[];
-  mcp: AiMcpUse[];
-  people: AiPerson[];
-  sources_in_scope: string[];
-  /** Start of the period of the same length before the range; null for all time. */
-  compared_from: string | null;
-  new_services: string[];
-  new_mcp: string[];
-  /** Seen in that earlier period and not in the range. */
-  gone: AiGone[];
-  /** Days whose people are still being rebuilt, of the days read from the rollup. */
-  people_pending_days?: number;
-  people_days?: number;
-  /** People seen reaching Claude, by how: both, plugin (only), network (only, no plugin). */
-  claude_seen?: Partial<Record<"both" | "plugin" | "network", number>>;
-  /** No View people in AI usage (D242): people show machines; top people and hints are left
-   * out. Counts are the same as with names. */
-  masked?: boolean;
+export interface AiActivity {
+  start: string;
+  end: string;
+  days: { day: string; events: number; people: number; flagged: number; before: number }[];
+  services: {
+    service_id: string | null;
+    name: string;
+    status: AiStatus | null;
+    events: number;
+    people: number;
+    devices: number;
+  }[];
+  approval: Record<AiStatus, { services: number; people: number; devices: number }>;
+  rows: AiActivityRow[];
+  /** More rows than the server scores: the newest were kept. */
+  cut: boolean;
+  /** The working hours in force ("Mon, Tue, Wed, Thu, Fri, 08:00 to 18:00 (UTC)"). */
+  hours: string;
+  labels: Record<string, string>;
+  points: Record<string, number>;
+  sources: string[];
+  /** The panels reached their row limit and may undercount. */
+  panels_cut: boolean;
+  /** Sensitive-data signals sent to Claude Code in the window (the AI Watch card's rule). */
+  sensitive: number;
+  recalculating?: boolean;
 }
 
 export interface AiMcpRule {
@@ -414,6 +427,34 @@ export interface AiWatch {
   updated_by: string | null;
   /** Alert when an AI agent changes (ADR-0020 row 3). */
   agents?: boolean;
+  /** Working hours for AI usage's After hours flag (D283): days (0 is Monday), "HH:MM". */
+  work_days: number[];
+  work_start: string;
+  work_end: string;
+  /** The install's time zone, which the working hours are in. */
+  timezone: string;
+  /** Each detection's switch and settings (ADR-0055). */
+  detections: AiDetections;
+}
+
+/** AI Watch's detections (ADR-0055 rules 5 to 7): on or off, and each one's settings. */
+export interface AiDetections {
+  mcp_failures: boolean;
+  failures: number;
+  minutes: number;
+  session_tokens: boolean;
+  /** Input and output tokens in one session, without cache reads and writes. */
+  tokens: number;
+  paste_site: boolean;
+  paste_domains: string[];
+  copilot_jailbreak: boolean;
+  copilot_xpia: boolean;
+  copilot_label: boolean;
+  /** Sensitivity label ids that raise rule 3; none chosen keeps it off. */
+  labels: string[];
+  copilot_connector: boolean;
+  /** Allowed plugin and agent ids: Microsoft's own (BingWebSearch) and approved ones. */
+  connectors: string[];
 }
 
 export interface SearchPreset {
@@ -578,7 +619,7 @@ export interface SectionRow {
 }
 
 /** False while the window before is under 90% covered by the section's sources; `starts`:
- * then, when it will be covered (the server's one rule for "Comparisons start"). */
+ * then, when it will be covered (the server's one rule for "comparisons start"). */
 export interface SectionHistory {
   compared: boolean;
   since: string | null;
@@ -607,6 +648,7 @@ export interface M365Overview {
   risky: SectionKpi | null;
   consents: SectionKpi | null;
   admin_changes: SectionKpi | null;
+  mail_security: SectionKpi | null;
   counts: { key: string; label: string; kpi: SectionKpi }[];
   outcome: {
     points: string[];
@@ -877,6 +919,15 @@ export interface RiskResponse {
   hosts: EntityRisk[];
   targeted?: TargetedUsername[];
   targeted_total?: number;
+  /** People, one per Identities key: `users` stops at 100. A lower bound when
+   * `users_total_at_least` (only the busiest 1,000 names are read). */
+  users_total?: number;
+  users_total_at_least?: boolean;
+  /** Machine and service accounts (D292): not people, so not in `users` or its total;
+   * ranked as the users are, 100 at most, with their own total. */
+  accounts?: EntityRisk[];
+  accounts_total?: number;
+  accounts_total_at_least?: boolean;
   matches_considered: number;
   sources: string[];
   /** People carry no AI watch flags or AI Watch alerts for this viewer (D242). */
@@ -1004,6 +1055,9 @@ export interface EntitySummary {
   addresses: number;
   /** Microsoft 365's own addresses on server-side records, not counted above. */
   service_addresses?: number;
+  /** Of `succeeded`, those How it connects shows on cards named by their own line ("User-ID
+   * login"), not on Sign-in succeeded. */
+  succeeded_by_line?: number;
   /** Sign-ins by outcome, each opening its rows in Logs (D158). */
   sign_in_slices?: { key: SignInClassFilter; label: string; count: number; search_sql: string }[];
   first_seen: string | null;
@@ -1029,28 +1083,6 @@ export interface EntityGraph {
   sources: string[];
   /** AI flow without View people in AI usage: people are cards by machine (D242). */
   masked?: boolean;
-}
-
-/** An AI agent and what changed (ADR-0020 rows 2 and 3). */
-export interface AiAgent {
-  kind: string;
-  agent: string;
-  label: string;
-  owners: string[];
-  /** The machine it ran on last. */
-  machine: string | null;
-  /** Every machine it ran on, newest first, each with its own last seen and events. */
-  machines: { name: string; last_seen: string; events_24h: number }[];
-  first_seen: string;
-  last_seen: string;
-  events_24h: number;
-  state: "new" | "changed" | "usual";
-  new_items: { kind: string; name: string }[];
-  usual_peak: number | null;
-  recent_peak: number | null;
-  /** No View people in AI usage (D242): no owners, the label by machine, a key by place. */
-  masked?: boolean;
-  owners_hidden?: number;
 }
 
 export type DataLevel = "public" | "internal" | "confidential";
@@ -1164,7 +1196,7 @@ export interface FailingJob {
 }
 
 export interface WatchStep {
-  step: "events" | "agents" | "review";
+  step: "events" | "agents" | "detections" | "review";
   ok: boolean;
   detail: string | null;
 }
@@ -1251,6 +1283,8 @@ export interface RollupHealth {
   today_cutoff: string | null;
   state: "healthy" | "attention" | "unhealthy" | "unknown";
   reason: string | null;
+  /** A routine recalculation after an update (D294): [days to recalculate, done]. */
+  recalculating?: [number, number] | null;
 }
 
 export interface WatchedDeviceInput {
@@ -1277,7 +1311,8 @@ export interface Identities {
 
 export type GraphKind = "user" | "ip" | "host" | "mcp" | "service";
 
-export type SourceKind = "file" | "loki" | "otlp" | "m365" | "anthropic" | "syslog" | "proxmox";
+export type SourceKind =
+  "file" | "loki" | "otlp" | "m365" | "anthropic" | "syslog" | "proxmox" | "browser";
 
 /** A syslog listener source's socket (ADR-0021). */
 export interface SyslogSettings {
@@ -1840,6 +1875,54 @@ export interface PersonRecordData {
 
 export type PersonM365List = "sign_ins" | "mail" | "admin";
 
+/** Words, a value from the record (log data, shown as text), or an ISO UTC time. */
+export interface ChangeSegment {
+  text: string;
+  value: boolean;
+  time: boolean;
+}
+
+/** One admin change in plain words (ADR-0053, D282). */
+export interface AdminChange {
+  event_id: string;
+  kind: string;
+  family: string | null;
+  cmdlet: string;
+  actor: string | null;
+  at: string;
+  object: string | null;
+  sentence: ChangeSegment[];
+  purpose: ChangeSegment[] | null;
+  /** `set`: the earlier value is not in the logs. */
+  changes: {
+    /** "more": the last row of a capped list; its setting reads "and N more settings changed". */
+    change: "added" | "removed" | "changed" | "set" | "cleared" | "more";
+    setting: string;
+    name: string;
+    old: string | null;
+    new: string | null;
+  }[];
+  /** Null for a family that is not folded, or an unknown cmdlet. */
+  history: {
+    complete: boolean;
+    read: number;
+    cut: boolean;
+    first: string;
+    since: string;
+    note: ChangeSegment[];
+  } | null;
+  settings: { name: string; setting: string; value: string }[];
+  warnings: {
+    code: string;
+    text: string;
+    reason: string;
+    attack: string[];
+    /** "identities": the organization domains are not set; the view links there. */
+    action?: string | null;
+  }[];
+  parameters: { name: string; value: string }[];
+}
+
 export interface EventAround {
   event_id: string;
   at: string;
@@ -1896,7 +1979,7 @@ export interface QueryLibrary {
   needs: LibraryPack[];
 }
 
-export type InventoryType = "service" | "agent" | "mcp" | "m365_app";
+export type InventoryType = "service" | "agent" | "mcp" | "claude_account" | "m365_app";
 
 export interface InventoryItem {
   type: InventoryType;
@@ -1909,6 +1992,9 @@ export interface InventoryItem {
   last_seen: string | null;
   where: string[];
   excluded: { reason: string; by: string; at: string } | null;
+  /** A Claude account's tier and the evidence behind it (ADR-0054 row 8). */
+  tier?: AccountTier | null;
+  evidence?: string | null;
 }
 
 export interface AiInventory {
@@ -1921,44 +2007,9 @@ export interface AiInventory {
   to_review?: number;
   /** Active items marked Not approved, by the same server rule. */
   not_approved?: number;
-}
-
-export interface AgentTool {
-  tool: string;
-  mcp: boolean;
-  status: "approved" | "not_approved" | "unreviewed" | "built_in";
-  people: number;
-  devices: number;
-  calls: number;
-  failed: number;
-  first_seen: string | null;
-  last_seen: string | null;
-  drill: string;
-}
-
-/** Agents > Overview and Tools (ADR-0038 section 6). */
-export interface AgentsOverview {
-  days: number;
-  start: string;
-  end: string;
-  before: string;
-  has_source: boolean;
-  history: SectionHistory;
-  sessions: SectionKpi | null;
-  people: SectionKpi | null;
-  calls: SectionKpi | null;
-  failed: SectionKpi | null;
-  mcp_not_approved: SectionKpi | null;
-  late_devices: SectionKpi | null;
-  /** MCP servers seen in the window, still unreviewed (Agents' Needs attention). */
-  mcp_unreviewed?: number;
-  /** The window read: the last 90 days of the time chosen, on the server's clock. */
-  read_start: string;
-  read_end: string;
-  /** The Sessions tile in parts that add up to it, for the Sessions card's line. */
-  session_parts?: { listed: number; empty: number; telemetry_only: number };
-  missing_devices: string[];
-  tools: AgentTool[];
+  /** Organization email domains are set, so a Claude account can be a company account. */
+  domains_set: boolean;
+  recalculating?: boolean;
 }
 
 export interface SessionStep {
@@ -2668,6 +2719,9 @@ export interface AlertItem {
   late?: boolean;
   late_start?: string | null;
   late_end?: string | null;
+  /** Server-built Logs SQL with {from} and {to} for a paste-site detection (ADR-0055 rule
+   * 7): its contacts from the addresses and machines matched; else the page builds one. */
+  drill?: string | null;
   /** AI service and MCP server alerts: the catalog status now; "unknown" for a service
    * the catalog does not list. */
   review_status?: AiStatus | "unknown" | null;
@@ -2833,9 +2887,11 @@ export interface AiWatchSummary {
   chart_drill?: string | null;
   /** AI services with any use in the period, whatever their review status. */
   services_in_use?: number;
-  /** See AiUsage. */
+  /** Days whose people are still being rebuilt, of the days read from the rollup. */
   people_pending_days?: number;
   people_days?: number;
+  /** The corrected daily AI summary is still being built (D294). */
+  recalculating?: boolean;
   start: string;
   end: string;
   cards: AiWatchCard[];
@@ -3289,17 +3345,8 @@ export const api = {
   /** The hooks plugin for an OTLP source (ADR-0026): issues a new token for the source. */
   claudePlugin: (id: string, body: ClaudePluginRequest) =>
     postForFile(`/api/sources/${encodeURIComponent(id)}/claude-plugin`, body),
-  /** With `start` (and `end`), exactly that window: Agents' time (PR 639); else days. */
-  agentsOverview: (days = 7, w?: Window) =>
-    request<AgentsOverview>(`/api/agents/overview?days=${days}${windowQuery(w)}`),
   agentAccounts: (days = 30, w?: Window) =>
     request<AgentAccounts>(`/api/agents/accounts?days=${days}${windowQuery(w)}`),
-  aiSessions: (days = 7, person?: string, w?: Window) =>
-    request<AgentSession[]>(
-      `/api/ai/sessions?days=${days}` +
-        (person ? `&person=${encodeURIComponent(person)}` : "") +
-        windowQuery(w),
-    ),
   personAlerts: (person: string) =>
     request<AlertList>(`/api/alerts?state=all&person=${encodeURIComponent(person)}`),
   aiSession: (id: string, days = 30) =>
@@ -3307,6 +3354,7 @@ export const api = {
   aiSessionSummary: (id: string, days = 30) =>
     request<SessionSummary>(`/api/ai/sessions/${encodeURIComponent(id)}/summary?days=${days}`),
   plugins: () => request<PluginsInfo>("/api/plugins"),
+  browserExtension: () => request<BrowserExtensionInfo>("/api/browser-extension"),
   refusalRule: () =>
     request<{ enabled: boolean; threshold: number; window_minutes: number }>(
       "/api/rules/builtin/refusals",
@@ -3440,7 +3488,6 @@ export const api = {
     request<Record<string, unknown>>(`/api/integrity/report?days=${days}`),
   saveIntegritySettings: (body: { target_ids: string[]; send_seals: boolean }) =>
     request<IntegritySettings>("/api/integrity/settings", put(body)),
-  aiAgents: () => request<AiAgent[]>("/api/ai/agents"),
   setAiDataLevel: (id: string, level: DataLevel | null) =>
     request<AiService>(
       `/api/ai/services/${encodeURIComponent(id)}/data-level`,
@@ -3514,8 +3561,32 @@ export const api = {
     if (q.end) p.set("end", q.end);
     return request<EntitySummary>(`/api/entities/summary?${p.toString()}`);
   },
-  aiUsage: (start?: string, end?: string) =>
-    request<AiUsage>(`/api/ai/usage${queryString({ start, end })}`),
+  /** Server-built Logs SQL for one Activity by hour row's events (rule 13): by the
+   * addresses and machines it was read from, never by a person. */
+  aiActivityDrill: (r: AiActivityRow) => {
+    const q = new URLSearchParams({ service_id: r.service_id, first: r.first, last: r.last });
+    // A Copilot conversation opens by its thread (D284).
+    if (r.kind === "copilot" && r.thread_id) {
+      q.set("thread", r.thread_id);
+      if (r.app_host) q.set("app", r.app_host);
+    }
+    // A Browser row opens by its devices, with a person or without as the row is (ADR-0056).
+    if (r.kind === "browser") {
+      q.set("kind", "browser");
+      if (r.person !== null) q.set("named", "true");
+    }
+    // The server sends at most 50 of each, as many as this takes.
+    for (const a of r.addresses.slice(0, 50)) q.append("address", a);
+    for (const m of r.machines.slice(0, 50)) q.append("machine", m);
+    return request<{ sql: string; start: string; end: string }>(
+      `/api/ai/activity/drill?${q.toString()}`,
+    );
+  },
+  aiActivity: (start?: string, end?: string) =>
+    // With no start (Custom open at its start), the most the server reads: 90 days.
+    request<AiActivity>(
+      `/api/ai/activity${queryString({ start, end, days: start ? undefined : 90, tz: viewerZone() })}`,
+    ),
   healthSpeed: () => request<RouteSpeed[]>("/api/health-checks/speed"),
   healthRefreshes: () => request<RefreshHours>("/api/health-checks/refreshes"),
   aiCatalog: () => request<AiService[]>("/api/ai/catalog"),
@@ -3540,6 +3611,14 @@ export const api = {
   eventAround: (id: string, at: string) =>
     request<EventAround>(
       `/api/events/${encodeURIComponent(id)}/around?at=${encodeURIComponent(at)}`,
+    ),
+  /** 404 when the event is not an admin change; `ids` are one grouped change's records. */
+  adminChange: (id: string, at: string, ids: string[] = []) =>
+    request<AdminChange>(
+      `/api/events/${encodeURIComponent(id)}/admin-change?${new URLSearchParams([
+        ["at", at],
+        ...ids.map((i) => ["ids", i]),
+      ]).toString()}`,
     ),
   library: () => request<QueryLibrary>("/api/library"),
   liveStreams: () =>
@@ -3613,7 +3692,17 @@ export const api = {
       shapeWatch,
     ),
   setAiWatch: (
-    body: Pick<AiWatch, "enabled" | "include_unreviewed" | "sensitive" | "target_ids">,
+    body: Pick<
+      AiWatch,
+      | "enabled"
+      | "include_unreviewed"
+      | "sensitive"
+      | "target_ids"
+      | "work_days"
+      | "work_start"
+      | "work_end"
+      | "detections"
+    >,
   ) => request<AiWatch>("/api/ai/watch", put(body)),
   compileSearch: (text: string, top?: string) =>
     request<CompiledSearch>("/api/search/compile", post({ text, top })),

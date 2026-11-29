@@ -34,6 +34,7 @@ import pyarrow.parquet as pq
 import structlog
 
 from app.core import clock, lake_files
+from app.engine import admin_changes
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.search.auth_facts import BUILD_SQL as AUTH_BUILD_SQL
 from app.search.m365 import BUILD_SQL
@@ -115,6 +116,9 @@ class FactRollup:
     TABLE = "m365_rollup"
     BUILD_SQL = BUILD_SQL
     SCHEMA = SCHEMA
+    # Macros BUILD_SQL calls whose own text decides the rows (review of 679): a changed
+    # admin change rule rebuilds every day, as a changed BUILD_SQL does.
+    MACROS = admin_changes.macro_sql()
 
     def __init__(
         self,
@@ -133,7 +137,8 @@ class FactRollup:
         self._max = max_days_per_run
         self.rows_read = 0  # rows read by the current run, for its log line
         # What a built day was built with: a changed definition rebuilds every day.
-        self.version = hashlib.sha256((self.BUILD_SQL + str(self.SCHEMA)).encode()).hexdigest()[:16]
+        built_with = self.BUILD_SQL + self.MACROS + str(self.SCHEMA)
+        self.version = hashlib.sha256(built_with.encode()).hexdigest()[:16]
 
     @property
     def folder(self) -> Path:
@@ -399,3 +404,4 @@ class AuthRollup(FactRollup):
     TABLE = "auth_rollup"
     BUILD_SQL = AUTH_BUILD_SQL
     SCHEMA = AUTH_SCHEMA
+    MACROS = ""

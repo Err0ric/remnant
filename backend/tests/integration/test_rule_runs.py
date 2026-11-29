@@ -22,7 +22,7 @@ RANGE = {"start": "2026-10-01T00:00:00Z", "end": "2026-10-31T00:00:00Z"}
 
 WIN = """title: Failed logon
 id: 22222222-2222-4222-8222-222222222222
-author: Jane Doe
+author: Jordan Doe
 logsource: {product: windows, service: security}
 detection:
   s: {EventID: 4625}
@@ -130,7 +130,7 @@ def test_a_windows_rule_reads_only_windows_sources_and_finds_every_match(
     assert res.status_code == 200, res.text
     out = res.json()
     assert (out["status"], out["match_count"], out["sources_in_scope"]) == ("ok", 6, ["win_dc"])
-    assert (out["title"], out["author"]) == ("Failed logon", "Jane Doe")  # DRL attribution
+    assert (out["title"], out["author"]) == ("Failed logon", "Jordan Doe")  # DRL attribution
     matches = lab["admin"].get(f"/api/rules/runs/{out['run_id']}/matches").json()
     assert len(matches) == 6 and {m["source_id"] for m in matches} == {"win_dc"}
     ids = ", ".join(f"'{m['event_id']}'" for m in matches)

@@ -807,6 +807,8 @@ describe("Ask routing (ADR-0042 slice 1b)", () => {
     expect(
       within(how).getByText("A data question, matched to the library without the model"),
     ).toBeInTheDocument();
+    // The answer itself says no model chose the query (ADR-0057).
+    expect(block).toHaveTextContent(/From the query library: .+, matched without the model/);
   });
 
   it("says when a question was treated as general guidance and switches on click", async () => {

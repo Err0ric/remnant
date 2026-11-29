@@ -147,7 +147,7 @@ def test_parser_change_applies_to_new_lines_only_and_is_audited(lab: dict[str, A
     assert res.json()["template_id"] == "linux_sshd"
     with (lab["logs"] / "auth.log").open("a") as fh:
         fh.write(
-            "<38>Oct  9 21:00:00 db-01 sshd[1]: Accepted password for eve from 10.20.2.15 port 2 ssh2\n"
+            "<38>Oct  9 21:00:00 db-01 sshd[1]: Accepted password for mallory from 10.20.2.15 port 2 ssh2\n"
         )
     assert lab["app"].state.ingest.run_once() == 1
     rows = query(lab, "SELECT template_id, count(*) FROM events GROUP BY 1 ORDER BY 1")

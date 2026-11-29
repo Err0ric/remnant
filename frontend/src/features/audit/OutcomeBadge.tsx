@@ -11,10 +11,12 @@ interface OutcomeBadgeProps {
   label?: string;
 }
 
-/** Outcome as text in a tag (outlined for a problem); never color alone. */
+/** Outcome as text in a tag (outlined for a problem); never color alone. One line always. */
 export function OutcomeBadge({ outcome, label }: OutcomeBadgeProps) {
   return (
-    <span className={`rounded-badge px-2 py-px text-xs ${TONES[outcome] ?? TONES.success}`}>
+    <span
+      className={`whitespace-nowrap rounded-badge px-2 py-px text-xs ${TONES[outcome] ?? TONES.success}`}
+    >
       {label ?? outcome}
     </span>
   );

@@ -1,7 +1,7 @@
 schema_version: 1
 id: vault_audit
 name: HashiCorp Vault audit log
-version: 1.0.0
+version: 1.1.0
 author: starter-pack
 description: >-
   Vault audit device entries (file or syslog device, JSON): one request entry and one
@@ -22,7 +22,10 @@ envelope:
 
 match:
   app_name: [vault]
-  regex: '^\{"time":"[^"]{10,40}","type":"(?:request|response)"'
+  # An audit entry: time, type, then (after auth) its request object, which names the
+  # operation. Another program's JSON that starts with a time and a type of request, with or
+  # without a request object of its own, has no operation there and stays generic.
+  regex: '^\{"time":"[^"]{10,40}","type":"(?:request|response)",.*"request":\{.*"operation":"'
   min_confidence: 0.9
 
 payload:
@@ -65,3 +68,8 @@ tests:
     expect:
       parse_status: ok
       fields: { actor_user_name: root, activity_id: 4, src_endpoint_ip: 10.20.3.30 }
+
+changes:
+  - version: 1.1.0
+    note: "match.regex also asks for the entry's request object and its operation, so the Automatic parser can send file audit device lines without a syslog header here. JSON that starts with a time and a type of request or response but has no request with an operation no longer routes to this template."
+    summary: "Vault audit entries read from a file are now recognized by the Automatic parser. Other JSON that starts the same way but has no request details goes to the generic parser."

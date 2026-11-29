@@ -23,6 +23,7 @@ from app.ai.sessions import _a
 from app.ai.usage import _use_ctes, fact_range
 from app.core import clock
 from app.core.errors import ParamInvalidError
+from app.core.ids import BROWSER_TEMPLATE
 from app.core.timing import in_context
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.search import drill
@@ -67,8 +68,8 @@ class Timeline:
     sql: str = ""
     signins_sql: str = ""  # the person's Microsoft 365 sign-ins, for the Sign-ins tab
     sources: list[str] = field(default_factory=list)
-    # Other names on this person's devices that look like the same person ("robin" and
-    # "robin.okafor@example.com"); an administrator can make one an alias (ADR-0018).
+    # Other names on this person's devices that look like the same person ("jordan" and
+    # "jordan.doe@example.com"); an administrator can make one an alias (ADR-0018).
     maybe: list[Maybe] = field(default_factory=list)
 
 
@@ -84,7 +85,7 @@ def _local(key: str) -> str:
 
 def related(a: str, b: str) -> bool:
     """Two person keys that read as one person: a short name and its longer form
-    ("robin" and "robin.okafor"), initial and surname ("rokafor"), or the dots dropped."""
+    ("jordan" and "jordan.doe"), initial and surname ("jdoe"), or the dots dropped."""
     x, y = _local(a), _local(b)
     if not x or not y or x == y:
         return False
@@ -145,9 +146,10 @@ def signins_sql(ident: IdentityMap, person: str) -> str:
 
 
 # AI telemetry, left out of a person's events for a caller without View people in AI usage:
-# Claude Code telemetry, the MCP inventory, and every Anthropic report feed (per-person
-# Claude Code and claude.ai rows carry the email as the user name).
-AI_TEMPLATES = ("claude_code_otel", "mcp_inventory", "anthropic_reports")
+# Claude Code telemetry, the MCP inventory, every Anthropic report feed (per-person
+# Claude Code and claude.ai rows carry the email as the user name), and the browser
+# extension's records (ADR-0056).
+AI_TEMPLATES = ("claude_code_otel", "mcp_inventory", "anthropic_reports", BROWSER_TEMPLATE)
 AI_TELEMETRY = " AND template_id NOT IN (" + ", ".join(f"'{t}'" for t in AI_TEMPLATES) + ")"
 
 
@@ -236,7 +238,8 @@ def timeline(
             "sessions",
         ),
         "ai": (
-            f"WITH {_use_ctes(catalog_pairs, bool(covered))}\n"  # catalog values checked in _values
+            # Catalog values are checked in _values.
+            f"WITH {_use_ctes(catalog_pairs, bool(covered), org=org)}\n"
             "SELECT service_id, min(first_t) FROM r"
             f" WHERE list_contains({drill.lits(keys)}, {key_who})"
             " GROUP BY 1 LIMIT 100",

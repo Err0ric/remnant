@@ -45,7 +45,10 @@ def run_tests(
     norm = TemplateNormalizer(template, "template_test", clock=lambda: FIXED_NOW, tables=tables)
     outcomes = []
     for t in template.tests:
-        row = norm.normalize(DecodedLine(text=t.input, bytes_invalid=False, truncated=False))
+        # A template's own tests are its source's lines, a connector's included (D284).
+        row = norm.normalize(
+            DecodedLine(text=t.input, bytes_invalid=False, truncated=False, connector=True)
+        )
         problems = []
         if "internal:" in (row["parse_errors"] or ""):
             problems.append(f"the template crashed: {row['parse_errors']}")
@@ -70,7 +73,9 @@ def parse_rate(
     counts = {"ok": 0, "partial": 0, "envelope_only": 0, "failed": 0}
     errors: dict[str, int] = {}
     for text in lines:
-        row = norm.normalize(DecodedLine(text=text, bytes_invalid=False, truncated=False))
+        row = norm.normalize(
+            DecodedLine(text=text, bytes_invalid=False, truncated=False, connector=True)
+        )
         counts[row["parse_status"]] += 1
         for code in (row["parse_errors"] or "").split(","):
             if code:

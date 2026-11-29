@@ -45,6 +45,12 @@ MANIFEST = "_built.json"
 # The first-seen index's version: 2 adds MCP servers seen only in hook records (D151);
 # days indexed before are indexed again (no rebuild).
 FIRST_VERSION = 2
+# The build's version, part of every day's key (`catalog_key`): 2 counts a DNS lookup once
+# (D294). Days built before stay readable while their corrected copies are built (STAGE).
+BUILD_VERSION = 2
+# Corrected days of a new build version, built out of the readers' sight and swapped in when
+# every kept day has one (owner, 2026-11-27 (3), D294): kept days stay readable meanwhile.
+STAGE = ".next"
 MCP_SCHEMA = pa.schema(
     [
         ("name", pa.string()),
@@ -187,10 +193,16 @@ class AiRollup:
         # and the inventory share them for 60 s) are never older than the files.
         self.generation = 0
         self.rows_read = 0  # rows read by the current run, for its log line
+        self._rebuilding: tuple[int, tuple[int, int] | None] | None = None
 
     # --- freshness ----------------------------------------------------------------------
 
     def catalog_key(self) -> str:
+        pairs = sorted(self._catalog.domain_table())
+        return hashlib.sha256(json.dumps([BUILD_VERSION, pairs]).encode()).hexdigest()[:16]
+
+    def _domains_key(self) -> str:
+        """The catalog alone: what version 1 recorded as its key."""
         pairs = sorted(self._catalog.domain_table())
         return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()[:16]
 
@@ -198,20 +210,44 @@ class AiRollup:
         # The files a read uses: a retired file going later is not a change (D183).
         return sorted([p.name, p.stat().st_size] for p in lake_files.visible(lake_day))
 
-    def _fresh(self, source: str, day: str, key: str, readable: bool = True) -> bool:
+    def _fresh(
+        self, source: str, day: str, key: str, readable: bool = True, root: Path | None = None
+    ) -> bool:
         """Built from the day's current files and catalog. `readable`: and has rows to read
         (a day too large for the rollup is current but read live; it is not rebuilt until
-        its files or the catalog change)."""
-        built = self._dir / f"source={source}" / f"day={day}"
+        its files or the catalog change), or is a kept day of the build version before
+        (`_kept`) until its corrected copy is swapped in. `root`: the staging folder."""
+        built = (root or self._dir) / f"source={source}" / f"day={day}"
         lake_day = self._lake / f"source={source}" / f"day={day}"
         try:
             m = json.loads((built / MANIFEST).read_text())
         except (OSError, ValueError):
             return False
-        current = m.get("catalog") == key and m.get("inputs") == self._inputs(lake_day)
+        same = m.get("inputs") == self._inputs(lake_day)
+        current = same and m.get("catalog") == key
         if not readable:
             return bool(current)
-        return bool(current and (built / PART).is_file() and not m.get("skipped"))
+        kept = same and root is None and m.get("catalog") == self._domains_key()
+        return bool((current or kept) and (built / PART).is_file() and not m.get("skipped"))
+
+    def _kept(self, source: str, day: str, key: str) -> bool:
+        """A day of the build version before, current but for the version: readable."""
+        return not self._fresh(source, day, key, False) and self._fresh(source, day, key)
+
+    def recalculating(self) -> tuple[int, int] | None:
+        """(kept days of the version before still served, how many of them have their
+        corrected copy built), or None when none is served: the note on AI pages and the
+        Page rollups row. Checked again after each run."""
+        if self._rebuilding is None or self._rebuilding[0] != self.generation:
+            key, stage = self.catalog_key(), self._dir / STAGE
+            days = self._closed_days() if self._lake.is_dir() else []
+            kept = [(s, d) for s, d in days if self._kept(s, d, key)]
+            done = sum(1 for s, d in kept if self._fresh(s, d, key, False, stage))
+            self._rebuilding = (self.generation, (len(kept), done) if kept else None)
+        return self._rebuilding[1]
+
+    def rebuilding(self) -> bool:
+        return self.recalculating() is not None
 
     def _closed_days(self) -> list[tuple[str, str]]:
         """(source, day) for every closed day in the lake, newest first."""
@@ -242,8 +278,9 @@ class AiRollup:
         rebuilds the window over several runs, oldest last: ADR-0035 row 5)."""
         report = RollupReport()
         started, t0 = self._begin()
+        stage = self._dir / STAGE
         if self._dir.is_dir():
-            for built in self._dir.glob("source=*/day=*"):
+            for built in [*self._dir.glob("source=*/day=*"), *stage.glob("source=*/day=*")]:
                 lake_day = self._lake / built.parent.name / built.name
                 if not lake_day.is_dir():
                     shutil.rmtree(built, ignore_errors=True)
@@ -254,14 +291,21 @@ class AiRollup:
         key = self.catalog_key()
         closed = self._closed_days()
         stale = [(s, d) for s, d in closed if not self._fresh(s, d, key, readable=False)]
-        for source, day in stale[: self._max]:
-            if self._build(source, day, key):
+        kept = [(s, d) for s, d in stale if self._kept(s, d, key)]
+        other = [p for p in stale if p not in kept]  # not readable: still to build
+        todo = other + [(s, d) for s, d in kept if not self._fresh(s, d, key, False, stage)]
+        for source, day in todo[: self._max]:
+            if self._build(source, day, key, stage if (source, day) in kept else None):
                 report.built += 1
             else:
                 report.skipped += 1
+        if kept and len(todo) <= self._max:
+            self._swap(kept, key)
+        elif not kept and stage.is_dir():
+            shutil.rmtree(stage, ignore_errors=True)  # left over: a catalog change, a swap
         # Days built before the first-seen index existed get it without a rebuild, so
         # they stay readable from the rollup meanwhile (F63).
-        left = self._max - min(len(stale), self._max)
+        left = self._max - min(len(todo), self._max)
         done = set(stale)
         unindexed = [
             (s, d)
@@ -275,7 +319,7 @@ class AiRollup:
         for source, day in unindexed[:left]:
             self._index_only(source, day)
             report.indexed += 1
-        report.pending = max(0, len(stale) - self._max) + max(0, len(unindexed) - left)
+        report.pending = max(0, len(other) - self._max) + max(0, len(unindexed) - left)
         if report.built or report.removed or report.indexed:
             log.info(
                 "ai_rollup.run",
@@ -291,12 +335,33 @@ class AiRollup:
         self.generation += 1
         return report
 
-    def _build(self, source: str, day: str, key: str) -> bool:
+    def _swap(self, kept: list[tuple[str, str]], key: str) -> None:
+        """Every kept day has its corrected copy: move them in, file by file and each day's
+        manifest last, so a reader never finds a day missing (one that has the new rows but
+        the old manifest is read as a kept day); then remove the staging folder. When a copy
+        went stale meanwhile nothing moves, and it is built again on the next run."""
+        stage = self._dir / STAGE
+        for source, day in kept:
+            if not self._fresh(source, day, key, False, stage):
+                return
+        for source, day in kept:
+            new = stage / f"source={source}" / f"day={day}"
+            out = self._dir / f"source={source}" / f"day={day}"
+            # By the staged manifest, not a missing file: after a stop between a day's part
+            # file and its manifest, the part file is already in place.
+            if json.loads((new / MANIFEST).read_text()).get("skipped"):
+                (out / PART).unlink(missing_ok=True)  # the corrected day is read live
+            for f in sorted(new.iterdir(), key=lambda f: f.name == MANIFEST):
+                os.replace(f, out / f.name)
+        shutil.rmtree(stage, ignore_errors=True)
+        log.info("ai_rollup.swapped", days=len(kept))
+
+    def _build(self, source: str, day: str, key: str, root: Path | None = None) -> bool:
         lake_day = self._lake / f"source={source}" / f"day={day}"
         inputs = self._inputs(lake_day)
         start = datetime.combine(date.fromisoformat(day), time(0), UTC)
         scope = QueryScope([source], start, start + timedelta(days=1) - timedelta(microseconds=1))
-        out = self._dir / f"source={source}" / f"day={day}"
+        out = (root or self._dir) / f"source={source}" / f"day={day}"
         out.mkdir(parents=True, exist_ok=True)
         self._write_ident(out, scope, day)
         self._write_mcp(out, scope, day)

@@ -20,7 +20,7 @@ No firewall change is needed: the product reads the files your collector already
 - [ ] Make the collector's log folder readable on the VM (a bind mount or an NFS read-only share), under `allowed_roots`.
 - [ ] **Settings > Sources and connectors > Discover**, point it at the folder. It groups files by host and pattern and suggests a template per group (Palo Alto traffic, threat, system, GlobalProtect, User-ID).
 - [ ] Accept the suggestions. Parser: **Automatic** for mixed files.
-- [ ] On the Sources page, each source shows **Reading** and an event count that grows.
+- [ ] On the Sources page, each source shows **Flowing** and an event count that grows.
 - [ ] Open a source's parser mix (under its name): most lines should go to a vendor template, not "Generic". A large Generic share means the log format differs from the shipped template; draft a template from a sample (**Settings > Templates > New draft**).
 
 **Working:** in **Logs**, `source:paloalto_traffic deny` returns rows with source and destination IPs filled in.
@@ -46,7 +46,7 @@ For the AI usage view, the firewall must forward **URL filtering** or **DNS** lo
 
 ## 5. AI usage
 
-- [ ] **AI > AI usage > Services**: AI services seen in DNS and URL logs. Set each to Approved or Not approved.
+- [ ] **AI > AI usage > Inventory**: AI services seen in DNS and URL logs. Set each to Approved or Not approved.
 - [ ] Optional: Claude Code telemetry ([claude-code-telemetry.md](claude-code-telemetry.md)), the MCP inventory script ([mcp-inventory.md](mcp-inventory.md)), and the Anthropic reports ([anthropic-admin-api.md](anthropic-admin-api.md)) if your plan has an Admin key.
 - [ ] **Review and alerts > AI watch**: alert on first sightings of anything not approved.
 
@@ -56,7 +56,7 @@ For the AI usage view, the firewall must forward **URL filtering** or **DNS** lo
 
 | Look at | Healthy | If not |
 |---|---|---|
-| Sources page | Every source **Reading**; no warnings | The status says why: a folder permission, a missing license, an expired secret |
+| Sources page | Every source **Flowing**; no warnings | The status says why: a folder permission, a missing license, an expired secret |
 | Health > Sources | Events per hour look like your network | A gap is written under its row and means a collector or a source stopped; set a quiet-source alert ([quiet-sources.md](quiet-sources.md)) |
 | Parser mix | Few Generic lines | Draft a template from a sample |
 | Search speed | Seconds for a day of firewall logs | Note the query and the row count |

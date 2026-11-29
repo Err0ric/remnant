@@ -109,7 +109,7 @@ def app(tmp_path_factory: pytest.TempPathFactory) -> Any:
 
 def _ranked(app: Any) -> dict[str, Any]:
     scope = QueryScope(None, NOW - timedelta(days=4), NOW + timedelta(hours=1))
-    ranked, n, read, spl = entity_risk(
+    ranked, n, read, spl, _ = entity_risk(
         app.state.engine, app.state.meta, None, scope,
         IdentityMap(domains=["example.com"]), app.state.ai_usage,
     )  # fmt: skip

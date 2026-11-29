@@ -32,9 +32,9 @@ export type PageId =
   | "about"
   | "system"
   | "aisettings"
-  | "agents"
   | "m365"
   | "plugins"
+  | "browserext"
   | "sso"
   | "notfound";
 
@@ -59,11 +59,10 @@ export const PATHS: Readonly<Record<PageId, string>> = {
   targets: "/alert-targets",
   ai: "/ai",
   investigate: "/investigate/people",
-  agents: "/agents",
-  // Microsoft 365 has no area of its own (ADR-0052 section 3.3): Sign-ins, Mail, and Admin
-  // are views of Logs. The page keeps its id.
-  m365: "/investigate/views",
+  // Microsoft 365 under Investigate (owner, 2026-11-18): Sign-ins, Mail, and Admin.
+  m365: "/investigate/microsoft-365",
   plugins: "/plugins",
+  browserext: "/browser-extension",
   sso: "/sso",
   identities: "/identities",
   setup: "/setup",
@@ -86,9 +85,8 @@ const CHANGE = "app:navigate";
 /** Tabs a page shows as `/<page path>/<tab>` (ADR-0038 row 3). The first is the default
  * and has no segment of its own. */
 export const PAGE_TABS: Partial<Record<PageId, readonly string[]>> = {
-  ai: ["services", "people", "inventory"],
+  ai: ["activity", "inventory"],
   m365: ["sign-ins", "mail", "admin"],
-  agents: ["sessions", "mcp", "accounts"],
   health: ["sources", "collectors", "delivery"],
   audit: ["activity", "ai", "integrity"],
 };
@@ -100,6 +98,8 @@ export interface OldAddress {
   tab?: string;
   /** Filter state the new address starts its fragment with (`type=devices`). */
   add?: string;
+  /** Fragment names the new page calls by another name (`session` is Activity's `open`). */
+  rename?: Readonly<Record<string, string>>;
 }
 
 /** Every address the app served before and no longer serves, and where it opens now
@@ -131,17 +131,23 @@ export const OLD_ADDRESSES: Readonly<Record<string, OldAddress>> = {
   "/alerts#closed": { page: "alerts", add: "state=closed" },
   "/alerts#muted": { page: "alerts", add: "state=muted" },
   // AI usage: Review is the Inventory, which picks Unreviewed or All itself (no Status in
-  // the address); its settings are Settings > AI watch and catalog; two tabs went to Agents.
+  // the address); its settings are Settings > AI watch and catalog. Services and People
+  // are Activity's panels and table (ADR-0054).
   "/ai/settings": { page: "ai", tab: "inventory" },
   "/ai#settings": { page: "ai", tab: "inventory" },
   "/ai/watch": { page: "aisettings" }, // never a page, but reads like one (owner, 2026-10-31)
-  "/ai#agents": { page: "agents" },
-  "/ai#mcp": { page: "agents", tab: "mcp" },
-  // Agents: the Overview is a strip on Sessions; Tools are rows of MCP servers.
-  "/agents/overview": { page: "agents" },
-  "/agents#overview": { page: "agents" },
-  "/agents/tools": { page: "agents", tab: "mcp" },
-  "/agents#tools": { page: "agents", tab: "mcp" },
+  ...aiTab("services", { page: "ai" }),
+  ...aiTab("people", { page: "ai" }),
+  "/ai#agents": { page: "ai" },
+  "/ai#mcp": { page: "ai", tab: "inventory", add: "type=mcp" },
+  // Agents, merged into AI usage (ADR-0054): Sessions (with the Overview and Tools that were
+  // its tabs) is Activity; MCP servers and Claude accounts are Types of the Inventory.
+  "/agents": { page: "ai", rename: { session: "open" } },
+  ...agentsTab("sessions", { page: "ai", rename: { session: "open" } }),
+  ...agentsTab("overview", { page: "ai" }),
+  ...agentsTab("tools", { page: "ai", tab: "inventory", add: "type=mcp" }),
+  ...agentsTab("mcp", { page: "ai", tab: "inventory", add: "type=mcp" }),
+  ...agentsTab("accounts", { page: "ai", tab: "inventory", add: "type=claude_account" }),
   // Health's old tabs, by path and by hash: Enrichment feeds is a Type of Sources, Endpoint
   // agents and Watched devices are Collectors, Delivery has its own name, and Backups, Page
   // rollups, and Speed are Settings > System.
@@ -154,15 +160,25 @@ export const OLD_ADDRESSES: Readonly<Record<string, OldAddress>> = {
   ...healthTab("speed", { page: "system", add: "type=speed" }),
   // Integrity alerts linked here before the check moved to Settings > Audit log.
   "/health#integrity": { page: "audit", tab: "integrity" },
-  // Microsoft 365 (3.3, D249): Sign-ins, Mail, and Admin are Logs views, the Overview is
-  // the top of the Sign-ins view, and Apps is a Type of the AI usage Inventory.
+  // Microsoft 365 (D249): the Overview is the top of Sign-ins, and Apps is a Type of the AI
+  // usage Inventory. Its lists were views of Logs at /investigate/views until 2026-11-18.
   ...m365Tab("overview", { page: "m365" }),
   ...m365Tab("sign-ins", { page: "m365" }),
   ...m365Tab("mail", { page: "m365", tab: "mail" }),
   ...m365Tab("admin", { page: "m365", tab: "admin" }),
   ...m365Tab("apps", { page: "ai", tab: "inventory", add: "type=m365_app" }),
   "/m365": { page: "m365" },
+  "/investigate/views": { page: "m365" },
+  "/investigate/views/sign-ins": { page: "m365" },
+  "/investigate/views/mail": { page: "m365", tab: "mail" },
+  "/investigate/views/admin": { page: "m365", tab: "admin" },
 };
+function aiTab(word: string, to: OldAddress): Record<string, OldAddress> {
+  return { [`/ai/${word}`]: to, [`/ai#${word}`]: to };
+}
+function agentsTab(word: string, to: OldAddress): Record<string, OldAddress> {
+  return { [`/agents/${word}`]: to, [`/agents#${word}`]: to };
+}
 function healthTab(word: string, to: OldAddress): Record<string, OldAddress> {
   return { [`/health/${word}`]: to, [`/health#${word}`]: to };
 }
@@ -180,6 +196,14 @@ function oldAddress(path: string, hash: string): { to: OldAddress; rest: string 
   }
   const to = Object.hasOwn(OLD_ADDRESSES, path) ? OLD_ADDRESSES[path] : undefined;
   return to ? { to, rest: hash } : null;
+}
+
+/** A fragment with some names changed, values and order kept (`session=s1` as `open=s1`). */
+function renamed(fragment: string, names: Readonly<Record<string, string>>): string {
+  const out = new URLSearchParams();
+  for (const [k, v] of new URLSearchParams(fragment))
+    out.append((Object.hasOwn(names, k) ? names[k] : undefined) ?? k, v);
+  return out.toString();
 }
 
 /** Health's Status filter (D255): All, Problems, Paused, Healthy; anything else is All. */
@@ -239,7 +263,8 @@ export function canonical(): string | null {
   const search = window.location.search;
   const old = oldAddress(path, hash);
   if (old) {
-    const fragment = [old.to.add ?? "", old.rest].filter(Boolean).join("&");
+    const rest = old.to.rename ? renamed(old.rest, old.to.rename) : old.rest;
+    const fragment = [old.to.add ?? "", rest].filter(Boolean).join("&");
     return pathFor(old.to.page, old.to.tab) + search + (fragment ? `#${fragment}` : "");
   }
   const { page, tab } = here();

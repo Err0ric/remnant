@@ -27,6 +27,7 @@ from starlette.responses import HTMLResponse, Response
 from starlette.types import Scope
 
 from app.ai.alert_codes import backup_copy, store_without_names
+from app.ai.browser_extension import ExtensionBuilder
 from app.ai.catalog import Catalog
 from app.ai.rollup import AiRollup
 from app.ai.usage import Usage
@@ -42,6 +43,7 @@ from app.alerts.stops import DetectionStops
 from app.alerts.supersede import RULES_REVISION, current_rules, why_superseded
 from app.alerts.targets import TargetStore
 from app.api.addresses import router as addresses_router
+from app.api.admin_change import router as admin_change_router
 from app.api.ai import router as ai_router
 from app.api.alert_items import router as alert_items_router
 from app.api.alerts import router as alerts_router
@@ -50,6 +52,9 @@ from app.api.around import router as around_router
 from app.api.ask import router as ask_router
 from app.api.audit import router as audit_router
 from app.api.auth import router as auth_router
+from app.api.browser import BrowserMount
+from app.api.browser_extension import public_router as browser_extension_public
+from app.api.browser_extension import router as browser_extension_router
 from app.api.cache import REFRESH_EVERY_S, PageCache, Refresher, clear_on_change, server_timing
 from app.api.client_errors import router as client_errors_router
 from app.api.dashboard_sections import router as dashboard_sections_router
@@ -324,6 +329,15 @@ def public_url(config: AppConfig) -> str | None:
     return None
 
 
+def server_base(config: AppConfig) -> str:
+    """This server's address for browsers that are not people's (the extension's update
+    URL): the public URL, else the address a setup link would name."""
+    if base := public_url(config):
+        return base
+    scheme = "http" if is_loopback_host(config.server.host) else "https"
+    return f"{scheme}://{link_host(config, socket.gethostname())}:{config.server.port}"
+
+
 async def _schedule_loop(
     schedules: ScheduleService,
     alerts: AlertDispatcher,
@@ -544,6 +558,16 @@ def create_app(config: AppConfig | None = None, sso_http: HttpFactory | None = N
     app.add_middleware(
         HostOriginMiddleware, loopback=loopback, extra_hosts=config.server.public_names
     )
+    # The browser extension's receiver (ADR-0056 row 5): outside the check above, which
+    # stays as it is for every other path, with the same host check and its own Origin rule.
+    app.add_middleware(
+        BrowserMount,
+        loopback=loopback,
+        extra_hosts=config.server.public_names,
+        extension_ids=config.browser.extension_ids,
+        own_id=lambda: app.state.browser_extension.extension_id(),
+        errors=_ERROR_STATUS,
+    )
     app.add_middleware(
         SecurityMiddleware,
         https=not loopback,
@@ -622,6 +646,7 @@ def create_app(config: AppConfig | None = None, sso_http: HttpFactory | None = N
         spool_root=config.paths.data_dir / "spool",
     )
     app.state.otlp_spool = Spool(config.paths.data_dir / "spool")
+    app.state.browser_spool = Spool(config.paths.data_dir / "spool", kind="browser")
     # ADR-0040: refusals become events in the built-in server_events source.
     app.state.server_events = ServerEvents(app.state.otlp_spool, app.state.sources)
     app.state.client_errors = ClientErrors()
@@ -805,6 +830,16 @@ def create_app(config: AppConfig | None = None, sso_http: HttpFactory | None = N
     )
     app.state.backups.recover()
     app.state.ai_catalog = Catalog(meta)
+    # The extension built and signed for this install (ADR-0056 row 2): its hosts come from
+    # the live catalog, its key is sealed with the install key.
+    app.state.browser_extension = ExtensionBuilder(
+        meta,
+        SecretBox(config.paths.data_dir),
+        app.state.auth.audit,
+        lambda: app.state.ai_catalog.services(),
+        server_base(config),
+    )
+    app.state.browser_extension.prime()  # its id in memory for the receiver's Origin check
     app.state.identities = IdentityStore(meta)
     app.state.ai_rollup = AiRollup(
         app.state.engine,
@@ -841,7 +876,10 @@ def create_app(config: AppConfig | None = None, sso_http: HttpFactory | None = N
     app.state.engine.add_rollup(
         "auth_rollup", config.paths.data_dir / "rollup" / "auth", AUTH_ROLLUP_COLUMNS
     )
-    app.state.ai_usage = Usage(app.state.engine, app.state.ai_catalog, app.state.ai_rollup)
+    app.state.ai_usage = Usage(
+        app.state.engine, app.state.ai_catalog, app.state.ai_rollup,
+        lambda: app.state.identities.load().domains,
+    )  # fmt: skip
     app.state.ai_usage.cache = app.state.page_cache  # shared by AI usage and inventory
     app.state.ai_watch = AiWatch(
         meta,
@@ -858,7 +896,8 @@ def create_app(config: AppConfig | None = None, sso_http: HttpFactory | None = N
         usage=app.state.ai_usage,
         learning_days=config.agents.learning_days,
         blocked_burst=config.agents.blocked_burst,
-        domains=lambda: app.state.identities.load().domains,
+        identities=app.state.identities.load,
+        tz=config.schedules.timezone,
     )
     app.state.ai_watch.stops = stops
     app.state.audit_reader = AuditReader(meta)
@@ -999,6 +1038,8 @@ def create_app(config: AppConfig | None = None, sso_http: HttpFactory | None = N
     app.include_router(app_rows_router, prefix="/api")
     app.include_router(sources_router, prefix="/api")
     app.include_router(plugins_router, prefix="/api")
+    app.include_router(browser_extension_router, prefix="/api")
+    app.include_router(browser_extension_public)
     app.include_router(sso_settings_router, prefix="/api")
     app.include_router(refusals_router, prefix="/api")
     app.include_router(otlp_router, prefix="/api")
@@ -1029,6 +1070,7 @@ def create_app(config: AppConfig | None = None, sso_http: HttpFactory | None = N
     app.include_router(addresses_router, prefix="/api")
     app.include_router(inventory_router, prefix="/api")
     app.include_router(around_router, prefix="/api")
+    app.include_router(admin_change_router, prefix="/api")
     app.include_router(library_router, prefix="/api")
     app.include_router(live_router, prefix="/api")
     app.include_router(timeline_router, prefix="/api")

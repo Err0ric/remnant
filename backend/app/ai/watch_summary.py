@@ -11,13 +11,13 @@ says which; one the viewer may not read says Restricted. No model is called.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from app.ai import consents
+from app.ai import consents, flags
 from app.ai import usage as usage_mod
 from app.ai.agents import agents
 from app.ai.agents import masked as masked_agents
@@ -27,6 +27,7 @@ from app.alerts.items import AlertItem
 from app.core.timing import in_context
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.search.dashboard import Window, _history, comparisons_start, zone
+from app.search.identity import IdentityMap, page_map, people
 
 CHART_DAYS = 30
 TOP = 10
@@ -63,27 +64,46 @@ SENSITIVE_DRILL = (
 )
 
 
-class _Use:
-    """One service's use in the period, from the daily rows."""
+class Use:
+    """One service's use in the period, from the daily rows: the names of its people as
+    seen (counted by `tally`), its devices, and those seen with a person."""
 
     def __init__(self) -> None:
         self.people: set[str] = set()
         self.machines: set[str] = set()
+        self.matched: set[str] = set()  # devices seen with a person
         self.events = 0
         self.first: datetime | None = None
         self.last: datetime | None = None
 
-    def add(self, who: Any, machine: Any, events: Any, first: datetime | None,
-            last: datetime | None) -> None:  # fmt: skip
+    def add(self, who: Any, machine: Any, events: Any, first: datetime | None = None,
+            last: datetime | None = None) -> None:  # fmt: skip
         if who:
             self.people.add(str(who))
         if machine:
             self.machines.add(str(machine))
+            if who:
+                self.matched.add(str(machine))
         self.events += int(events or 0)
         if first is not None and (self.first is None or first < self.first):
             self.first = first
         if last is not None and (self.last is None or last > self.last):
             self.last = last
+
+
+def tally(uses: Iterable[Use], ident: IdentityMap) -> tuple[int, int]:
+    """People (one per Identities key, `identity.people`) and devices seen with no person,
+    over these services' use, kept apart (owner, 2026-10-22): a device counts only when no
+    row of these services names a person for it. AI Watch and AI usage Activity count
+    their people and devices with this, so the same services give the same numbers."""
+    names: set[str] = set()
+    machines: set[str] = set()
+    matched: set[str] = set()
+    for u in uses:
+        names |= u.people
+        machines |= u.machines
+        matched |= u.matched
+    return len(people(names, ident)), len(machines - matched)
 
 
 @dataclass(slots=True)
@@ -114,26 +134,6 @@ class Card:
     drill_before: str | None = None
     devices_drill: str | None = None
     blocked_drill: str | None = None
-
-
-class _Users:
-    """People, and devices seen without a person, kept apart."""
-
-    def __init__(self) -> None:
-        self.people: set[str] = set()
-        self.matched: set[str] = set()  # devices seen with a person
-        self.devices: set[str] = set()
-
-    def add(self, who: Any, machine: Any) -> None:
-        if who:
-            self.people.add(str(who))
-            if machine:
-                self.matched.add(str(machine))
-        elif machine:
-            self.devices.add(str(machine))
-
-    def unmatched(self) -> int:
-        return len(self.devices - self.matched)
 
 
 @dataclass(slots=True)
@@ -211,11 +211,14 @@ def summary(
     days: int,
     tz: str = "UTC",
     named: bool = True,
+    ident: IdentityMap | None = None,
+    role: str | None = None,
 ) -> Summary:
     """`allowed` is the viewer's sources (None: all); `items` the AI Watch items they may
     see (readable or not); `kinds` the install's sources by class (`source_classes`),
     to tell "needs a source" from "restricted". Without `named` (no View people in AI
-    usage, D242) the cards' text and the new agents show machines, never names."""
+    usage, D242) the cards' text and the new agents show machines, never names. `ident`
+    is the Identities map and `role` the viewer's, for counting people (`page_map`)."""
     now = now.astimezone(UTC)
     where = zone(tz)
     today = now.astimezone(where).date()
@@ -245,7 +248,9 @@ def summary(
         named,
     )
     try:
-        rows, read = usage.daily(QueryScope(allowed, start, now), where.key, cur_start, prev_start)
+        # The daily use rows with Copilot's conversations among them, as Activity reads them.
+        days_found = usage.days(QueryScope(allowed, start, now), where.key, cur_start, prev_start)
+        rows, read = days_found.rows, days_found.sources
         signals, read_signals, signal_names = signals_job.result()
     finally:
         pool.shutdown(wait=False)
@@ -257,43 +262,38 @@ def summary(
     def status(sid: str) -> str:
         return services[sid].status
 
-    cur_svcs: set[str] = set()
-    prev_svcs: set[str] = set()
-    # People and devices are counted apart (owner, 2026-10-22): a device counts only when
-    # no event of the period names its person.
-    cur = _Users()
-    prev = _Users()
-    # People this period on a service of each status (a person can be on both).
-    people_by_status: dict[str, set[str]] = defaultdict(set)
     chart: dict[date, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    # The top services and the first-seen times come from these same rows: one query of
-    # events for the whole section (F63).
-    use: dict[str, _Use] = {}
+    # The top services, the people cards, and the first-seen times come from these same
+    # rows: one query of events for the whole section (F63). `use` is this period's, `was`
+    # the period before's.
+    use: dict[str, Use] = {}
+    was: dict[str, Use] = {}
     first_in_rows: dict[str, datetime] = {}
     chart_svcs: set[str] = set()
     for sid, who, machine, day_v, events, last, first, period in rows:
         if not is_use(sid):
             continue
         d = _day(day_v)
-        st = status(sid)
         f = _ts(first)
         if f is not None and (sid not in first_in_rows or f < first_in_rows[sid]):
             first_in_rows[sid] = f
-        if period == 2:
-            use.setdefault(sid, _Use()).add(who, machine, events, f, _ts(last))
+        if period in (1, 2):
+            (use if period == 2 else was).setdefault(sid, Use()).add(
+                who, machine, events, f, _ts(last)
+            )
         if d >= today - timedelta(days=CHART_DAYS - 1):
-            chart[d][st] += int(events)
+            chart[d][status(sid)] += int(events)
             chart_svcs.add(sid)
-        unapproved = st != "approved"
-        if period == 2:
-            if unapproved:
-                cur_svcs.add(sid)
-                cur.add(who, machine)
-                if who:
-                    people_by_status[st].add(str(who))
-        elif period == 1 and unapproved:
-            prev_svcs.add(sid)
-            prev.add(who, machine)
+    # One person under every form of their name (ADR-0018), over the names these rows show.
+    seen = page_map(ident or IdentityMap(), role, (r[1] for r in rows))
+    cur_svcs = {sid for sid in use if status(sid) != "approved"}
+    prev_svcs = {sid for sid in was if status(sid) != "approved"}
+
+    def on(of: dict[str, Use], *statuses: str) -> tuple[int, int]:
+        """People and devices on services of these statuses (a person can be on both)."""
+        return tally((u for sid, u in of.items() if status(sid) in statuses), seen)
+
+    cur_people, cur_devices = on(use, "not_approved", "unreviewed")
 
     table = catalog.domain_table()
 
@@ -320,13 +320,13 @@ def summary(
         Card(
             "people",
             "People using AI not yet approved",
-            len(cur.people),
-            len(prev.people),
-            f"{len(people_by_status['not_approved'])} on not approved,"
-            f" {len(people_by_status['unreviewed'])} on unreviewed"
-            if cur.people
+            cur_people,
+            on(was, "not_approved", "unreviewed")[0],
+            f"{on(use, 'not_approved')[0]} on not approved,"
+            f" {on(use, 'unreviewed')[0]} on unreviewed"
+            if cur_people
             else "",
-            devices=cur.unmatched(),
+            devices=cur_devices,
             drill=use_drill(unapproved_ids, "people"),
             devices_drill=use_drill(unapproved_ids, "devices"),
         ),
@@ -351,22 +351,17 @@ def summary(
     )  # fmt: skip
     cards.insert(2, _agents_card(firsts, items, readable, cur_start, prev_start, kinds, allowed))
 
-    def first_ever(sid: str, seen: datetime | None) -> datetime | None:
-        found = [t for t in (seen, first_in_rows.get(sid), index.get(f"service:{sid}")) if t]
-        return min(found) if found else None
-
-    ranked = sorted(
-        use.items(), key=lambda p: (-len(p[1].people), -p[1].events, services[p[0]].name)
-    )
+    counted = {sid: tally([u], seen)[0] for sid, u in use.items()}
+    ranked = sorted(use.items(), key=lambda p: (-counted[p[0]], -p[1].events, services[p[0]].name))
     top = [
         TopService(
             sid,
             services[sid].name,
             services[sid].status,
-            len(u.people),
+            counted[sid],
             len(u.machines),
             u.events,
-            _iso(first_ever(sid, u.first)),
+            _iso(flags.first_ever(index, f"service:{sid}", u.first, first_in_rows.get(sid))),
             _iso(u.last),
         )
         for sid, u in ranked[:TOP]
@@ -444,16 +439,10 @@ def _firsts(
         if readable(i):
             item_of[i.subject] = i.item_id
 
-    def first_of(key: str, seen: datetime | None) -> datetime | None:
-        earlier = index.get(key)
-        if seen is None or (earlier is not None and earlier < seen):
-            return earlier
-        return seen
-
     out: list[NewThing] = []
     for sid, seen in services_first.items():
-        first = first_of(f"service:{sid}", seen)
-        if first is not None and first >= cutoff and sid in known:
+        first = flags.first_ever(index, f"service:{sid}", seen)
+        if first is not None and flags.is_new(first, cutoff) and sid in known:
             out.append(
                 NewThing(
                     "service",
@@ -464,8 +453,8 @@ def _firsts(
                 )
             )
     for m in usage.mcp(scope):
-        first = first_of(f"mcp:{m.name}", _ts(m.first_seen))
-        if first is not None and first >= cutoff:
+        first = flags.first_ever(index, f"mcp:{m.name}", _ts(m.first_seen))
+        if first is not None and flags.is_new(first, cutoff):
             out.append(
                 NewThing("mcp", m.name, m.name, first.isoformat(), item_of.get(f"mcp:{m.name}"))
             )
@@ -474,8 +463,8 @@ def _firsts(
     shown_ids = {} if named else {orig.agent: a.agent for a, orig in pairs}
     owned = {a.agent for shown, a in pairs if shown.owners}
     for shown, a in pairs:
-        first = first_of(f"agent:{a.agent}", _ts(a.first_seen))
-        if first is not None and first >= cutoff:
+        first = flags.first_ever(index, f"agent:{a.agent}", _ts(a.first_seen))
+        if first is not None and flags.is_new(first, cutoff):
             out.append(
                 NewThing(
                     "agent",

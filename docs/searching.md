@@ -53,6 +53,10 @@ Since the F66 parser update (directory audit 1.1.0, Management Activity 1.2.0, s
 | The person signed in, or an app did in the background | `is_interactive` | sign-ins `isInteractive` (sign-ins 1.2.0 on) |
 | Permissions asked for | `privileges` | The consent's scope list |
 | Consent type, permission resource | `unmapped` (`$.consent_type`, `$.permission_resource`) | No OCSF column for these |
+| The app Copilot ran in, its conversation | `ai_app_host`, `ai_thread_id` | Copilot interactions' `AppHost`, `ThreadId` (Management Activity 1.3.0 on) |
+| Microsoft marked a jailbreak, or a cross-prompt injection in what Copilot read | `ai_jailbreak`, `ai_xpia` | Any message's `JailbreakDetected`, any resource's `XPIADetected` (1.3.0 on) |
+| How many resources Copilot read | `ai_resource_count` | The length of `AccessedResources` (1.3.0 on) |
+| The sensitivity labels of what Copilot read, and the plugins or agents it used, as ids | `ai_label_ids`, `ai_plugin_ids` | Each `AccessedResources[].SensitivityLabelId`; each `AISystemPlugin[].Id` and a Copilot Studio agent's `AppIdentity` (`Copilot.Studio.`...), distinct, joined with commas (1.4.0 on) |
 
 A failed sign-in's class comes from its code: `signin_class(status_code::INTEGER)` gives `failed`, `interrupted`, `expired`, or `other` (D158), with the classes in force on this install. For sign-ins stored before 1.2.0, read the code from the record: `signin_class(TRY_CAST(json_extract_string(raw, '$.status.errorCode') AS INTEGER))`. Only `failed` counts as Failed sign-ins on the Dashboard and Microsoft 365 pages.
 
@@ -122,7 +126,7 @@ The query library ships tested questions for common sources, grouped in packs: M
 | Microsoft 365 | `m365_app_consent` | Apps people granted access to their data, per app: the start of most consent-phishing cases (T1528). | `m365_directory_audit`, `m365_management_activity` |
 | Microsoft 365 | `m365_user_consent` | Each consent, with the permissions asked for: read the scopes before deciding a consent was harmless. | `m365_directory_audit`, `m365_management_activity` |
 | Microsoft 365 | `m365_new_service_principals` | Apps added to the tenant that Microsoft did not provision: where app risk starts. | `m365_directory_audit`, `m365_management_activity` |
-| Microsoft 365 | `m365_admin_changes` | Role grants, Conditional Access edits, password resets by admins, and new app credentials change who can do what (T1098). | `m365_directory_audit`, `m365_management_activity` |
+| Microsoft 365 | `m365_admin_changes` | Role grants, Conditional Access edits, password resets by admins, new app credentials, and Exchange mail security changes (mail flow rules, allow and block lists, anti-phishing and spam policies, connectors, DKIM, accepted domains, forwarding, mailbox permissions) change who can do what and what mail gets through (T1098, T1566). Uses the one admin change rule, `admin_change(message, raw)`. | `m365_directory_audit`, `m365_management_activity` |
 | Microsoft 365 | `m365_copilot_activity` | Who uses Microsoft 365 Copilot and how much: AI use the network logs cannot see (AML.T0057 monitoring). | `m365_management_activity` |
 | Microsoft 365 | `m365_external_sharing` | Anyone links and invitations to outside people are how files leave the tenant on purpose or by mistake (T1567). | `m365_management_activity` |
 | Microsoft 365 | `m365_dlp_matches` | Data loss prevention matches show sensitive data moving in mail, files, and Teams. | `m365_management_activity` |

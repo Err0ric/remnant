@@ -124,7 +124,8 @@ describe("Command palette", () => {
     const dialog = await openWithKeys();
     const box = within(dialog).getByRole("combobox");
     for (const [typed, label] of [
-      ["mcp servers", "Agents › MCP servers"],
+      ["mcp servers", "AI usage › Inventory"],
+      ["claude accounts", "AI usage › Inventory"],
       ["rules", "Alerts › Rules"],
       ["collectors", "Health › Collectors"],
       // The old tab names still find Health.
@@ -135,10 +136,12 @@ describe("Command palette", () => {
       ["mcp rules", "AI watch and catalog"],
       ["people & devices", "People & devices"],
       ["saved searches", "Logs › Saved searches"],
-      // The Microsoft 365 views of Logs (ADR-0052 section 3.3).
-      ["entra", "Logs › Microsoft 365 sign-ins"],
-      ["inbox rules", "Logs › Microsoft 365 mail"],
-      ["conditional access", "Logs › Microsoft 365 admin"],
+      // Microsoft 365 under Investigate (owner, 2026-11-18).
+      ["microsoft 365", "Microsoft 365"],
+      ["entra", "Microsoft 365 › Sign-ins"],
+      ["inbox rules", "Microsoft 365 › Mail"],
+      ["conditional access", "Microsoft 365 › Admin"],
+      ["sharepoint", "Microsoft 365 › Admin"],
     ] as const) {
       await userEvent.clear(box);
       await userEvent.type(box, typed);

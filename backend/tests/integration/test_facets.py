@@ -8,6 +8,7 @@ from app.api import query as query_api
 from app.core.errors import QueryTimeoutError
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.search import facet_days
+from app.search.entities import CLASS_NAMES
 from tests.integration.test_schedules import make_lab
 
 
@@ -171,3 +172,17 @@ def test_a_whole_range_too_slow_to_count_is_counted_over_the_newest_days_with_ma
 def test_counts_of_the_whole_range_say_nothing_was_left_out(lab: dict[str, Any]) -> None:
     body = facets(lab["admin"], {"text": ""}, lab["h"]).json()
     assert body["sampled_days"] is None and body["sampled_items"] is None
+
+
+def test_an_event_class_carries_its_name_from_the_one_list(lab: dict[str, Any]) -> None:
+    res = facets(lab["admin"], {"text": ""}, lab["h"])
+    assert res.status_code == 200, res.text
+    classes = next(f["values"] for f in res.json()["facets"] if f["field"] == "class_uid")
+    named = [v for v in classes if v["value"] is not None]
+    assert named
+    for v in classes:
+        want = CLASS_NAMES.get(int(v["value"])) if v["value"] is not None else None
+        assert v["label"] == want, v
+    assert any(v["label"] for v in named)
+    others = [v for f in res.json()["facets"] if f["field"] != "class_uid" for v in f["values"]]
+    assert all(v["label"] is None for v in others)

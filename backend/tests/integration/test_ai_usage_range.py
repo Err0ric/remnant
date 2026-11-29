@@ -84,15 +84,11 @@ def lab(tmp_path: Any) -> Iterator[dict[str, Any]]:
 def _answer(usage: Usage, scope: QueryScope) -> tuple[Any, ...]:
     services, read = usage._all_services(scope)
     shown = sorted(
-        (u.service.id, u.events, u.people, u.machines, str(u.first_seen), str(u.last_seen),
-         tuple(u.top_people), tuple(u.top_machines))
+        (u.service.id, u.events, len(u.people), u.machines, str(u.first_seen), str(u.last_seen),
+         tuple(u.people), tuple(u.top_machines))
         for u in services
     )  # fmt: skip
-    net = sorted(
-        (n.who, tuple(n.services), n.lookups, n.devices, n.last_seen, n.machine)
-        for n in usage.claude_network_people(scope)
-    )  # fmt: skip
-    return shown, net, sorted(read)
+    return shown, sorted(read)
 
 
 def _both(lab: dict[str, Any], scope: QueryScope, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:  # fmt: skip

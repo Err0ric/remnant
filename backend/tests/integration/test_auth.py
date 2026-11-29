@@ -199,9 +199,9 @@ def test_login_rate_limited(tmp_path: Path) -> None:
 
 def test_disabled_user_cannot_login(tmp_path: Path) -> None:
     c = make(tmp_path, "127.0.0.1")
-    add_user(c, "kelly", "analyst", disabled=True)
+    add_user(c, "judy", "analyst", disabled=True)
     assert (
-        c.post("/api/auth/login", json={"username": "kelly", "password": PASSWORD}).status_code
+        c.post("/api/auth/login", json={"username": "judy", "password": PASSWORD}).status_code
         == 401
     )
 

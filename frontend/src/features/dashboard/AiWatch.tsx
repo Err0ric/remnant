@@ -18,6 +18,7 @@ import { openDrill } from "@/lib/drill";
 import { localDayBounds } from "@/lib/localTime";
 import { EntityLink } from "@/components/EntityLink";
 import { PeoplePending } from "@/components/PeoplePending";
+import { RECALCULATING } from "@/components/Recalculating";
 import { AiWatchFailing } from "./AiWatchFailing";
 import { InlineError } from "@/components/InlineError";
 import { When } from "@/components/When";
@@ -161,11 +162,18 @@ function AiWatchCard({ days, isAdmin }: { days: number; isAdmin: boolean }) {
   return (
     <Panel
       title="AI Watch"
-      note={compareLine(
-        s.compared ?? true,
-        s.starts ?? null,
-        days === 1 ? "the previous 24 hours" : `the previous ${days} days`,
-      )}
+      // While the corrected summary is built (D294), the title row says so in place of the
+      // comparison line, which mixes old and new counts meanwhile: the box keeps its height,
+      // so nothing under it moves when the answer arrives (DESIGN 6.0 Loading).
+      note={
+        s.recalculating
+          ? RECALCULATING
+          : compareLine(
+              s.compared ?? true,
+              s.starts ?? null,
+              days === 1 ? "the previous 24 hours" : `the previous ${days} days`,
+            )
+      }
       action={<CardAction onClick={() => navigate("ai", "services")}>Open AI usage</CardAction>}
     >
       <AiWatchFailing isAdmin={isAdmin} />
@@ -459,7 +467,12 @@ function Card({ card, days, odd, history, bounds }: CardProps) {
                 {card.blocked.toLocaleString()} blocked consent{" "}
                 {card.blocked === 1 ? "attempt" : "attempts"}
               </button>
-              <span className="line-clamp-2 text-sm text-text-muted" title={card.blocked_context}>
+              {/* Three lines, then the whole on hover: the server bounds only the scopes; the
+                  app name and the person come from log data. */}
+              <span
+                className="line-clamp-3 text-sm text-text-muted [overflow-wrap:anywhere]"
+                title={card.blocked_context}
+              >
                 {card.blocked_context}
               </span>
             </>
@@ -574,7 +587,12 @@ function Top({ summary }: { summary: AiWatchSummary }) {
                 <th className="py-1 pr-3">Service</th>
                 <th className="py-1 pr-3">Status</th>
                 <th className="py-1 pr-3 text-right">People</th>
-                <th className="py-1 pr-3 text-right">Devices</th>
+                <th
+                  className="py-1 pr-3 text-right"
+                  title="Every device that used the service, with or without a person matched"
+                >
+                  Devices
+                </th>
                 <th className="hidden py-1 pr-3 2xl:table-cell">First seen</th>
                 <th className="py-1">Last seen</th>
               </tr>

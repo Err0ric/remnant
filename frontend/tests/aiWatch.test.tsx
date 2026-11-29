@@ -68,6 +68,10 @@ describe("AI Watch on the Dashboard (ADR-0035 Part 2)", () => {
     expect(within(watch).getByText("App consent grants")).toBeVisible();
     expect(within(watch).getByText(/^Latest: Lab Notes App/)).toBeVisible();
     expect(within(watch).getByText(/^Blocked: Lab Notes Beta/)).toBeVisible();
+    // The app name and person are log data: three lines at most, the whole on hover.
+    const blocked = within(watch).getByText(/^Blocked: Lab Notes Beta/);
+    expect(blocked).toHaveClass("line-clamp-3");
+    expect(blocked).toHaveAttribute("title", blocked.textContent);
     // Older days still being re-checked: said, never a failure (owner, 2026-10-29).
     expect(within(watch).getByRole("status")).toHaveTextContent(
       "Rebuilding people for 3 of 30 days",
@@ -139,6 +143,11 @@ describe("AI Watch on the Dashboard (ADR-0035 Part 2)", () => {
     const gemini = within(top).getByRole("link", { name: "Gemini" }).closest("tr")!;
     expect(gemini.querySelectorAll("td")[2]).toHaveTextContent(/^0$/);
     expect(gemini).not.toHaveTextContent("·");
+    // Devices here are every device, unlike Activity's "Devices not matched"; hover says so.
+    expect(within(top).getByRole("columnheader", { name: "Devices" })).toHaveAttribute(
+      "title",
+      "Every device that used the service, with or without a person matched",
+    );
     // The page window drives the block (ADR-0038 edit 10): no toggle of its own.
     expect(within(watch).queryByRole("button", { name: "30 days" })).toBeNull();
     const win = screen.getByRole("group", { name: "Time window" });
@@ -256,7 +265,9 @@ describe("Dashboard sections (ADR-0038 edit 10)", () => {
     // Not set: an admin gets the link instead of a number.
     expect(within(identity).getByRole("button", { name: "Set approved countries" })).toBeVisible();
     expect(within(identity).getByText("12 of 400 sign-ins failed (3.0%)")).toBeVisible();
-    expect(within(identity).getByRole("link", { name: "dana.k@example.com" })).toBeVisible();
+    // The line under Failed sign-ins starts at the left edge, as every other subline does.
+    expect(within(identity).getByRole("button", { name: /not counted/ })).toHaveClass("text-left");
+    expect(within(identity).getByRole("link", { name: "dana@example.com" })).toBeVisible();
     // Failed sign-ins: an amber line with the window before dashed, values on the keys.
     const trend = within(identity).getByRole("img", { name: /^Failed sign-ins per hour: 12 in/ });
     expect(trend).toHaveAccessibleName(/8 in the window before/);
@@ -267,6 +278,10 @@ describe("Dashboard sections (ADR-0038 edit 10)", () => {
     );
     const attacks = screen.getByRole("region", { name: "Attacks and access" });
     expect(within(attacks).getByText(/office addresses count as external/)).toBeVisible();
+    // A KPI's context line shows in full, never cut at two lines.
+    expect(within(attacks).getByText("SSH, Windows, VPN, and other logins")).not.toHaveClass(
+      "line-clamp-2",
+    );
     expect(within(attacks).getByRole("img", { name: "bastion: peak 9, total 14" })).toBeVisible();
     // A network name is cut in the middle (D257); its title is the whole name.
     expect(within(attacks).getByTitle("AS64500 Example Net")).toBeVisible();
@@ -291,7 +306,9 @@ describe("Dashboard sections (ADR-0038 edit 10)", () => {
     // saying when comparisons start, not a note under every number (owner, 2026-11-02).
     // The date is the server's (`history.starts`): the page does no date math (item 8).
     expect(
-      within(attacks).getByText(/^Comparisons start Nov 3, when the window before has data/),
+      within(attacks).getByText(
+        /^No comparison yet: comparisons start Nov 3, once the 7 days before have data/,
+      ),
     ).toBeVisible();
     expect(within(attacks).queryByText("Not enough history for comparison")).toBeNull();
     expect(within(attacks).queryByText("↑ 18")).not.toBeInTheDocument();
@@ -321,7 +338,7 @@ describe("Dashboard sections (ADR-0038 edit 10)", () => {
     expect(window.localStorage.getItem("dashboard.window")).toBe("24h");
     // Each section's View all opens its full list: Sign-ins, Logs, Alerts > Rules.
     for (const [name, path] of [
-      ["Identity", "/investigate/views"],
+      ["Identity", "/investigate/microsoft-365"],
       ["Attacks and access", "/investigate/logs"],
       ["Detections", "/alerts/rules"],
     ] as const) {
@@ -366,5 +383,26 @@ describe("AI Watch: no data after the newest event's own date", () => {
       });
     });
     expect(await screen.findByText(/no data after Oct 8/)).toBeVisible();
+  });
+});
+
+describe("Dashboard Identity: sign-ins that began mid-window", () => {
+  it("names the data start in the legend, so the caption keeps one line", async () => {
+    await renderAt("/dashboard", undefined, (spy) => {
+      const base = spy.getMockImplementation() as typeof fetch;
+      spy.mockImplementation(async (input, init) => {
+        const res = await base(input, init);
+        if (!String(input).includes("/api/dashboard/sections")) return res;
+        const s = await res.json();
+        // Sign-ins from Oct 27, the fourth of the window's seven days.
+        if (s.identity) s.identity.history = { compared: false, since: "2026-10-27T05:00:00Z" };
+        return new Response(JSON.stringify(s), {
+          headers: { "Content-Type": "application/json" },
+        });
+      });
+    });
+    const identity = await loadedRegion("Identity");
+    expect(within(identity).getByText("12 of 400 sign-ins failed (3.0%)")).toBeVisible();
+    expect(within(identity).getByText("No data before Oct 27")).toBeVisible();
   });
 });

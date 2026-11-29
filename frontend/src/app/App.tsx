@@ -42,6 +42,13 @@ const PluginsPage = lazy(
     import("@/features/settings/PluginsPage").then((m) => ({ default: m.PluginsPage })),
   ),
 );
+const BrowserExtensionPage = lazy(
+  withChunkReload(() =>
+    import("@/features/settings/BrowserExtensionPage").then((m) => ({
+      default: m.BrowserExtensionPage,
+    })),
+  ),
+);
 const M365Page = lazy(
   withChunkReload(() => import("@/features/m365/M365Page").then((m) => ({ default: m.M365Page }))),
 );
@@ -334,13 +341,14 @@ export function App({ initialTheme, queryClient }: AppProps) {
                           <SsoPage />
                         ) : page === "plugins" && (!user || user.role === "admin") ? (
                           <PluginsPage />
+                        ) : page === "browserext" && (!user || user.role === "admin") ? (
+                          <BrowserExtensionPage />
                         ) : page === "m365" ? (
                           <M365Page />
-                        ) : page === "ai" || page === "agents" ? (
+                        ) : page === "ai" ? (
                           <AiUsagePage
                             isAdmin={!user || user.role === "admin"}
                             canExport={!user || user.role !== "auditor"}
-                            area={page}
                           />
                         ) : page === "identities" && (!user || user.role === "admin") ? (
                           <IdentitiesPage />

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.ai import accounts, agents_overview, session_summary, sessions
+from app.ai import accounts, session_summary, sessions
 from app.engine.narrow import pinned_templates
 
 
@@ -16,17 +16,10 @@ from app.engine.narrow import pinned_templates
         ("steps", sessions.STEPS_SQL),
         ("summary", session_summary.SUMMARY_SQL),
         ("accounts", accounts.ACCOUNTS_SQL),
-        ("tools", agents_overview.TOOLS_SQL),
-        ("missing", agents_overview.MISSING_SQL),
     ],
 )
 def test_hook_queries_read_only_hook_records(name: str, sql: str) -> None:
     assert pinned_templates(sql) == {"claude_hooks"}, name
-
-
-def test_the_overview_reads_the_three_agent_templates() -> None:
-    want = {"claude_hooks", "claude_code_otel", "mcp_inventory"}
-    assert pinned_templates(agents_overview.OVERVIEW_SQL) == want
 
 
 def test_one_copy_still_leaves_test_records_out() -> None:

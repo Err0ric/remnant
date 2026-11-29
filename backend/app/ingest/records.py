@@ -23,6 +23,9 @@ class DecodedLine:
     # An envelope from outside the line (Loki stream labels), used when the line has no
     # syslog header of its own. Never changes `text`.
     hint: Envelope | None = None
+    # Received from an API connector (Microsoft 365, Anthropic, Proxmox), not read from a
+    # file or a listener: a template's `match.connector_only` lines parse only then (D284).
+    connector: bool = False
 
 
 def decode_frame(frame: Frame, encoding: str = "utf-8") -> DecodedLine:

@@ -51,14 +51,18 @@ def test_agent_with_a_new_mcp_server_is_changed(lab: dict[str, Any]) -> None:
     assert inv.label == "Cursor MCP setup on ws-0042" and inv.state == "new"
 
 
-def test_agents_endpoint_is_scoped(
+def test_the_inventory_s_agents_are_scoped(
     lab: dict[str, Any], pin_now: Callable[[datetime], None]
 ) -> None:
     pin_now(datetime(2026, 10, 10, 13, 0, tzinfo=UTC))  # after this file's event dates
-    res = lab["admin"].get("/api/ai/agents")
-    assert res.status_code == 200, res.text
-    assert any(a["kind"] == "Claude Code" for a in res.json())
-    assert lab["ana"].get("/api/ai/agents").json() == []  # Linux sources only
+
+    def listed(who: str) -> list[dict[str, Any]]:
+        res = lab[who].get("/api/ai/inventory")
+        assert res.status_code == 200, res.text
+        return [i for i in res.json()["items"] if i["type"] == "agent"]
+
+    assert any(i["where"] == ["Claude Code"] for i in listed("admin"))
+    assert listed("ana") == []  # Linux sources only
 
 
 def test_watch_alerts_agent_changes_once(lab: dict[str, Any]) -> None:
@@ -143,5 +147,6 @@ def test_one_person_on_two_machines_is_one_agent_listing_both(
     assert got == {"ws-alpha": 3, "ws-zulu": 0}  # each machine's own events
     assert [m.name for m in d.machines] == ["ws-alpha", "ws-zulu"]
     pin_now(NOW + timedelta(hours=1))  # the same "now" as above, on any day
-    out = next(x for x in a.get("/api/ai/agents").json() if x["agent"] == d.agent)
-    assert [m["name"] for m in out["machines"]] == ["ws-alpha", "ws-zulu"]
+    items = a.get("/api/ai/inventory").json()["items"]
+    out = next(i for i in items if i["type"] == "agent" and i["key"] == d.agent)
+    assert (out["name"], out["devices"]) == (d.label, 2)

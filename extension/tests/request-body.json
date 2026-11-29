@@ -1,0 +1,67 @@
+{
+  "records": [
+    {
+      "kind": "prompt",
+      "time": "2026-11-20T09:01:00Z",
+      "host": "chatgpt.com",
+      "extension_version": "1.0.0",
+      "account": "alice@example.com",
+      "device": "ws-0042",
+      "count": 1,
+      "total_chars": 39
+    },
+    {
+      "kind": "paste",
+      "time": "2026-11-20T09:02:00Z",
+      "host": "chatgpt.com",
+      "extension_version": "1.0.0",
+      "account": "alice@example.com",
+      "device": "ws-0042",
+      "count": 1,
+      "total_chars": 78
+    },
+    {
+      "kind": "upload",
+      "time": "2026-11-20T09:03:00Z",
+      "host": "chatgpt.com",
+      "extension_version": "1.0.0",
+      "account": "alice@example.com",
+      "device": "ws-0042",
+      "count": 2,
+      "total_bytes": 60253,
+      "files": [
+        {
+          "name": "q3-plan.pdf",
+          "type": "pdf",
+          "size": 48213
+        },
+        {
+          "name": "notes.docx",
+          "type": "docx",
+          "size": 12040
+        }
+      ]
+    },
+    {
+      "kind": "visit",
+      "time": "2026-11-20T09:05:00Z",
+      "host": "chatgpt.com",
+      "extension_version": "1.0.0",
+      "account": "alice@example.com",
+      "device": "ws-0042",
+      "start": "2026-11-20T09:00:00Z",
+      "end": "2026-11-20T09:05:00Z",
+      "active_seconds": 240
+    },
+    {
+      "kind": "paste",
+      "time": "2026-11-20T09:00:00Z",
+      "host": "chatgpt.com",
+      "extension_version": "1.0.0",
+      "account": "alice@example.com",
+      "device": "ws-0042",
+      "count": 1,
+      "total_chars": 1
+    }
+  ]
+}

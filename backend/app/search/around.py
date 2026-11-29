@@ -44,6 +44,12 @@ TARGET = (
     "coalesce(nullif(dst_endpoint_hostname, ''), nullif(resource_name, ''),"
     " nullif(dst_endpoint_ip, ''))"
 )
+# The address behind a host name. A source or parser version that stores no name (firewall
+# traffic rows; URL rows before their parser kept the host) holds the same site as this
+# address alone, so a named row is also known by it: beside such rows the hint is by address.
+HOST_IP = (
+    "CASE WHEN nullif(dst_endpoint_hostname, '') IS NOT NULL THEN nullif(dst_endpoint_ip, '') END"
+)
 
 EVENT_SQL = f"""
 SELECT {_TS}, source_id, actor_user_name, device_hostname, src_endpoint_ip
@@ -149,16 +155,18 @@ def _first_seen(
     engine: QueryEngine, allowed: list[str] | None, cond: str, event_id: str, t: datetime
 ) -> str | None:
     """The nearest earlier row in the window whose destination is new for this person or
-    device: not reached in the HISTORY before the window. Two bounded queries."""
+    device: not reached in the HISTORY before the window, by its name or, for a host, as
+    the bare address a row without the name has. Two bounded queries."""
     near = engine.run(
-        f"SELECT event_id, {TARGET} AS v FROM events WHERE ({cond}) AND event_id <> $id"  # noqa: S608  # escaped literals only
+        f"SELECT event_id, {TARGET} AS v, {HOST_IP} AS ip FROM events"  # noqa: S608  # escaped literals only
+        f" WHERE ({cond}) AND event_id <> $id"
         f" AND {_TS} < $at AND {TARGET} IS NOT NULL ORDER BY {_TS} DESC LIMIT {MAX_ROWS}",
         QueryScope(allowed, t - SPAN, t), {"id": event_id, "at": t}, timeout_s=TIMEOUT_S,
         name="around.first",
     ).rows  # fmt: skip
     if not near:
         return None
-    values = sorted({str(v) for _, v in near})
+    values = sorted({str(x) for _, v, ip in near for x in (v, ip) if x})
     sql = (
         f"SELECT DISTINCT {TARGET} FROM events WHERE ({cond})"  # noqa: S608  # escaped literals only
         f" AND list_contains($values, {TARGET})"
@@ -168,4 +176,4 @@ def _first_seen(
         timeout_s=TIMEOUT_S, name="around.history",
     ).rows  # fmt: skip
     seen = {str(r[0]) for r in before}
-    return next((str(i) for i, v in near if str(v) not in seen), None)
+    return next((str(i) for i, v, ip in near if not {str(v), str(ip or v)} & seen), None)

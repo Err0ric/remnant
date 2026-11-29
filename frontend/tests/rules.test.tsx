@@ -34,7 +34,7 @@ describe("Detection rules", () => {
     await renderAt("/rules");
     const table = await screen.findByRole("table", { name: "Detection rules" });
     expect(await within(table).findByText("Failed logon burst")).toBeInTheDocument();
-    expect(within(table).getByText("Jane Doe")).toBeInTheDocument();
+    expect(within(table).getByText("Jordan Doe")).toBeInTheDocument();
     expect(within(table).getByText("author not stated")).toBeInTheDocument();
     expect(within(table).getAllByText("windows / security")).toHaveLength(2);
     expect(within(table).getByText("win_dc")).toBeInTheDocument();
@@ -51,7 +51,7 @@ describe("Detection rules", () => {
     );
     const panel = await screen.findByRole("region", { name: "Rule run" });
     expect(within(panel).getByText("Failed logon burst")).toBeInTheDocument();
-    expect(within(panel).getByText("by Jane Doe")).toBeInTheDocument();
+    expect(within(panel).getByText("by Jordan Doe")).toBeInTheDocument();
     expect(await within(panel).findByRole("table", { name: "Matches" })).toBeInTheDocument();
     const [body] = bodies(spy, (u) => u.endsWith("/api/rules/r1/run"));
     expect(Date.parse(String(body?.end)) - Date.parse(String(body?.start))).toBe(86_400_000);

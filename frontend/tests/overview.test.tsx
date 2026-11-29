@@ -52,7 +52,7 @@ describe("Health: the former Overview (F55, ADR-0034 row 11)", () => {
     const nav = screen.getByRole("navigation", { name: "Primary" });
     // The former Overview page has no row; "Overview" is now only an area's first tab.
     const overviews = within(nav).queryAllByRole("link", { name: "Overview" });
-    const areas = ["/m365", "/agents"];
+    const areas = ["/m365"];
     expect(overviews.every((a) => areas.includes(a.getAttribute("href") ?? ""))).toBe(true);
   });
 

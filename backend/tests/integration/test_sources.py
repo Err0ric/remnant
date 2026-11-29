@@ -153,10 +153,10 @@ def test_csv_header_survives_restarts(env: dict[str, Path]) -> None:
     write(f, "time,user\n2026-10-09T20:00:00Z,jordan\n")
     store.add(SourceConfig(source_id="vpn", format="csv", path=str(f)))
     svc.run_once()
-    write(f, "2026-10-09T21:00:00Z,kelly\n")
+    write(f, "2026-10-09T21:00:00Z,judy\n")
     fresh, _ = service(env)  # new process, same checkpoints
     assert fresh.run_once() == 1
-    assert count(env, "json_extract_string(unmapped, '$.user') = 'kelly'") == 1
+    assert count(env, "json_extract_string(unmapped, '$.user') = 'judy'") == 1
 
 
 def test_disabled_source_is_skipped(env: dict[str, Path]) -> None:

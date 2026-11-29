@@ -14,7 +14,7 @@ import ipaddress
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.search.drill import lits
@@ -258,28 +258,65 @@ def _core(text: str, entities: list[Entity]) -> set[str]:
     return {w for w in words(text) if not w.isdigit()}
 
 
+# The parameters code fills from what the question names (ADR-0057): the parameter's
+# name and the kind of entity that fills it.
+FILLS: dict[str, Kind] = {"ip": "ip", "person": "user"}
+
+
+def read_params(q: LibraryQuery, entities: list[Entity]) -> dict[str, str] | None:
+    """Every parameter of `q` read by code, or None when code cannot read one (ADR-0057).
+
+    A parameter code fills (`FILLS`) takes the one entity of its kind the question names;
+    none, or two or more, and the model decides, since an example such as "Which tools does
+    alice use?" must never run for everyone because "alice" was not read as a person. Any
+    other parameter must be optional (empty by default, so it narrows nothing)."""
+    out: dict[str, str] = {}
+    for p in q.params:
+        kind = FILLS.get(p.name)
+        if kind is None:
+            if p.default not in (None, ""):
+                return None
+            continue
+        found = [e for e in entities if e.kind == kind]
+        if len(found) != 1:
+            return None
+        out[p.name] = found[0].value
+    return out
+
+
+def taken(e: Entity, q: LibraryQuery, params: dict[str, Any]) -> bool:
+    """A parameter of the entity's own kind holds exactly its value, so the query is
+    narrowed to it even when its output has no column of that kind to filter."""
+    return any(
+        FILLS.get(p.name) == e.kind and str(params.get(p.name, "")).lower() == e.value.lower()
+        for p in q.params
+    )
+
+
 def confident(
     question: str, candidates: list[Candidate], entities: list[Entity]
-) -> Candidate | None:
-    """The one library query that answers the question with no model call, or None.
+) -> tuple[Candidate, dict[str, str]] | None:
+    """The one library query that answers the question with no model call, and its
+    parameters, or None (ADR-0057, owner 2026-11-21).
 
     Confident means: one of the query's reviewed example questions has exactly the same
     words as the question once synonyms, stop words, time words, and named entities are
-    set aside, and no other candidate has such an example. On the eval suites
-    (evals/nl_queries) a word set equal to an example never picked a wrong query, while the
-    closest wrong pick shared 0.8 of its words ("which internal addresses had failed SSH
-    logins" adds a filter the query does not apply), so anything short of all of them is
-    left to the router. A query with its own parameters is left to the router too, which
-    fills them from the question, and so is a question shaped like general guidance."""
+    set aside, no other candidate has such an example, and code read every parameter the
+    query needs (`read_params`). On the eval suites (evals/nl_queries) a word set equal to
+    an example never picked a wrong query, while the closest wrong pick shared 0.8 of its
+    words ("which internal addresses had failed SSH logins" adds a filter the query does
+    not apply), so anything short of all of them is left to the router, and so is a
+    question shaped like general guidance."""
     if GUIDANCE.match(question):
         return None
     want = _core(question, entities)
     if not want:
         return None
     exact = [c for c in candidates if any(_core(a, []) == want for a in c.query.ask)]
-    if len(exact) != 1 or exact[0].query.params:
+    if len(exact) != 1:
         return None
-    return exact[0]
+    params = read_params(exact[0].query, entities)
+    return None if params is None else (exact[0], params)
 
 
 # --- the SQL that runs -------------------------------------------------------------------

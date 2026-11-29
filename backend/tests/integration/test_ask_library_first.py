@@ -176,3 +176,41 @@ def test_a_library_answer_with_no_rows_uses_the_querys_words(hooks: dict[str, An
     got = run.json()
     assert got["rows"] == [] and got["headline"] == words and got["empty"] == words
     assert got["counted"].startswith("Read 1 source") and got["counted"].endswith(words)
+
+
+def test_a_question_naming_the_person_a_query_needs_skips_the_model(
+    hooks: dict[str, Any],
+) -> None:
+    """ADR-0057: the query's one parameter is the person the question names, read by
+    code, so no routing call is made; a question naming no one still goes to the model."""
+    tools = [
+        json.dumps({
+            "signal": "log", "time": "2026-10-26T10:00:00Z", "service": "claude-hooks",
+            "event": "claude_hooks.pre_tool_use",
+            "attr": {"event_name": "claude_hooks.pre_tool_use", "session_id": f"t{i}",
+                     "tool_name": "Bash", "user": who},
+            "body": "claude_hooks.pre_tool_use",
+            "resource": {"service_name": "claude-hooks", "host_name": "ws-alpha"},
+        })
+        for i, who in enumerate(("dana@example.com", "dana", "adana@example.com"))
+    ]  # fmt: skip
+    spec = parse_template((ROOT / "templates" / "starter" / "claude_hooks.yaml").read_text())
+    norm = TemplateNormalizer(spec, "claude_hooks")
+    LakeWriter(hooks["app"].state.engine._lake).write(
+        [norm.normalize(DecodedLine(text=x, bytes_invalid=False, truncated=False)) for x in tools]
+    )
+    body, took = _timed(hooks["c"], "What tools did the agent use for dana@example.com?")
+    assert took < 15.0, took
+    assert hooks["seen"] == []
+    route = body["route"]
+    assert route["by"] == "library" and body["call_ids"] == []
+    assert route["library"]["ref"] == "ai_agents/agents_tools_by_person"
+    assert route["params"] == {"person": ""}  # read by code, narrowed by the exact filter
+    # The exact person filter alone narrows: the query's own looser match is left empty.
+    assert route["filters"] and route["filters"][0].startswith("person = dana@example.com")
+    run = hooks["c"].post(f"/api/ask/{body['ask_id']}/run")
+    assert run.status_code == 200, run.text
+    people = {r[0] for r in run.json()["rows"]}
+    # dana's calls under both names (example.com is the organization's domain), never
+    # adana's, whose address holds "dana".
+    assert people == {"dana", "dana@example.com"}, people

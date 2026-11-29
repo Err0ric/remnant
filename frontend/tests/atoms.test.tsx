@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ChangePill } from "@/components/ChangePill";
 import { EventIdChip } from "@/components/EventIdChip";
 import { OutcomeBadge } from "@/features/audit/OutcomeBadge";
-import { badgeKind, clipMiddle } from "@/features/investigate/LaneGraph";
+import { badgeKind, clipMiddle, labelLines } from "@/features/investigate/LaneGraph";
 import { SeverityBadge } from "@/components/SeverityBadge";
 import { SeverityMark, severityTone } from "@/components/SeverityMark";
 import { STATUS_LABEL, StatusBadge, StatusPicker } from "@/features/ai/StatusBadge";
@@ -234,13 +234,6 @@ describe("State tags (DESIGN.md 2 and 7)", () => {
     expect(badgeKind("New")).toBe("neutral");
   });
 
-  it("tags a new agent with a neutral outline, not the accent", () => {
-    const card = readFileSync("src/features/ai/AgentsCard.tsx", "utf8");
-    const tag = /new: \{ label: "New agent", tint: "([^"]*)" \}/.exec(card)?.[1] ?? "";
-    expect(tag).toBe("border border-border-strong text-text-secondary");
-    expect(card).not.toMatch(/tint: "[^"]*accent/);
-  });
-
   it("outlines a failure and a gate block in danger, a denial in warn, and fills neither", () => {
     render(
       <>
@@ -259,6 +252,11 @@ describe("State tags (DESIGN.md 2 and 7)", () => {
     }
     expect(screen.getByText("success")).toHaveClass("bg-info-bg");
   });
+
+  it("keeps a long outcome on one line", () => {
+    render(<OutcomeBadge outcome="other" label="Interrupted or expired" />);
+    expect(screen.getByText("Interrupted or expired")).toHaveClass("whitespace-nowrap");
+  });
 });
 
 describe("Lane box labels (D257)", () => {
@@ -267,5 +265,25 @@ describe("Lane box labels (D257)", () => {
     expect(clipMiddle("Office 365 SharePoint Online", 20)).toHaveLength(20);
     expect(clipMiddle("claude", 20)).toBe("claude");
     expect(clipMiddle("m365_management_activity", 6)).toMatch(/^m…/);
+  });
+
+  it("put a long label on two lines, so names that differ in the middle stay apart", () => {
+    expect(labelLines("claude", 22)).toEqual(["claude"]);
+    expect(labelLines("claude_hooks.pre_tool_use", 22)).toEqual(["claude_hooks.", "pre_tool_use"]);
+    expect(labelLines("claude_hooks.post_tool_use", 22)).toEqual([
+      "claude_hooks.",
+      "post_tool_use",
+    ]);
+    expect(labelLines("Sign-in interrupted or expired", 22)).toEqual([
+      "Sign-in interrupted",
+      "or expired",
+    ]);
+    // Never inside a word: at a capital in a Verb-Noun or CamelCase name.
+    expect(labelLines("New-TenantAllowBlockListSpoofItems", 22)).toEqual([
+      "New-TenantAllowBlock",
+      "ListSpoofItems",
+    ]);
+    // No boundary at all: a hard break, and a second line still too long is cut in the middle.
+    expect(labelLines("a".repeat(30), 10)).toEqual(["a".repeat(10), "a…aaaaaaaa"]);
   });
 });

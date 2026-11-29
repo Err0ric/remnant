@@ -13,7 +13,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from app.ai.catalog import NON_USAGE, Catalog
 from app.ai.people_view import HIDDEN, tie
@@ -23,6 +23,7 @@ from app.ai.usage import (
     MACHINE_EXPR,
     MCP_EXPR,
     NO_MCP_NAMES,
+    USE_ROW,
     WHO_EXPR,
     _use_ctes,
     catalog_values,
@@ -31,12 +32,21 @@ from app.ai.usage import (
 from app.core import clock
 from app.core.errors import ParamInvalidError
 from app.core.timing import in_context, phase
+from app.engine.ai_hosts import ANS, ONE_KIND, counted_row
 from app.engine.duckdb import QueryEngine, QueryScope
+from app.engine.persons import person_sql
 from app.engine.signin_classes import ACCESS_OUTCOME, M365_CLASS, SignInClass
 from app.meta.db import MetaDB
 from app.search import entity_signals, targeted
-from app.search.addresses import OBS_SQL, address_ctes, join_addr, lookup
-from app.search.identity import IdentityMap, key_sql
+from app.search.addresses import (
+    NO_ADDRESS,
+    OBS_SQL,
+    address_ctes,
+    address_sql,
+    join_addr,
+    lookup,
+)
+from app.search.identity import IdentityMap, key_sql, persons_name
 
 if TYPE_CHECKING:
     from app.ai.rollup import AiRollup
@@ -229,6 +239,14 @@ def _flagged(
     return out
 
 
+class Users(NamedTuple):
+    total: int  # people, one per Identities key
+    at_least: bool  # a lower bound: only the busiest names were read
+    accounts: list[Risk]  # machine and service accounts, ranked as the users are
+    accounts_total: int
+    accounts_at_least: bool = False  # as `at_least`, for the accounts
+
+
 def entity_risk(
     engine: QueryEngine,
     meta: MetaDB,
@@ -237,20 +255,24 @@ def entity_risk(
     ident: IdentityMap | None = None,
     usage: Any = None,
     ai_people: bool = True,
-) -> tuple[dict[EntityKind, list[Risk]], int, list[str], targeted.Split]:
+) -> tuple[dict[EntityKind, list[Risk]], int, list[str], targeted.Split, Users]:
     """Every user, source IP, and host seen in the range (the busiest of each), ranked by
     a score whose parts are rule matches, flagged runs, and the D195 signals, then by
-    events; the number of matches considered; sources read; and the targeted usernames,
-    which are left out of the users (D212). Without `ai_people` (View people in AI usage,
-    D242) a person's row carries no AI Watch flag and counts no AI Watch alert; machines
-    and addresses keep theirs."""
+    events; the number of matches considered; sources read; the targeted usernames,
+    which are left out of the users (D212); and `Users`: how many people there are (one
+    per Identities key, as the user rows are merged; the rows stop at RANKED), whether
+    that is a lower bound (only the busiest SEEN_PER_KIND names are read), and the machine
+    and service accounts, which are not people (`identity.named_person`, D292) and are
+    ranked apart. Without `ai_people` (View people in AI usage, D242) a person's row
+    carries no AI Watch flag and counts no AI Watch alert; machines and addresses keep
+    theirs."""
     ident = ident or IdentityMap()
     # Each part is named in the Server-Timing header (review item 7).
     with phase("rule_matches"):
         matches = visible_matches(meta, allowed)
     found: dict[tuple[str, str], Risk] = {}
     read: list[str] = [] if scope.sources is None else list(scope.sources)
-    signals, read = entity_signals.collect(engine, meta, allowed, scope, ident, usage)
+    signals, read, capped = entity_signals.collect(engine, meta, allowed, scope, ident, usage)
     with phase("alerts"):
         alerts = entity_signals.alert_names(meta, allowed, scope, ai_people)
     for (kind, value), sig in signals.items():
@@ -302,28 +324,39 @@ def entity_risk(
         for r in _merge_users([r for r in found.values() if r.kind == "user"], ident)
         if ident.key(r.names[0] if r.names else r.value) not in spl.targeted
     ]
-    out: dict[EntityKind, list[Risk]] = {"user": [], "ip": [], "host": []}
+    people = [r for r in merged if _a_person(r, ident)]
+    accounts = [r for r in merged if not _a_person(r, ident)]
     with phase("scoring"):
-        _score(out, found, merged, alerts)
-    return out, len(matches), read, spl
+        out: dict[EntityKind, list[Risk]] = {
+            "user": _rank(people, alerts),
+            "ip": _rank(
+                [r for r in found.values() if r.kind == "ip" and r.value not in NO_ADDRESS], alerts
+            ),
+            "host": _rank([r for r in found.values() if r.kind == "host"], alerts),
+        }
+        users = Users(
+            len(people), "user" in capped, _rank(accounts, alerts), len(accounts),
+            entity_signals.ACCOUNT in capped,
+        )  # fmt: skip
+    return out, len(matches), read, spl, users
 
 
-def _score(
-    out: dict[EntityKind, list[Risk]],
-    found: dict[tuple[str, str], Risk],
-    merged: list[Risk],
-    alerts: list[set[str]],
-) -> None:
-    for risk in [r for r in found.values() if r.kind != "user"] + merged:
+def _a_person(row: Risk, ident: IdentityMap) -> bool:
+    """A merged user row is a person's when any of its names is one, or is linked in
+    Identities to one: an administrator who only signed in as Administrator is still
+    themselves."""
+    return any(persons_name(n, ident) for n in row.names)
+
+
+def _rank(risks: list[Risk], alerts: list[set[str]]) -> list[Risk]:
+    """Scored, best first, RANKED at most."""
+    for risk in risks:
         risk.alerts = entity_signals.count_alerts(alerts, [risk.value, *risk.names])
         risk.parts = score_parts(risk)
         risk.score = sum(risk.parts.values())
         if not risk.search_sql:
             risk.search_sql = search_sql(f"{COLUMN[risk.kind]} = {quote(risk.value)}")
-        out[risk.kind].append(risk)
-    for kind in out:
-        out[kind].sort(key=lambda r: (-r.score, -r.events, r.value))
-        out[kind] = out[kind][:RANKED]
+    return sorted(risks, key=lambda r: (-r.score, -r.events, r.value))[:RANKED]
 
 
 def score_parts(r: Risk) -> dict[str, int]:
@@ -435,6 +468,15 @@ RECORD_LIKE = (
 SIGNIN = "class_uid = 3002 AND coalesce(activity_id, 0) <> 2"
 
 
+def signin_outcome(outcome: str) -> str:
+    """Sign-in attempts with this outcome (D279's `access_outcome`): what an entity page's
+    Succeeded and Failed numbers count (entity_summary) and its lane's outcome card holds."""
+    return f"{SIGNIN} AND {ACCESS_OUTCOME} = '{outcome}'"
+
+
+FAILED_SIGNIN = signin_outcome("failed")
+
+
 def failed_class(cls: SignInClass) -> str:
     """A failed Microsoft 365 sign-in of this class (`class_sql`, read as `M365_CLASS`)."""
     return f"template_id = 'm365_signin' AND status_id = 2 AND {M365_CLASS} = '{cls}'"
@@ -443,6 +485,14 @@ def failed_class(cls: SignInClass) -> str:
 # Only sign-in lines whose text carries numbers (ports, keys, ids) are named by outcome;
 # a fixed line ("User-ID login") keeps its own words.
 VARIES = "regexp_matches(coalesce(message, ''), '[0-9]')"
+# The lane's sign-ins named by outcome: those, every failed sign-in (what Failed counts),
+# and every Microsoft 365 sign-in, whose line is the app's name ("Microsoft Teams"), not
+# what happened (PL14, the review of #723). Everything else is never one of them.
+BY_OUTCOME = (
+    f"({FAILED_SIGNIN} OR (class_uid = 3002 AND (template_id = 'm365_signin'"
+    f" OR (NOT {RECORD_LIKE} AND {VARIES}))))"
+)
+NOT_BY_OUTCOME = f"NOT coalesce({BY_OUTCOME}, false)"
 SIGNIN_LABELS = {
     "succeeded": "Sign-in succeeded",
     "failed": "Sign-in failed",
@@ -453,10 +503,10 @@ SIGNIN_LABELS = {
 
 ENTITY_SQL = """
 SELECT source_id, class_uid,
-       CASE WHEN {RECORD_LIKE} THEN ''
-            WHEN class_uid = 3002 AND {VARIES} THEN {ACCESS_OUTCOME}
+       CASE WHEN {BY_OUTCOME} THEN {ACCESS_OUTCOME}
+            WHEN {RECORD_LIKE} THEN ''
             ELSE left({PATTERN}, 60) END AS activity,
-       CASE WHEN {RECORD_LIKE} THEN template_id END AS tpl,
+       CASE WHEN {RECORD_LIKE} AND {NOT_BY_OUTCOME} THEN template_id END AS tpl,
        coalesce(nullif(dst_endpoint_hostname, ''), nullif(dst_endpoint_ip, '')) AS target,
        count(*) AS n,
        count(*) FILTER (WHERE event_id IN (SELECT unnest($ids))) AS m,
@@ -495,6 +545,7 @@ CLASS_NAMES = {
     2004: "Detection finding",
     3001: "Account change",
     3002: "Authentication",
+    3003: "Authorize session",
     3004: "Entity management",
     4001: "Network activity",
     4003: "DNS activity",
@@ -573,7 +624,8 @@ def entity_graph(
             PATTERN=PATTERN,
             RECORD_LIKE=RECORD_LIKE,
             ACCESS_OUTCOME=ACCESS_OUTCOME,
-            VARIES=VARIES,
+            BY_OUTCOME=BY_OUTCOME,
+            NOT_BY_OUTCOME=NOT_BY_OUTCOME,
         ),
         scope,
         params,
@@ -611,18 +663,18 @@ def entity_graph(
         if class_uid == 3002 and activity in SIGNIN_LABELS:
             a = b.card(2, f"3002|{activity}", SIGNIN_LABELS[str(activity)], n, m, sev)
             b.cards[a].hint = str(newest or "")
-            match = (
-                f"class_uid = 3002 AND NOT {RECORD_LIKE} AND {VARIES}"
-                f" AND {ACCESS_OUTCOME} = {quote(str(activity))}"
-            )
+            match = f"{BY_OUTCOME} AND {ACCESS_OUTCOME} = {quote(str(activity))}"
         elif activity:
             a = b.card(2, f"{class_uid}|{activity}", str(example or activity), n, m, sev)
-            match = f"left({PATTERN}, 60) = {quote(str(activity))}"
+            match = f"left({PATTERN}, 60) = {quote(str(activity))} AND {NOT_BY_OUTCOME}"
         else:
             name = (template_names or {}).get(str(tpl or ""), "")
             a = b.card(2, f"{class_uid}|tpl:{tpl}", name or f"{cls} event", n, m, sev)
             klass = "class_uid IS NULL" if class_uid is None else f"class_uid = {int(class_uid)}"
-            match = f"template_id = {quote(str(tpl or ''))} AND {klass} AND {RECORD_LIKE}"
+            match = (
+                f"template_id = {quote(str(tpl or ''))} AND {klass} AND {RECORD_LIKE}"
+                f" AND {NOT_BY_OUTCOME}"
+            )
         b.cards[a].sublabel = cls
         b.cards[a].group = b.cards[a].sublabel
         b.cards[a].search_sql = search_sql(f"{literal} AND {match}")
@@ -646,16 +698,22 @@ def entity_graph(
 
 # AI flow: one row per (person, client, tool, destination) with counts. Claude Code
 # telemetry, the MCP inventory, and network logs matched to the AI catalog.
-def ai_sql(pairs_sql: str, where: str, pre: str = "true", by_machine: bool = False) -> str:
+def ai_sql(
+    pairs_sql: str, where: str, pre: str = "true", by_machine: bool = False, org: str = "$id_org"
+) -> str:
     """`pre` filters events early in each branch; `{m}` in it is that branch's machine.
-    `by_machine`: each row also says its machine, as a ninth column (`_by_machine`)."""
+    `by_machine`: each row also says its machine, as a ninth column (`_by_machine`). `org`:
+    the organization domains, as `address_ctes` takes them."""
     cc_pre = pre.replace("{m}", "device_hostname")
     net_pre = pre.replace("{m}", MACHINE_EXPR)
     if pre != "true":
         # Rows that name only an address are kept when the address was this person's
         # (logon and User-ID events), so resolution below can name them (ADR-0020 row 1).
         theirs = "SELECT ip FROM addr_user WHERE list_contains($names, lower(who))"
-        net_pre = f"(({net_pre}) OR ({WHO_EXPR} IS NULL AND src_endpoint_ip IN ({theirs})))"
+        unnamed = f"{person_sql(WHO_EXPR)} IS NULL"  # as `netr` reads the row (D292)
+        net_pre = f"(({net_pre}) OR ({unnamed} AND src_endpoint_ip IN ({theirs})))"
+        # One person's rows hold part of a source's day: the line kind is the whole day's.
+        net_pre += f" AND {counted_row()}"
     return f"""
 WITH cat(service_id, domain) AS (VALUES {pairs_sql}),
 {OBS_SQL},
@@ -681,16 +739,21 @@ net AS (
   SELECT {WHO_EXPR} AS who, 'Browser or app' AS client, CAST(NULL AS VARCHAR) AS tool,
          {HOST_EXPR} AS host, 0 AS sens, nullif(src_endpoint_hostname, '') AS shost,
          nullif(src_endpoint_ip, '') AS ip, device_hostname AS dev,
-         coalesce(time, time_observed) AS t
+         coalesce(time, time_observed) AS t, source_id, {ANS} AS ans
   FROM events
-  WHERE template_id NOT IN ('claude_code_otel', 'mcp_inventory') AND {net_pre}
+  WHERE template_id NOT IN ('claude_code_otel', 'mcp_inventory') AND {USE_ROW} AND {net_pre}
 ),
 {HOST_MATCH_SQL.format(src="net")},
-netm AS (SELECT net.*, hm.service_id FROM net JOIN hm USING (host)),
-{address_ctes("netm", "who IS NULL OR shost IS NULL", obs=False)},
+-- A DNS lookup once, from one line kind, as AI usage counts it (`usage._HOUR_ROWS`, D294).
+netm AS (
+  SELECT net.*, hm.service_id FROM net JOIN hm USING (host)
+  QUALIFY ({ONE_KIND}) AND (ans IS NULL OR row_number() OVER (
+    PARTITION BY source_id, who, shost, ip, dev, host, date_trunc('second', t), ans) = 1)
+),
+{address_ctes("netm", f"{person_sql('who')} IS NULL OR shost IS NULL", obs=False, org=org)},
 netr AS (
-  SELECT client, tool, sens, service_id, coalesce(who, addr.rwho) AS who,
-         coalesce(shost, addr.rhost, netm.ip, dev) AS machine
+  SELECT client, tool, sens, service_id, coalesce({person_sql("who")}, addr.rwho) AS who,
+         coalesce(shost, addr.rhost, {address_sql("netm.ip")}, dev) AS machine
   FROM netm {join_addr("netm")}
 ),
 flow AS (
@@ -771,13 +834,17 @@ flow AS (
 
 
 def ai_web_sql(
-    pairs: list[tuple[str, str]], where: str, rollup: bool, by_machine: bool = False
+    pairs: list[tuple[str, str]],
+    where: str,
+    rollup: bool,
+    by_machine: bool = False,
+    org: str = "$id_org",
 ) -> str:
     """The AI flow's browser and app rows: the same use rows as AI usage (`_use_ctes`),
     so closed days come from the daily AI rollup instead of a scan of every event
     (owner re-time, 2026-11-01: the person graph read 30 days of DNS for each load)."""
     return f"""
-WITH {_use_ctes(pairs, rollup)},
+WITH {_use_ctes(pairs, rollup, org=org)},
 flow AS (
   SELECT coalesce(who, machine) AS person, who IS NOT NULL AS named,
          'Browser or app' AS client, CAST(NULL AS VARCHAR) AS tool,
@@ -795,7 +862,8 @@ def _ai_rows_rolled(
     skip: list[str],
     covered: list[str],
     after: tuple[list[str], datetime] | None,
-    by_machine: bool = False,
+    by_machine: bool,
+    org: str,
 ) -> tuple[list[Any], list[str]]:
     """The AI flow's rows with closed days from the rollup: Claude Code and MCP inventory
     from events (small, by template; `skip_days` would drop them), the rest from the
@@ -812,7 +880,7 @@ def _ai_rows_rolled(
             page=True,
         )
         web = engine.run(
-            ai_web_sql(catalog.domain_table(), where, True, by_machine),
+            ai_web_sql(catalog.domain_table(), where, True, by_machine, org),
             scope,
             web_params,
             timeout_s=TIMEOUT_S,
@@ -858,9 +926,11 @@ def ai_graph(
     # AI usage (owner re-time, 2026-11-01: the graph read 30 days of DNS on every load).
     planned = scope if scope.end is not None else replace(scope, end=clock.now())
     skip, covered, after = rollup.plan(planned) if rollup is not None else ([], [], None)
+    # A machine's sign-ins name its person by key with the caller's domains (`address_ctes`).
+    org = lit_list(ident.domains or [""])
     if covered:
         rows, sources = _ai_rows_rolled(
-            engine, catalog, scope, where, params, skip, covered, after, not names
+            engine, catalog, scope, where, params, skip, covered, after, not names, org
         )
     else:
         pre = "true"
@@ -870,7 +940,7 @@ def ai_graph(
             pre = "list_contains($names, lower(coalesce(" + WHO_EXPR + ", {m})))"
             params["names"] = person_names(engine, scope, ident, value)
         result = engine.run(
-            ai_sql(catalog_values(catalog.domain_table()), where, pre, not names),
+            ai_sql(catalog_values(catalog.domain_table()), where, pre, not names, org),
             scope,
             params or None,
             timeout_s=TIMEOUT_S,

@@ -60,3 +60,9 @@ schedules:
 # ask:
 #   auto_run: true
 #   model_timeout_s: 90
+
+# The browser extension's receiver (ADR-0056) answers CORS only for these extension ids
+# (chrome-extension://<id>, 32 letters a to p) and refuses any other browser Origin.
+# Empty by default. Also APP__BROWSER__EXTENSION_IDS, comma separated.
+# browser:
+#   extension_ids: []

@@ -49,6 +49,7 @@ import { downloadCsv, ResultsCard } from "./ResultsCard";
 import { SaveSearchForm } from "./SaveSearchForm";
 import { SearchTabs } from "./SearchTabs";
 import { SimplePanel } from "./SimplePanel";
+import { isStatementRefusal, looksLikeFilters } from "./filtersPaste";
 
 const FILL_KEY = "app.live.fill"; // Live starts with the last 5 minutes (per browser)
 
@@ -252,6 +253,9 @@ export function SearchPage({ canSave }: SearchPageProps) {
     if (type === "bool") return value === "true";
     return value;
   };
+  // The SQL that just failed, when it reads as a Filters search (owner, 2026-11-18).
+  const failed = run.isError && run.variables?.text === undefined ? run.variables?.sql : undefined;
+  const pastedFilters = failed !== undefined && looksLikeFilters(failed) ? failed.trim() : null;
   const runSql = (value: string, values = paramValues, defs = opened?.params ?? []) => {
     const names = sqlPlaceholders(value);
     const params = Object.fromEntries(
@@ -798,7 +802,33 @@ export function SearchPage({ canSave }: SearchPageProps) {
             {refine.error instanceof Error ? refine.error.message : "Could not add the filter"}
           </div>
         ) : null}
-        {run.isError ? (
+        {run.isError && pastedFilters !== null ? (
+          // A Filters search pasted into SQL: offer to run it there instead of the parser
+          // error; a refused statement keeps its message beside the offer (review of 692).
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-3 rounded border border-border bg-surface px-3 py-2 text-sm"
+          >
+            <span>This looks like a Filters search. Run it there?</span>
+            <button
+              type="button"
+              onClick={() => {
+                run.reset(); // the SQL run's failure is not the Filters search's
+                setText(pastedFilters);
+                setTab("simple");
+                simple.mutate({ text: pastedFilters });
+              }}
+              className="h-8 rounded border border-border-strong px-3 text-text hover:bg-surface-head"
+            >
+              Run in Filters
+            </button>
+            {run.error instanceof Error && isStatementRefusal(run.error.message) ? (
+              <span role="alert" className="basis-full text-danger">
+                {run.error.message}
+              </span>
+            ) : null}
+          </div>
+        ) : run.isError ? (
           <div role="alert" className={ALERT}>
             {run.error instanceof Error ? run.error.message : "Query failed"}
           </div>

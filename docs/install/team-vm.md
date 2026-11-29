@@ -364,7 +364,7 @@ A baseline is only ever taken after a check you have seen, never silently. Repla
 
 ### Backups and restore
 
-The server backs up the data folder every day at 02:15 (install time zone) and keeps 14; change the time and count under **Settings > About and licenses > Backups**, and check **Health > Backups** for the last run. A backup holds the event lake, settings, users, the audit log, and `.key`, which encrypts stored passwords and tokens: without it those secrets cannot be read back. It does not hold the settings file or the code.
+The server backs up the data folder every day at 02:15 (install time zone) and keeps 14; change the time and count under **Settings > About and licenses > Backups**, and check **Settings > System** for the last run. A backup holds the event lake, settings, users, the audit log, and `.key`, which encrypts stored passwords and tokens: without it those secrets cannot be read back. It does not hold the settings file or the code.
 
 | Install | Backups are in | Restore one (stop the server first) |
 |---|---|---|

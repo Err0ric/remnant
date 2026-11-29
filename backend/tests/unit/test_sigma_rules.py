@@ -61,7 +61,7 @@ def con() -> duckdb.DuckDBPyConnection:
 
 def rule(logsource: str, detection: str, extra: str = "") -> bytes:
     return (
-        f"title: Test rule\nid: 0f0e0d0c-0000-4000-8000-000000000001\nauthor: Jane Doe\n"
+        f"title: Test rule\nid: 0f0e0d0c-0000-4000-8000-000000000001\nauthor: Jordan Doe\n"
         f"level: high\nstatus: test\ntags: [attack.t1059]\n{extra}"
         f"logsource:\n{logsource}\ndetection:\n{detection}"
     ).encode()
@@ -93,7 +93,7 @@ def test_service_is_narrowed_to_its_channel_on_every_transport(
 def test_metadata_is_kept_for_attribution() -> None:
     c = compile_rule(rule("  product: linux\n", "  k:\n    - x\n  condition: k\n"))
     assert (c.rule_id, c.title, c.author, c.level, c.status) == (
-        "0f0e0d0c-0000-4000-8000-000000000001", "Test rule", "Jane Doe", "high", "test"
+        "0f0e0d0c-0000-4000-8000-000000000001", "Test rule", "Jordan Doe", "high", "test"
     )  # fmt: skip
     assert c.tags == ("attack.t1059",) and len(c.sha256) == 64
     assert c.logsource == LogSource("linux")

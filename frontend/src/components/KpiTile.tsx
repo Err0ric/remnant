@@ -13,9 +13,12 @@ interface KpiTileProps {
   /** Zero reads muted; a problem reads in the warn color with its words beside it. */
   tone?: "text" | "muted" | "warn";
   /** This window minus the one before. Null: the number is compared, but its sources have
-   * no data for the window before, so the tile says "No earlier data" in place of a change,
-   * never a change from zero (fix list item 9). Left out: the number is never compared. */
+   * no data for the window before, so the tile says `uncompared` in place of a change, never
+   * a change from zero (fix list item 9). Left out: the number is never compared. */
   change?: number | null;
+  /** The words and their full line on hover while `change` is null: the section's own
+   * (`compareLine`), so the tile and its section say it one way. */
+  uncompared?: { text: string; title: string };
   /** One context line under the value. */
   context?: ReactNode;
   /** Lines the context may take before it is cut (default 2). */
@@ -47,6 +50,7 @@ export function KpiTile({
   value,
   tone = "text",
   change,
+  uncompared,
   context,
   page,
   tab,
@@ -101,7 +105,8 @@ export function KpiTile({
         </>
       ) : (
         <>
-          <span className="flex flex-wrap items-center gap-x-2">
+          {/* "No earlier data" takes its own line under the value, as a context line does. */}
+          <span className="flex flex-wrap items-center gap-x-2 [&>[data-change=none]]:basis-full">
             {page ? (
               <a
                 href={`${pathFor(page)}${tab ? `#${tab}` : ""}`}
@@ -122,8 +127,12 @@ export function KpiTile({
               </span>
             )}
             {change === null ? (
-              <span data-change="none" className="text-sm text-text-muted">
-                No earlier data
+              <span
+                data-change="none"
+                title={uncompared?.title}
+                className="text-sm text-text-muted"
+              >
+                {uncompared?.text}
               </span>
             ) : change !== undefined ? (
               <ChangePill

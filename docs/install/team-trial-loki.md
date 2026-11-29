@@ -83,7 +83,7 @@ Follow [../ingest/loki.md](../ingest/loki.md). In short:
 - [ ] **Sources > Add source**, **Reads from: Grafana Loki**, the URL, sign-in, and the first selector
 - [ ] **Test connection**: lines in the last hour, and the label sets that matched. Fix the selector until the label sets are the ones you expect
 - [ ] Leave **Parser** on **Automatic** and back-fill at 24 hours
-- [ ] Add it. Status shows **Reading** and, after the first poll, how far behind Loki it is
+- [ ] Add it. Status shows **Flowing** and, after the first poll, how far behind Loki it is
 
 Start with one source. Add more selectors as separate sources once the first one looks right; separate sources also let you share some logs with some people only (**Users and access > Source groups**).
 
@@ -91,7 +91,7 @@ Start with one source. Add more selectors as separate sources once the first one
 
 | When | Check | Good looks like |
 |---|---|---|
-| 2 min | Sources: status and **Behind** | Reading, behind under a few minutes once the back-fill is done |
+| 2 min | Sources: status and **Behind** | Flowing, behind under a few minutes once the back-fill is done |
 | 5 min | Sources: **Parsed by** under the source | Your products' templates (`linux_sshd`, `paloalto_traffic`, ...) plus some `generic_syslog` |
 | 5 min | Logs, Filters mode: `host:<a known host>` | Events from that host, newest first |
 | 10 min | Search: `user:<your account>` and `src_ip:<your PC>` | Your own sign-ins, if those products send them |

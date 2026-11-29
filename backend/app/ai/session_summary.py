@@ -25,6 +25,7 @@ from app.ai.sessions import (
     _a,
     _iso,
     _state,
+    first_used,
     has,
     one_copy,
     step_type,
@@ -52,7 +53,8 @@ s AS (
          lower(nullif({_a("claude_account_email")}, '')) AS account
   FROM one
 ),
--- When each MCP server was first used anywhere in the range, for "New MCP server".
+-- When each MCP server was first used anywhere in the range, for "New MCP server";
+-- `sessions.first_used` then drops those the rollup's index saw earlier.
 mf AS (
   SELECT {_a("mcp_server_name")} AS mcp, min(coalesce(time, time_observed)) AS first
   FROM events
@@ -102,18 +104,26 @@ SELECT h.started, h.last, h.steps, h.person, h.machine, h.account, h.prompts, h.
 FROM h
 WHERE h.steps > 0"""  # noqa: S608  # fixed SQL text; the session id is a parameter
 
-# Claude Code telemetry's token metric for the session: output, and everything else (input
-# and cache tokens), so the two add up to what AI usage counts as tokens.
+# Claude Code telemetry's token metric: the records, each one's value and kind (input,
+# output, cacheRead, cacheCreation), and the values counted. Also read by AI Watch's
+# excessive-tokens rule (`app.ai.detections`).
+TOKEN_ROWS = "template_id = 'claude_code_otel' AND message = 'claude_code.token.usage'"  # noqa: S105  # SQL, not a secret
+TOKEN_VALUE = "TRY_CAST(json_extract_string(unmapped, '$.value') AS DOUBLE)"  # noqa: S105  # SQL
+TOKEN_KIND = _a("type")
+# On the value read as `v`.
+TOKEN_OK = "isfinite(v) AND v >= 0 AND v < 1e15"  # noqa: S105  # SQL, not a secret
+
+# The token metric for the session: output, and everything else (input and cache tokens),
+# so the two add up to what AI usage counts as tokens.
 TOKENS_SQL = f"""
 SELECT count(*), sum(v) FILTER (WHERE kind = 'output'),
        sum(v) FILTER (WHERE kind IS DISTINCT FROM 'output')
 FROM (
-  SELECT TRY_CAST(json_extract_string(unmapped, '$.value') AS DOUBLE) AS v, {_a("type")} AS kind
+  SELECT {TOKEN_VALUE} AS v, {TOKEN_KIND} AS kind
   FROM events
-  WHERE template_id = 'claude_code_otel' AND message = 'claude_code.token.usage'
-    AND {_a("session_id")} = $session
+  WHERE {TOKEN_ROWS} AND {_a("session_id")} = $session
 )
-WHERE isfinite(v) AND v >= 0 AND v < 1e15"""  # noqa: S608  # fixed SQL text
+WHERE {TOKEN_OK}"""  # noqa: S608  # fixed SQL text
 
 
 @dataclass(slots=True)
@@ -165,7 +175,9 @@ def summary(
     now: datetime,
     days: int,
     idle_minutes: int = 120,
+    index: dict[str, datetime] | None = None,
 ) -> SessionSummary:
+    """`index` is the AI rollup's first-seen index, for New MCP server (D283)."""
     if not session_id or len(session_id) > 200:
         raise ParamInvalidError("Give a session id")
     now = now.astimezone(UTC)
@@ -204,7 +216,7 @@ def summary(
         tokens_out=int(out_t or 0) if metered else None,
         files=int(files or 0),
         files_outside=len(away),
-        new_mcp=[str(m) for m in (new_mcp or [])],
+        new_mcp=first_used(new_mcp, started, index or {}),
         types=_types(kinds, counts),
         steps=int(steps or 0),
         steps_cut=int(steps or 0) > MAX_STEPS,

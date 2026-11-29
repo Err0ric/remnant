@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { AlertItem } from "@/lib/api";
 import { DevicePeople } from "@/features/alerts/DevicePeople";
-import { GUIDE, guideFor } from "@/features/alerts/guide";
+import { GUIDE, evidenceSql, guideFor, ruleOf } from "@/features/alerts/guide";
 
 function item(over: Partial<AlertItem>): AlertItem {
   return {
@@ -32,6 +32,22 @@ describe("Why it matters follows the catalog status (owner item 5)", () => {
     expect(guideFor(mcp).why).toContain("MCP server is marked Not approved");
     const gap = item({ kind: "gap", subject: "dns", review_status: null });
     expect(guideFor(gap)).toBe(GUIDE.gap);
+  });
+});
+
+describe("AI Watch detections (ADR-0055)", () => {
+  it("reads the rule from the item and opens the right records in Logs", () => {
+    const det = (rule: string) =>
+      item({ subject: `${rule}:alice`, rule, people: ["alice"], title: "x" });
+    expect(guideFor(det("session_tokens"))).toBe(GUIDE.session_tokens);
+    expect(ruleOf(det("mcp_failures"))).toBe("mcp_failures");
+    // The agent's own records for a session; a paste site's drill comes from the server.
+    expect(evidenceSql(det("mcp_failures"))).toContain("claude_hooks");
+    expect(evidenceSql(det("paste_site"))).toBeNull();
+    // A Copilot rule opens its conversation from the server's drill.
+    expect(ruleOf(det("copilot_connector"))).toBe("copilot_connector");
+    expect(evidenceSql(det("copilot_connector"))).toBeNull();
+    expect(guideFor(det("copilot_jailbreak")).why).toContain("Microsoft marked");
   });
 });
 

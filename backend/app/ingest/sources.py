@@ -21,7 +21,7 @@ from pydantic import (
 )
 
 from app.core.errors import NotFoundError, SourceRejectedError
-from app.core.ids import AUTO_PARSER, RESERVED_SOURCE_PREFIX
+from app.core.ids import AUTO_PARSER, BROWSER_TEMPLATE, RESERVED_SOURCE_PREFIX
 from app.ingest.connectors.anthropic import AnthropicSettings
 from app.ingest.connectors.loki import LokiSettings
 from app.ingest.connectors.m365 import M365Settings
@@ -38,10 +38,13 @@ CONNECTOR_LABELS = {
     "anthropic": "Anthropic",
     "proxmox": "Proxmox",
     "syslog": "Syslog listener",
+    "browser": "Browser extension",
 }
 # Kinds whose records the server receives and spools for ingest, with their file suffix.
-SPOOL_SUFFIX = {"otlp": ".jsonl", "syslog": ".syslog"}
-SourceKind = Literal["file", "loki", "otlp", "m365", "anthropic", "syslog", "proxmox"]
+SPOOL_SUFFIX = {"otlp": ".jsonl", "syslog": ".syslog", "browser": ".browser.jsonl"}
+SourceKind = Literal["file", "loki", "otlp", "m365", "anthropic", "syslog", "proxmox", "browser"]
+# Kinds that take named per-device ingest tokens (D127; the browser extension, ADR-0056).
+TOKEN_KINDS = frozenset({"otlp", "browser"})
 KNOWN_KINDS: frozenset[str] = frozenset(get_args(SourceKind))
 
 log = structlog.get_logger(__name__)
@@ -70,6 +73,7 @@ def quiet_expected(source: "SourceConfig") -> bool:
 # "Quiet is normal for up to N days" on push sources (D260): the choices, and the start for
 # Claude Code sources, which send only while people use Claude Code.
 QUIET_OK_DAYS = (1, 3, 7, 14, 30)
+QUIET_PUSH_ONLY = "Quiet is normal applies to OTLP, syslog listener, and browser extension sources"
 QuietOkDays = Literal[1, 3, 7, 14, 30]
 CLAUDE_QUIET_OK_DAYS: QuietOkDays = 7
 
@@ -156,7 +160,7 @@ class SourceConfig(BaseModel):
         if self.kind != "otlp" and self.otlp_keep_content:
             raise ValueError("Keeping prompt and tool content applies to OTLP sources only")
         if self.quiet_ok_days is not None and self.kind not in SPOOL_SUFFIX:
-            raise ValueError("Quiet is normal applies to OTLP and syslog listener sources only")
+            raise ValueError(QUIET_PUSH_ONLY)
         settings = {
             "loki": self.loki,
             "m365": self.m365,
@@ -173,9 +177,11 @@ class SourceConfig(BaseModel):
             return self
         if self.path:
             raise ValueError(f"A {CONNECTOR_LABELS.get(self.kind, 'OTLP')} source has no path")
-        if self.kind == "otlp":
+        if self.kind in TOKEN_KINDS:
             if self.format != "json":
-                raise ValueError("OTLP records are stored as JSON lines; use format json")
+                raise ValueError("Received records are stored as JSON lines; use format json")
+            if self.kind == "browser" and self.template_id is None:
+                self.template_id = BROWSER_TEMPLATE
         elif settings[self.kind] is None:
             raise ValueError(f"A {CONNECTOR_LABELS[self.kind]} source needs its settings")
         if self.kind == "syslog" and self.format != "syslog":
@@ -529,9 +535,7 @@ class SourceStore:
         if built_in(found[0]):
             raise SourceRejectedError("This built-in source is always allowed to be quiet")
         if found[0].kind not in SPOOL_SUFFIX:
-            raise SourceRejectedError(
-                "Quiet is normal applies to OTLP and syslog listener sources only"
-            )
+            raise SourceRejectedError(QUIET_PUSH_ONLY)
         with self._meta.connect() as con:
             con.execute(
                 "UPDATE sources SET quiet_ok_days = ? WHERE source_id = ?", (days, source_id)

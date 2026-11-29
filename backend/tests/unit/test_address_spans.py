@@ -8,6 +8,7 @@ from typing import Any
 import duckdb
 import pytest
 
+from app.engine import persons
 from app.search.addresses import (
     DHCP_ENDED,
     DHCP_HOST,
@@ -73,6 +74,7 @@ def signin(m: float, user: str, device: str, ok: bool = True) -> dict[str, Any]:
 
 def _table(events: list[dict[str, Any]]) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
+    con.execute(persons.macro_sql())  # as every query connection has it
     con.execute(f"CREATE TABLE events ({COLS})")
     for e in events:
         con.execute(
@@ -81,12 +83,14 @@ def _table(events: list[dict[str, Any]]) -> duckdb.DuckDBPyConnection:
     return con
 
 
-def resolve(events: list[dict[str, Any]], ip: str, minutes: float) -> dict[str, Any]:
+def resolve(
+    events: list[dict[str, Any]], ip: str, minutes: float, org: str = "['']"
+) -> dict[str, Any]:
     con = _table(events)
     at = T0 + timedelta(minutes=minutes)
     sql = f"""WITH {OBS_SQL},
 need AS (SELECT ?::VARCHAR AS ip, ?::TIMESTAMPTZ AS t),
-{address_ctes("need", obs=False)}
+{address_ctes("need", obs=False, org=org)}
 SELECT rwho, rhost, rwho_how, rwho_capped, rhost_how, rhost_capped, rwho_dev FROM addr"""
     row = con.execute(sql, [ip, at]).fetchone()
     keys = ("who", "host", "who_how", "who_capped", "host_how", "host_capped", "dev")
@@ -137,8 +141,21 @@ def test_two_people_on_one_machine_name_nobody() -> None:
     assert (r["who"], r["who_how"]) == (None, "several")
 
 
+def test_one_person_under_two_forms_of_a_name_is_named_by_identities_key() -> None:
+    """ "alice" and "Alice@Example.com" are one key once example.com is an
+    organization domain (D107 C2, D219); the name shown is the newest seen, as before."""
+    evs = [
+        dhcp(0, "10.20.1.5", "WS-0042"),
+        signin(5, "alice", "WS-0042"),
+        signin(20, "Alice@Example.com", "WS-0042"),
+    ]
+    assert resolve(evs, "10.20.1.5", 30)["who_how"] == "several"
+    r = resolve(evs, "10.20.1.5", 30, "['example.com']")
+    assert (r["who"], r["who_how"]) == ("Alice@Example.com", "signin")
+
+
 def test_a_failed_sign_in_or_a_sign_in_address_names_nobody() -> None:
-    evs = [dhcp(0, "10.20.1.5", "WS-0042"), signin(10, "eve@example.com", "WS-0042", ok=False)]
+    evs = [dhcp(0, "10.20.1.5", "WS-0042"), signin(10, "mallory@example.com", "WS-0042", ok=False)]
     assert resolve(evs, "10.20.1.5", 30)["who"] is None
     # The sign-in's own address is the office's public egress: never resolved to a person.
     assert resolve([signin(10, "alice@example.com", "WS-0042")], "203.0.113.10", 30)["who"] is None
@@ -238,3 +255,38 @@ def test_a_lease_seen_only_by_its_end_line_reaches_back_at_most_24_hours() -> No
     evs = [dhcp(30 * 60, "10.20.1.6", "HOST-A", ended=True, mac=A_MAC)]
     assert resolve(evs, "10.20.1.6", 5 * 60)["host"] is None  # 25 hours before
     assert resolve(evs, "10.20.1.6", 7 * 60)["host"] == "HOST-A"  # 23 hours before
+
+
+def test_observations_kept_before_the_account_rule_read_as_live_ones() -> None:
+    """A closed day's observations are kept as its build's rule left them. Kept with every
+    name (before D292), a service account's sign-in on a machine and its logon on an
+    address read as the live rows do: they name no one, so the one person who signed in
+    on the machine is still named, by her own sign-in (`rwho_at`), and the logon ends the
+    person's hold on the address."""
+    from app.search import addresses
+
+    evs = [
+        dhcp(0, "10.20.1.5", "WS-0042"),
+        signin(10, "alice@example.com", "WS-0042"),
+        signin(12, "svc_sync@example.com", "WS-0042"),
+        ev(0, "windows_nxlog_json", ip="10.20.1.9", user="erin"),
+        ev(30, "windows_nxlog_json", ip="10.20.1.9", user="svc_backup"),
+    ]
+    days = sorted({e["source_id"] + "|d" for e in evs})
+
+    def read(con: duckdb.DuckDBPyConnection, kept: bool) -> list[Any]:
+        obs = addresses.obs_sql(kept=kept).replace("$covered", str(days))
+        sql = f"""WITH {obs},
+need AS (SELECT ?::VARCHAR AS ip, ?::TIMESTAMPTZ AS t),
+{address_ctes("need", obs=False, org="['']")}
+SELECT rwho, rwho_how, rwho_at, rwho_capped, rhost, rhost_how, rwho_dev FROM addr"""
+        at = T0 + timedelta(minutes=40)
+        return [con.execute(sql, [ip, at]).fetchone() for ip in ("10.20.1.5", "10.20.1.9")]
+
+    live = read(_table(evs), kept=False)
+    assert live[0][:3] == ("alice@example.com", "signin", T0 + timedelta(minutes=10))
+    con = _table(evs)
+    old = addresses.IDENT_RAW.replace(addresses._WHO, addresses._ACTOR)
+    con.execute(f"CREATE TABLE ai_ident AS SELECT *, 'd' AS day FROM ({old})")
+    con.execute("DELETE FROM events")
+    assert read(con, kept=True) == live

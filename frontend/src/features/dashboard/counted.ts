@@ -1,4 +1,4 @@
-/** "How this is counted" for every number on the Dashboard, Microsoft 365, Agents, AI
+/** "How this is counted" for every number on the Dashboard, Microsoft 365, AI
  * Watch, and Health (owner, 2026-11-02): which events, which sources, what window, what is
  * left out, and the rule used, in plain words. Every KPI component requires one, so a new
  * number cannot ship without it (tests/kpiAbout.test.tsx). */
@@ -12,9 +12,10 @@ export const COUNTED = {
   outside: `Successful Microsoft Entra sign-ins whose address GeoIP places in a country not on the approved list (Settings > Enrichment). Addresses GeoIP cannot place are not counted. ${WINDOW}`,
   mailRules: `New or changed Exchange inbox rules (New-InboxRule, Set-InboxRule, UpdateInboxRules) and mailbox forwarding changes, from the Management Activity API, one per record. Risky means the rule hides, deletes, or forwards mail outside your domains; organizing rules are counted apart. ${WINDOW}`,
   consents: `Microsoft 365 app consents granted, from directory audits and the Management Activity API, the same consent counted once. Blocked consent attempts are counted apart, not added in. ${WINDOW}`,
-  roleGrants: `Entra "Add member to role" and "Add eligible member to role" changes from directory audits, one per change (several records of one change counted once). ${WINDOW}`,
-  caEdits: `Conditional Access policy adds, updates, and deletes from directory audits, one per change. ${WINDOW}`,
-  adminChanges: `Entra role grants plus Conditional Access policy edits from directory audits, one per change. ${WINDOW}`,
+  roleGrants: `Entra "Add member to role" and "Add eligible member to role" changes from directory audits, one per change (several records of one change counted once). Microsoft 365's Admin changes counts these and every other kind of admin change. ${WINDOW}`,
+  caEdits: `Conditional Access policy adds, updates, and deletes from directory audits, one per change. Microsoft 365's Admin changes counts these and every other kind of admin change. ${WINDOW}`,
+  adminChanges: `Admin changes by the one admin change rule: role grants and removals, Conditional Access edits, app credentials and owners, admin password resets, domain changes, and Exchange mail security changes. One per change; Microsoft's own tenants left out. ${WINDOW}`,
+  mailSecurity: `Exchange admin changes to mail flow rules, allow and block lists (spoof entries too), anti-phishing and spam policies, connectors, DKIM, accepted domains, mailbox forwarding, and mailbox permissions. One per record. ${WINDOW}`,
   blocked: `Failed Microsoft Entra sign-ins with error code 53003 (blocked by Conditional Access). These are also counted in Failed sign-ins. ${WINDOW}`,
   risky: `Microsoft Entra sign-ins Microsoft rated medium or high risk (any outcome). Microsoft only reports risk levels with Entra ID P2; without it this stays 0. ${WINDOW}`,
 
@@ -28,15 +29,7 @@ export const COUNTED = {
   ruleMatches: `Distinct events a detection rule matched on sources you may read: an event two rules matched counts once. Rule matches, one per rule and event, are shown below the number. The events open with each rule limited to the sources it matched on. ${WINDOW}`,
   rulesMatched: `Detection rules with at least one match in the window, shown against how many rules are enabled. ${WINDOW}`,
   hostsInvolved: `Distinct host names on the matched events. Events with no host are left out. ${WINDOW}`,
-  usersInvolved: `Distinct user names on the matched events. Events with no user are left out. ${WINDOW}`,
-
-  // Agents > Overview (the hooks plugin, Claude Code telemetry, and the MCP inventory).
-  sessions: `Claude Code and Cowork sessions (distinct session ids) seen by the hooks plugin or Claude Code telemetry in the window; a session both report counts once. ${WINDOW}`,
-  agentPeople: `Distinct people on hooks plugin, Claude Code telemetry, and MCP inventory records: the Claude account email, else the computer's user name. ${WINDOW}`,
-  toolCalls: `Tool calls, built-in and MCP alike: from Claude Code telemetry (one per tool result) for sessions it saw, otherwise from the hooks plugin (one per "before tool use" record), so no call counts twice. A copy sent twice from the offline queue counts once. ${WINDOW}`,
-  failedCalls: `Tool calls that failed, from telemetry (a tool result marked unsuccessful) or, for sessions telemetry did not see, the hooks plugin. ${WINDOW}`,
-  mcpNotApproved: `Distinct MCP servers seen by the hooks plugin, Claude Code telemetry, or the MCP inventory and marked not approved on AI usage (unreviewed ones are not counted here). ${WINDOW}`,
-  lateDevices: `Machines whose hooks plugin records arrived an hour or more after they happened (sent later from the plugin's offline queue). ${WINDOW}`,
+  usersInvolved: `People on the matched events, each counted once under every name Identities links to them. Events with no user are left out. ${WINDOW}`,
 
   // Health.
   events24h:

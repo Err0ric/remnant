@@ -246,6 +246,8 @@ export function AskTurnBlock({
           {route.library ? (
             <>
               From the query library: <span className="text-text">{route.library.name}</span>
+              {/* Code chose the query; no model was asked (ADR-0057). */}
+              {route.by === "library" ? ", matched without the model" : ""}
             </>
           ) : (
             "Treated as a question about your data"

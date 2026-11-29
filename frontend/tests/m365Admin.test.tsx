@@ -75,7 +75,7 @@ const RESULT: QueryResult = {
       time: "2026-10-27T09:00:00+00:00",
       actor: "admin@example.com",
       operation: "delete user",
-      target: "kim.lee@example.com",
+      target: "j.doe@example.com",
       changed: "AccountEnabled",
       rank: 3,
       area: "Users",
@@ -100,7 +100,7 @@ const RESULT: QueryResult = {
       actor_kind: "app",
       app_id: SP,
       operation: "update user",
-      target: "pat@example.com",
+      target: "grace@example.com",
       changed: "Department, JobTitle",
       area: "Users",
     }),
@@ -150,13 +150,17 @@ describe("Microsoft 365 > Admin (owner, 2026-11-01)", () => {
       "Provisioning",
     ]);
     const users = screen.getByRole("table", { name: "Admin changes: Users" });
-    expect(within(users).getByText("kim.lee@example.com")).toBeVisible();
+    expect(within(users).getByText("j.doe@example.com")).toBeVisible();
     expect(within(users).getByText("deleted")).toBeVisible();
     // One change from both feeds is one row, marked as made on-premises.
     const hire = within(users).getByText("new.hire@example.com").closest("tr")!;
     expect(within(hire).getByText("Synced from AD")).toBeVisible();
     expect(within(hire).getByRole("button", { name: "2" })).toBeVisible();
     expect(within(table).getByText("add member to role")).toBeVisible();
+    // One time format on the tab: seconds and mono, as its event tables (owner, 2026-11-19).
+    const when = within(table).getAllByRole("row")[1]!.querySelector("time")!;
+    expect(when.textContent).toMatch(/\d:\d\d:\d\d [AP]M$/);
+    expect(when).toHaveClass("font-mono");
     expect(within(table).queryByText("Example HR Connector")).toBeNull();
     expect(within(table).getByText("Success")).toBeVisible();
     expect(within(table).getByRole("button", { name: "2" })).toHaveAttribute(

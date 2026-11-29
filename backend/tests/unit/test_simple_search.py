@@ -23,7 +23,7 @@ def where(text: str) -> str:
         ('"failed password"', "contains(lower(raw), lower($p0))", {"p0": "failed password"}),
         ("ssh*d", "raw ILIKE $p0 ESCAPE '\\' OR message ILIKE $p0", {"p0": "%ssh%d%"}),
         ("user:root", 'lower("actor_user_name") = lower($p0)', {"p0": "root"}),
-        ('user:"jane doe"', 'lower("actor_user_name") = lower($p0)', {"p0": "jane doe"}),
+        ('user:"jordan doe"', 'lower("actor_user_name") = lower($p0)', {"p0": "jordan doe"}),
         ("src_ip:203.0.113.*", '"src_endpoint_ip" ILIKE $p0', {"p0": "203.0.113.%"}),
         ("severity:>=high", '"severity_id" >= $p0', {"p0": 4}),
         ("dst_port:<1024", '"dst_endpoint_port" < $p0', {"p0": 1024}),

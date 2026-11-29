@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.ai import flags
 from app.ai.accounts import Account
 from app.ai.internal_tools import INTERNAL_TOOLS
 from app.ai.sessions import _ONE_COPY, _a
@@ -172,7 +173,8 @@ def activity(
     key_who = key_sql("who").replace("$id_org", org)
     skip, covered, after = rollup.plan(scope) if rollup is not None else ([], [], None)
     res = engine.run(
-        f"WITH {_use_ctes(catalog_pairs, bool(covered))}\n"  # catalog values checked upstream
+        # Catalog values are checked upstream.
+        f"WITH {_use_ctes(catalog_pairs, bool(covered), org=org)}\n"
         "SELECT service_id, sum(n), max(last_t),"
         " list(DISTINCT machine) FILTER (WHERE machine IS NOT NULL)"
         f" FROM r WHERE list_contains({drill.lits(keys)}, {key_who})"
@@ -197,13 +199,12 @@ def activity(
     sources.update(hooks.sources)
     rows = hooks.rows[:MAX_ROWS]
     out.cut = len(hooks.rows) > MAX_ROWS
-    # First use of each MCP server by anyone, from 30 days before the range: one first
-    # used inside the range is new.
-    earlier = QueryScope(allowed, start - timedelta(days=30), end)
+    # First use of each MCP server by anyone in the range; one whose first use ever (with
+    # the rollup's index) is inside the range is new (`flags.new_mcp`).
     firsts = {
-        str(m): _iso(t) or ""
+        str(m): t
         for m, t in engine.run(
-            MCP_FIRST_SQL, earlier, timeout_s=TIMEOUT_S, name="person_ai.mcp_first", page=True
+            MCP_FIRST_SQL, scope, timeout_s=TIMEOUT_S, name="person_ai.mcp_first", page=True
         ).rows
     }
 
@@ -311,7 +312,8 @@ def activity(
         out.flags.append(
             Flag("shell", "Shell commands", shell, [w for w, _ in commands.most_common(5)])
         )
-    new = sorted(m for m in mcp if firsts.get(m, "") >= out.start)
+    index = rollup.first_seen(allowed) if rollup is not None else {}
+    new = sorted(flags.new_mcp(index, {m: firsts[m] for m in mcp if m in firsts}, start))
     if new:
         out.flags.append(Flag("new_mcp", "MCP servers first used in this range", len(new), new))
     out.sources = sorted(sources)

@@ -21,8 +21,8 @@ people and machines, as **spans** with a start and an end:
 A span that ran into its cap is marked `capped`: shown as "no logout seen (assumed until
 ...)", never as fact (D107 C1). DHCP names a machine, never a person (row 6). A machine
 named by DHCP (or a logon) gets a person through a successful Microsoft 365 sign-in on
-that machine in the 24 hours before, when only one person signed in on it (row 5a,
-D107 C2): the match then shows both steps.
+that machine in the 24 hours before, when only one person (one Identities key, without
+aliases: `address_ctes`) signed in on it (row 5a, D107 C2): the match then shows both steps.
 
 Precedence for the person: VPN, then User-ID, then logon, then a sign-in on the device;
 for the machine: VPN laptop, then DHCP, then logon workstation (row 5). Microsoft 365
@@ -38,29 +38,37 @@ from __future__ import annotations
 import ipaddress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Final
 
 from app.core.errors import ParamInvalidError
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.identity import NOT_PEOPLE
+from app.engine.persons import person_sql
+from app.search.identity import key_sql
 
 MAX_AGE_HOURS = 24  # the longest cap: how far before a range a span may start
 CAPS = {"vpn": 24, "userid": 12, "logon": 12, "dhcp": 24}
 SIGNIN_HOURS = 24  # a sign-in on a device names its person for this long (row 5a)
 
-_NOT_PEOPLE = ", ".join(f"'{n}'" for n in sorted(NOT_PEOPLE | {"-", "anonymous logon"}))
 _ACTOR = "nullif(trim(actor_user_name), '')"
-# Machine accounts (WS01$) name the computer, not a person.
-_WHO = (
-    f"CASE WHEN ends_with({_ACTOR}, '$') OR lower({_ACTOR}) IN ({_NOT_PEOPLE})"
-    f" OR lower(regexp_replace({_ACTOR}, '^[^\\\\]*\\\\', '')) IN ({_NOT_PEOPLE})"
-    f" THEN NULL ELSE {_ACTOR} END"
-)
+# Machine accounts (WS01$), service accounts, and role names name no person (`is_person`).
+_WHO = person_sql(_ACTOR)
 _HOST = (
     "coalesce(nullif(nullif(trim(src_endpoint_hostname), ''), '-'),"
     f" CASE WHEN ends_with({_ACTOR}, '$') THEN rtrim(regexp_replace({_ACTOR},"
     " '^[^\\\\]*\\\\', ''), '$') END)"
 )
-_BAD_IP = "('', '-', '127.0.0.1', '::1', '0.0.0.0')"
+# Values that name no address: empty, a dash, loopback (a logon on the machine itself), and
+# the unspecified address. Left out of every list and count of addresses (owner,
+# 2026-11-27; D293) and of the address-to-person rule; events keep them.
+NO_ADDRESS: Final[tuple[str, ...]] = ("", "-", "127.0.0.1", "::1", "0.0.0.0")  # noqa: S104  # values, not a bind
+_BAD_IP = "(" + ", ".join(f"'{a}'" for a in NO_ADDRESS) + ")"
+
+
+def address_sql(col: str) -> str:
+    """`col` when it holds an address, else NULL (`NO_ADDRESS`). `col` is fixed text."""
+    return f"CASE WHEN {col} NOT IN {_BAD_IP} THEN {col} END"
+
+
 _TS = "coalesce(time, time_observed)"
 # What a DHCP line says, read the same way by the library's who_had_ip, which embeds these
 # verbatim (a test holds them equal): the address, machine, MAC, and whether it ended.
@@ -110,16 +118,27 @@ IDENT_RAW = f"""
 
 # The same observations kept per closed day by the AI rollup (`ai_ident`, server queries
 # only): the days in `$covered` are read from it, their events are never opened.
+# The rule for who is a person is applied as they are read, so a day kept before the rule
+# changed reads as one kept after (D292): `addr_np` holds the kept names that are no
+# person's, tested once per name.
+KEPT_NP = f"""addr_np AS (
+  SELECT who AS w FROM (SELECT DISTINCT who FROM ai_ident)
+  WHERE who IS NOT NULL AND {person_sql("who")} IS NULL
+),
+"""  # noqa: S608  # fixed SQL text
 IDENT_KEPT = """
   UNION ALL
-  SELECT kind, ip, t, who, host, mac, fin, src, dev FROM ai_ident
-  WHERE (src || '|' || day) IN (SELECT unnest($covered))"""
+  SELECT kind, ip, t, CASE WHEN who IN (SELECT w FROM addr_np) THEN NULL ELSE who END AS who,
+         host, mac, fin, src, dev
+  FROM ai_ident
+  WHERE (src || '|' || day) IN (SELECT unnest($covered))
+    AND (kind <> 'sign' OR who NOT IN (SELECT w FROM addr_np))"""
 
 
 def obs_sql(kept: bool = False) -> str:
     """CTEs from the observations to `addr_span`, `addr_user`, `addr_host`, and `dev_sign`.
     With `kept`, closed days come from the rollup's `ai_ident` (ADR-0035 row 8, F63)."""
-    return f"""addr_raw AS ({IDENT_RAW}{IDENT_KEPT if kept else ""}
+    return f"""{KEPT_NP if kept else ""}addr_raw AS ({IDENT_RAW}{IDENT_KEPT if kept else ""}
 ),
 addr_ev AS (
   SELECT kind, ip, t, who, host, mac, fin, src FROM addr_raw
@@ -181,15 +200,22 @@ dev_sign AS (
 OBS_SQL = obs_sql()
 
 
-def address_ctes(src: str, need: str = "true", obs: bool = True, kept: bool = False) -> str:
+def address_ctes(
+    src: str, need: str = "true", obs: bool = True, kept: bool = False, org: str = "$id_org"
+) -> str:
     """CTEs ending in `addr(ip, hr, rwho, rhost, ...)`: the person and machine behind
     each address of `src` (a CTE with columns `ip` and `t`) in each hour, for rows where
     `need` holds, with how each was matched (D107 C1): `rwho_how`, `rwho_at`,
     `rwho_capped`, `rwho_src`, `rhost_how`, `rhost_at`, `rhost_capped`, `rhost_src`, and
     `rwho_dev` when the person came through a sign-in on the machine.
 
-    `obs=False` when OBS_SQL is already earlier in the same WITH. `src` and `need` are
-    fixed text from the caller, never user input."""
+    One person signed in on the machine names it; several people do not: people by
+    Identities key with the organization domains `org` (a SQL list: the bound `$id_org`, a
+    literal, or `{{org_domains}}` in Search), never by an alias, which a viewer's own rows
+    may not show (T70, D219). The domains change only names in the caller's own rows.
+
+    `obs=False` when OBS_SQL is already earlier in the same WITH. `src`, `need`, and `org`
+    are fixed text from the caller, never user input."""
     head = f"{obs_sql(kept)},\n" if obs else ""
     return f"""{head}addr_need AS (
   SELECT DISTINCT ip, date_trunc('hour', t) AS hr FROM {src}
@@ -217,7 +243,7 @@ addr_h AS (
 ),
 addr_d AS (
   SELECT h.ip, h.hr, arg_max(s.who, s.t) AS who, max(s.t) AS at, arg_max(s.src, s.t) AS src,
-         count(DISTINCT lower(s.who)) AS people
+         count(DISTINCT {key_sql("s.who").replace("$id_org", org)}) AS people
   FROM addr_h h JOIN dev_sign s
     ON s.dev = lower(h.host) AND s.t < h.hr + INTERVAL 1 HOUR
    AND s.t >= h.hr + INTERVAL 1 HOUR - INTERVAL {SIGNIN_HOURS} HOUR

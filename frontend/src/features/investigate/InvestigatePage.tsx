@@ -11,7 +11,7 @@ import type { TimeChoice } from "@/lib/timeWindow";
 import { seedSearch } from "@/lib/searchSeed";
 import { CardDetail } from "./CardDetail";
 import { LaneGraph } from "./LaneGraph";
-import { EntitySummary } from "./EntitySummary";
+import { EntitySummary, topOf } from "./EntitySummary";
 import { AddressSections } from "./AddressSections";
 import { PersonRecord } from "./PersonRecord";
 import { RiskTable } from "./RiskTable";
@@ -36,6 +36,8 @@ const RISK_TABS: [RiskTab, string][] = [
   ["host", "Hosts"],
   ["targeted", "Targeted usernames"],
 ];
+
+type UserView = "people" | "accounts";
 
 /** The page's range in days for the panels that count whole days back from now (1 to 30).
  * Custom counts from its start, or 30 days when the start is open. */
@@ -89,6 +91,9 @@ export function InvestigatePage() {
     linked?.kind === "service" ? { kind: "service", value: linked.value } : aiChoice;
   const [selected, setSelected] = useState<GraphCard | null>(null);
   const [riskTab, setRiskTab] = useState<RiskTab>("user");
+  // The Users tab lists people; machine and service accounts (DC01$, SYSTEM, svc_backup)
+  // are not people and are shown only when asked for (D292).
+  const [userView, setUserView] = useState<UserView>("people");
   // A person's lanes are folded and read only once opened (the page loads without them).
   const [connects, setConnects] = useState<string | null>(null);
   const { start, end } = time.bounds();
@@ -152,8 +157,16 @@ export function InvestigatePage() {
     ? { user: risk.data.users, ip: risk.data.ips, host: risk.data.hosts }
     : { user: [], ip: [], host: [] };
   const targeted = risk.data?.targeted ?? [];
+  const accounts = risk.data?.accounts ?? [];
+  const accountsTotal = risk.data?.accounts_total ?? accounts.length;
+  // While a range loads, the control stays as it was and shows no count ("0" is not known).
+  const hadAccounts = useRef(false);
+  if (risk.data) hadAccounts.current = accountsTotal > 0;
+  const accountsAtLeast = risk.data?.accounts_total_at_least ?? false;
+  const showAccounts = riskTab === "user" && userView === "accounts";
+  const rows = riskTab === "targeted" ? [] : showAccounts ? accounts : lists[riskTab];
   const counts: Record<RiskTab, number> = {
-    user: lists.user.length,
+    user: risk.data?.users_total ?? lists.user.length,
     ip: lists.ip.length,
     host: lists.host.length,
     targeted: risk.data?.targeted_total ?? targeted.length,
@@ -163,7 +176,8 @@ export function InvestigatePage() {
     !risk.data.users.length &&
     !risk.data.ips.length &&
     !risk.data.hosts.length &&
-    !targeted.length;
+    !targeted.length &&
+    !accounts.length;
   // D242 (owner, 2026-11-14): without View people in AI usage a person's page shows no
   // name: not in the title, not in the lanes' Entity card (display only).
   const nameHidden = mode === "entity" && entity?.kind === "user" && !canViewPeople;
@@ -190,7 +204,9 @@ export function InvestigatePage() {
       }`}
     >
       {/* A count only once it is known: never "(0)" while the page is still loading. */}
-      {risk.data ? `${name} (${counts[k].toLocaleString()})` : name}
+      {risk.data
+        ? `${name} (${counts[k].toLocaleString()}${k === "user" && risk.data.users_total_at_least ? "+" : ""})`
+        : name}
     </button>
   ));
 
@@ -270,8 +286,29 @@ export function InvestigatePage() {
         <FilterBar
           label="Filter people and devices by time"
           time={time.bar}
-          onReset={() => time.bar.onChange("7d")}
-          isDefault={time.isDefault}
+          state={
+            landing && riskTab === "user" && (hadAccounts.current || userView === "accounts")
+              ? {
+                  label: "Accounts",
+                  value: userView,
+                  options: [
+                    { id: "people", label: "People" },
+                    {
+                      id: "accounts",
+                      label: "Machine and service accounts",
+                      count: risk.data ? accountsTotal : undefined,
+                      atLeast: accountsAtLeast,
+                    },
+                  ],
+                  onChange: setUserView,
+                }
+              : undefined
+          }
+          onReset={() => {
+            time.bar.onChange("7d");
+            setUserView("people");
+          }}
+          isDefault={time.isDefault && !(landing && showAccounts)}
         />
 
         {landing ? (
@@ -318,19 +355,47 @@ export function InvestigatePage() {
                     onPick={(t) => investigate({ kind: "user", value: t.value })}
                   />
                 )
-              ) : lists[riskTab].length === 0 ? (
-                <p className="p-4 text-sm text-text-muted">Nothing ranked for this type.</p>
+              ) : rows.length === 0 ? (
+                <p className="p-4 text-sm text-text-muted">
+                  {showAccounts
+                    ? "No machine or service accounts in this range."
+                    : "Nothing ranked for this type."}
+                </p>
               ) : (
                 <RiskTable
                   kind={riskTab}
-                  label={riskTab === "user" ? "User" : riskTab === "ip" ? "Source IP" : "Host"}
-                  rows={lists[riskTab]}
+                  label={
+                    showAccounts
+                      ? "Account"
+                      : riskTab === "user"
+                        ? "User"
+                        : riskTab === "ip"
+                          ? "Source IP"
+                          : "Host"
+                  }
+                  rows={rows}
                   onPick={pick}
                   start={start}
                   end={end}
                   aiPeopleHidden={risk.data?.ai_people_hidden}
                 />
               )}
+              {showAccounts ? (
+                accountsAtLeast || accountsTotal > accounts.length ? (
+                  <p className="border-t border-border px-4 py-2 text-xs text-text-muted">
+                    Showing the {topOf(accounts.length, accountsTotal, accountsAtLeast)} accounts,
+                    by score.
+                  </p>
+                ) : null
+              ) : riskTab === "user" &&
+                risk.data &&
+                (risk.data.users_total_at_least || counts.user > lists.user.length) ? (
+                <p className="border-t border-border px-4 py-2 text-xs text-text-muted">
+                  Showing the{" "}
+                  {topOf(lists.user.length, counts.user, risk.data.users_total_at_least)} people, by
+                  score.
+                </p>
+              ) : null}
               {/* Access is said on the page; how the score adds up is on the Score column. */}
               <p className="border-t border-border px-4 py-2 text-xs text-text-muted">
                 Only sources you may read are counted.

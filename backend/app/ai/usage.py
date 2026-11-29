@@ -8,34 +8,27 @@ like any other, so people see only sources they may read.
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any
+from zoneinfo import ZoneInfo
 
+from app.ai import flags
 from app.ai.catalog import DOMAIN, NON_USAGE, Catalog, Service, Status
-from app.ai.internal_tools import counted
-from app.ai.sessions import _ONE_COPY
 from app.ai.test_records import HOOKS
 from app.core import clock
+from app.core.ids import BROWSER_TEMPLATE
+from app.engine.ai_hosts import ANS, JSON_HOST, NOT_ONWARD, ONE_KIND, counted_row
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.addresses import address_ctes, join_addr
-from app.search.identity import IdentityMap
+from app.engine.persons import person_sql
+from app.search.addresses import address_ctes, address_sql, join_addr
 
 TIMEOUT_S = 20.0
 NO_MCP_NAMES = ("", "custom", "mcp_tool", "third-party")
 
-# The JSON fields DNS, proxy, and firewall templates leave a destination host in. The
-# JSON is parsed only when `unmapped` holds one of the keys as text (a parsed key is
-# always written as "key"), so most rows never parse it.
-_JSON_KEYS = ("query", "qname", "url", "url_filename", "hostname", "dstname")
-_JSON_HOST = (
-    "(CASE WHEN "
-    + " OR ".join(f"contains(unmapped, '\"{k}\"')" for k in _JSON_KEYS)
-    + " THEN coalesce("
-    + ", ".join(f"json_extract_string(unmapped, '$.{k}')" for k in _JSON_KEYS)
-    + ") END)"
-)
+# The host DNS, proxy, and firewall templates leave in `unmapped` (a macro, `ai_hosts`).
+_JSON_HOST = JSON_HOST
 # DNS Activity rows whose question name is not in `unmapped`: Windows DNS, Unbound, and
 # PowerDNS map it to `message`, and a mapped field leaves `unmapped`. Read after the JSON,
 # so a resolver shape that keeps the name in `unmapped` and other text in `message` still
@@ -69,7 +62,10 @@ hm AS (
   GROUP BY host
 )"""
 WHO_EXPR = "nullif(actor_user_name, '')"
-MACHINE_EXPR = "coalesce(nullif(src_endpoint_hostname, ''), src_endpoint_ip, device_hostname)"
+MACHINE_EXPR = (
+    f"coalesce(nullif(src_endpoint_hostname, ''), {address_sql('src_endpoint_ip')},"
+    " device_hostname)"
+)
 MCP_EXPR = (
     "coalesce(json_extract_string(unmapped, '$.attr.mcp_server_name'),"
     " json_extract_string(unmapped, '$.mcp_server_name'))"
@@ -80,11 +76,10 @@ MCP_EXPR = (
 class ServiceUse:
     service: Service
     events: int
-    people: int
+    people: list[str]  # the names seen, in order; counted by `identity.people`
     machines: int
     first_seen: str | None
     last_seen: str | None
-    top_people: list[str] = field(default_factory=list)
     top_machines: list[str] = field(default_factory=list)
 
 
@@ -93,72 +88,13 @@ class McpUse:
     name: str
     status: Status
     calls: int
-    people: int
+    people: list[str]  # the names seen; counted by `identity.people`
     machines: int
     installs: int
     clients: list[str]
     first_seen: str | None
     last_seen: str | None
     sources: list[str]
-
-
-@dataclass(slots=True)
-class Gone:
-    """A service or MCP server seen in the period before the range but not in it."""
-
-    kind: Literal["service", "mcp"]
-    id: str  # service id, or the MCP server name
-    name: str
-    status: Status
-    last_seen: str | None
-
-
-@dataclass(slots=True)
-class Changes:
-    """What changed against the period of the same length just before the range."""
-
-    new_services: list[str]
-    new_mcp: list[str]
-    gone: list[Gone]
-    earlier: int = 0  # services and MCP servers seen in the earlier period at all
-
-
-@dataclass(slots=True)
-class NetUse:
-    """A person seen reaching a Claude service on DNS, firewall, or proxy logs (D190)."""
-
-    who: str
-    services: list[str] = field(default_factory=list)
-    lookups: int = 0
-    devices: int = 0
-    last_seen: str | None = None
-    machine: str | None = None  # the machine with the most lookups, shown when names are hidden
-
-
-@dataclass(slots=True)
-class PersonUse:
-    person: str
-    cost_usd: float
-    tokens: int
-    sessions: int
-    tool_calls: int
-    errors: int
-    sensitive: int
-    models: list[str]
-    # How this person was seen using Claude (owner, 2026-11-02): "plugin" (telemetry or the
-    # hooks plugin), "network" (DNS, firewall, or proxy to a Claude service), or "both".
-    seen_through: str = "plugin"
-    via: list[str] = field(default_factory=list)  # telemetry, hooks
-    # Any cost or token metric arrived: without one, cost and tokens are not 0 but unknown
-    # (owner, 2026-11-08: "$0.00" read as free use).
-    cost_reported: bool = False
-    # What the network saw for this person (network and both rows), and for a network
-    # name no plugin person matches, the plugin person it may be (D190).
-    network: NetUse | None = None
-    maybe: str | None = None
-    # The machine this person used most, shown instead of the name to a viewer without
-    # View people in AI usage (D242). None when no record names one.
-    machine: str | None = None
 
 
 def _values(pairs: list[tuple[str, str]]) -> str:
@@ -178,19 +114,44 @@ catalog_values = _values
 # and Access Management events (class 3xxx: sign-ins, whose `unmapped` is large and never
 # holds a web, DNS, or firewall destination); a sign-in with a destination host in its
 # column is still read.
+# The browser extension's records are left out by template (ADR-0056 row 6): a visit is
+# the browser's own report, kept apart, never counted again as network use, and never
+# standing in for network evidence (a forged row raises no AI watch alert, T97).
+NOT_BROWSER = f"template_id IS DISTINCT FROM '{BROWSER_TEMPLATE}'"
+# A row that can count as AI use: not the browser extension's, and never a DNS server's
+# own onward query (D294; `ai_hosts.dns_line`).
+USE_ROW = f"({NOT_BROWSER} AND {NOT_ONWARD})"
 _NOT_IAM = "coalesce(class_uid NOT BETWEEN 3000 AND 3999, true)"
-_ANY_HOST = (
+_NAMES_HOST = (
     "(nullif(dst_endpoint_hostname, '') IS NOT NULL OR " + DNS_NAME + " IS NOT NULL"
     " OR (" + _NOT_IAM + " AND " + _JSON_HOST + " IS NOT NULL))"
 )
+_ANY_HOST = f"({USE_ROW} AND {_NAMES_HOST})"
+# The distinct hosts to match to the catalog: every query that joins them reads its rows
+# by `_ANY_HOST` again, so the list leaves `USE_ROW` out (shorter SQL, the same answer).
+_HOST_ROW = f"({NOT_BROWSER} AND {_NAMES_HOST})"
 # Events reduced to one row per service, person, machine, address, and hour (F46). The
 # daily AI rollup (ADR-0035 Part 1) stores exactly these rows per source and closed day.
+# A DNS row's `n` is its lookups (D294): distinct names and seconds for the one client
+# the group holds, from one line kind (`ans`, then `ONE_KIND`); other rows count events.
+# The FILTER keeps the distinct set to DNS rows (a CASE alone still built it for every row).
+N_EXPR = (
+    "CASE WHEN ans IS NULL THEN count(*)"
+    " ELSE count(DISTINCT (hm.host, date_trunc('second', coalesce(time, time_observed))))"
+    " FILTER (WHERE class_uid = 4003) END"
+)
 _HOUR_ROWS = f"""{WHO_EXPR} AS who0, nullif(src_endpoint_hostname, '') AS shost,
          nullif(src_endpoint_ip, '') AS ip, device_hostname AS dev,
-         date_trunc('hour', coalesce(time, time_observed)) AS t,
-         count(*) AS n, min(coalesce(time, time_observed)) AS first_t,
+         date_trunc('hour', coalesce(time, time_observed)) AS t, {ANS} AS ans,
+         {N_EXPR} AS n, min(coalesce(time, time_observed)) AS first_t,
          max(coalesce(time, time_observed)) AS last_t"""
+_USE_COLS = "who0, shost, ip, dev, t, n, first_t, last_t"
 
+
+# The records a Logs link opens for a count (D294): DNS records of the line kind the count
+# read for that source and day, in the Logs range. Two records of one lookup in one second
+# are one lookup and two records.
+LINK_ROW = counted_row("{{start}}", "{{end}}")
 
 # The address page's AI services (P4): only rows from one address, a bound placeholder.
 FROM_IP = "src_endpoint_ip = {{ip}}"
@@ -202,7 +163,7 @@ def _match_ctes(pairs: list[tuple[str, str]], only: str = "") -> str:
     return f"""cat(service_id, domain) AS (VALUES {_values(pairs)}),
 hosts AS (
   SELECT DISTINCT {HOST_EXPR} AS host FROM events
-  WHERE {_ANY_HOST}{only}
+  WHERE {_HOST_ROW}{only}
 ),
 hm AS (
   SELECT host, arg_max(service_id, length(domain)) AS service_id
@@ -217,10 +178,13 @@ def rollup_build_sql(pairs: list[tuple[str, str]]) -> str:
     events had it (ADR-0035 row 4)."""
     return f"""
 WITH {_match_ctes(pairs)}
-SELECT source_id, classification, hm.service_id, {_HOUR_ROWS}
-FROM events JOIN hm ON {HOST_EXPR} = hm.host
-WHERE {_ANY_HOST}
-GROUP BY ALL
+SELECT source_id, classification, service_id, {_USE_COLS} FROM (
+  SELECT source_id, classification, hm.service_id, {_HOUR_ROWS}
+  FROM events JOIN hm ON {HOST_EXPR} = hm.host
+  WHERE {_ANY_HOST}
+  GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9
+  QUALIFY {ONE_KIND}
+)
 LIMIT 1000000"""  # noqa: S608  # fixed SQL text; domains checked against DOMAIN in _values
 
 
@@ -236,11 +200,19 @@ GROUP BY 1
 LIMIT 5000"""  # noqa: S608  # fixed SQL text; domains checked against DOMAIN in _values
 
 
-def _use_ctes(pairs: list[tuple[str, str]], rollup: bool, only: str = "") -> str:
+def _use_ctes(
+    pairs: list[tuple[str, str]],
+    rollup: bool,
+    only: str = "",
+    org: str = "$id_org",
+    whole_day: bool = False,
+) -> str:
     """Events reduced to service, person, machine, address, and hour, with rows that name
     only an address given the person and machine that had it at the time, from logon and
     User-ID events (ADR-0020 row 1). Ends in `r`, one row per service, person, machine,
-    and hour.
+    and hour. A machine, service, or built-in account is no person (`person_sql`, D292):
+    its row is read as one with no name, so it is the person's who had its address at the
+    time, or counts for its machine.
 
     Shaped for memory (install finding F46): hosts are matched to the catalog once per
     distinct host, events are reduced to one row per service, person, machine, address,
@@ -250,54 +222,75 @@ def _use_ctes(pairs: list[tuple[str, str]], rollup: bool, only: str = "") -> str
     With `rollup`, the days listed in `$covered` ("source|YYYY-MM-DD") come from the daily
     AI rollup and only the rest is read from events (ADR-0035 rows 3 and 8). The engine
     leaves those days' files out of `events` altogether (`skip_days`), so closed days are
-    never scanned again, not even to be filtered out (F63)."""
+    never scanned again, not even to be filtered out (F63). `org`: the organization
+    domains a machine's sign-ins are keyed with (`address_ctes`)."""
     from_rollup = (
         """
   UNION ALL
-  SELECT service_id, source_id, who0, shost, ip, dev, t, n, first_t, last_t FROM ai_rollup
+  SELECT service_id, source_id, who0, shost, ip, dev, t, NULL, n, first_t, last_t FROM ai_rollup
   WHERE (source_id || '|' || strftime(t, '%Y-%m-%d')) IN (SELECT unnest($covered))
     AND t >= $fact_lo AND t <= $fact_hi
   UNION ALL
-  SELECT service_id, source_id, who0, shost, ip, dev, t, n, first_t, last_t FROM ai_today
+  SELECT service_id, source_id, who0, shost, ip, dev, t, NULL, n, first_t, last_t FROM ai_today
   WHERE (source_id || '|' || label) IN (SELECT unnest($covered))
     AND t >= $fact_lo AND t <= $fact_hi"""
         if rollup
         else ""
     )
+    # One address's rows hold part of its source's day: the line kind is the whole day's.
+    day = f" AND {counted_row()}" if whole_day else ""
     return f"""{_match_ctes(pairs, only)},
 hj AS (
   SELECT hm.service_id, source_id, {_HOUR_ROWS}
   FROM events JOIN hm ON {HOST_EXPR} = hm.host
-  WHERE {_ANY_HOST}{only}
-  GROUP BY ALL{from_rollup}
+  WHERE {_ANY_HOST}{only}{day}
+  GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
+  QUALIFY {ONE_KIND}{from_rollup}
 ),
-{address_ctes("hj", "who0 IS NULL OR shost IS NULL", kept=rollup)},
+-- Names that are no person's (D292), tested once per name, not once per row: a busy
+-- month has hundreds of names and hundreds of thousands of rows.
+np AS (
+  SELECT who0 AS w FROM (SELECT DISTINCT who0 FROM hj)
+  WHERE who0 IS NOT NULL AND {person_sql("who0")} IS NULL
+),
+hp AS (
+  SELECT * REPLACE (CASE WHEN who0 IN (SELECT w FROM np) THEN NULL ELSE who0 END AS who0,
+                    {address_sql("ip")} AS ip)  -- a loopback address is no address (D293)
+  FROM hj
+),
+{address_ctes("hp", "who0 IS NULL OR shost IS NULL", kept=rollup, org=org)},
 r AS (
-  SELECT service_id, hj.source_id, n, first_t, last_t, hj.t, coalesce(who0, addr.rwho) AS who,
-         coalesce(shost, addr.rhost, hj.ip, dev) AS machine, hj.ip AS ip
-  FROM hj {join_addr("hj")}
+  SELECT service_id, hp.source_id, n, first_t, last_t, hp.t, coalesce(who0, addr.rwho) AS who,
+         coalesce(shost, addr.rhost, hp.ip, dev) AS machine, hp.ip AS ip
+  FROM hp {join_addr("hp")}
 )"""  # noqa: S608  # fixed SQL text; domains checked against DOMAIN in _values
 
 
 # The page fills these with the window's bounds (ADR-0039); AI use is counted by hour.
 _DRILL_BOUNDS = "t >= TIMESTAMPTZ '{from}' AND t < TIMESTAMPTZ '{to}'"
+# A use row's person, as the pages count people (`identity.people`): bound from Identities
+# when the query runs (D205), in the caller's scope (T70).
+PERSON = "{{person:who}}"
+# The organization domains in Search SQL, bound the same way (`address_ctes`).
+ORG = "{{org_domains}}"
 _DRILL_SELECT = {
     # One row per service: what the services card and a chart day count.
     "services": (
-        "SELECT service_id, sum(n)::BIGINT AS events, count(DISTINCT who) AS people,\n"
+        f"SELECT service_id, sum(n)::BIGINT AS events, count(DISTINCT {PERSON}) AS people,\n"
         "       count(DISTINCT machine) AS devices, min(first_t) AS first_seen,"
-        " max(last_t) AS last_seen\nFROM r\nWHERE {bounds}\nGROUP BY 1 ORDER BY events DESC, 1"
+        " max(last_t) AS last_seen\nFROM u\nWHERE {bounds}\nGROUP BY 1 ORDER BY events DESC, 1"
     ),
-    # One row per person: the people card.
+    # One row per person, with the names they were seen under: the people card.
     "people": (
-        "SELECT who AS person, list(DISTINCT service_id ORDER BY service_id) AS services,\n"
-        "       sum(n)::BIGINT AS events, max(last_t) AS last_seen\nFROM r\n"
-        "WHERE who IS NOT NULL AND {bounds}\nGROUP BY 1 ORDER BY events DESC, 1"
+        f"SELECT {PERSON} AS person, list(DISTINCT who ORDER BY who) AS names,\n"
+        "       list(DISTINCT service_id ORDER BY service_id) AS services,\n"
+        "       sum(n)::BIGINT AS events, max(last_t) AS last_seen\nFROM u\n"
+        f"WHERE {PERSON} IS NOT NULL AND {{bounds}}\nGROUP BY 1 ORDER BY events DESC, 1"
     ),
     # Devices seen with no person in the window: the people card's "more devices" line.
     "devices": (
         "SELECT machine AS device, list(DISTINCT service_id ORDER BY service_id) AS services,\n"
-        "       sum(n)::BIGINT AS events, max(last_t) AS last_seen\nFROM r\n"
+        "       sum(n)::BIGINT AS events, max(last_t) AS last_seen\nFROM u\n"
         "WHERE machine IS NOT NULL AND {bounds}\nGROUP BY 1\nHAVING count(who) = 0\n"
         "ORDER BY events DESC, 1"
     ),
@@ -314,16 +307,20 @@ def drill_pairs(table: list[tuple[str, str]], ids: set[str]) -> list[tuple[str, 
 def drill_sql(table: list[tuple[str, str]], ids: set[str], kind: str) -> str:
     """Search SQL for an AI Watch number (ADR-0039): the same use rows as the card, read
     from events (Search has no rollup), for these services only so the query stays
-    readable."""
+    readable. Copilot's conversations are among its rows as they are among the card's."""
     wanted = "[" + ", ".join("'" + i.replace("'", "''") + "'" for i in sorted(ids)) + "]"
     bounds = f"list_contains({wanted}, service_id) AND {_DRILL_BOUNDS}"
     select = _DRILL_SELECT[kind].replace("{bounds}", bounds)
-    return f"WITH {_use_ctes(drill_pairs(table, ids), False).strip()}\n{select}"
+    # `u`: the use rows the numbers count (`Usage.days`), Copilot's conversations included.
+    more = f" UNION ALL {COPILOT_USE}" if COPILOT in ids else ""
+    use = _use_ctes(drill_pairs(table, ids), False, org=ORG).strip()
+    return f"WITH {use},\nu AS (SELECT * FROM r{more})\n{select}"  # noqa: S608  # fixed SQL text
 
 
 def events_sql(table: list[tuple[str, str]], service_id: str, ip: str) -> str:
     """Logs SQL for the events one address counted toward one AI service (the address
-    page, P4): the rows `answer_sql(from_ip=True)` counts for it, one per event. Logs
+    page, P4): the rows `answer_sql(from_ip=True)` counts for it, one per event (for DNS,
+    the records of the line kind it counts, `LINK_ROW`: two in one second are one lookup). Logs
     takes SQL text, so the address is written in as a quoted literal, as every entity
     handoff to Logs is: only a parsed address without a scope id, quotes doubled anyway;
     `service_id` only as a plain catalog id. The guard still checks the result."""
@@ -337,6 +334,7 @@ def events_sql(table: list[tuple[str, str]], service_id: str, ip: str) -> str:
 SELECT time, source_id, device_hostname, actor_user_name, src_endpoint_ip, message, event_id
 FROM events JOIN hm ON {HOST_EXPR} = hm.host
 WHERE {_ANY_HOST}{only} AND hm.service_id = '{service_id}'
+  AND {LINK_ROW}
 ORDER BY coalesce(time, time_observed) DESC"""  # noqa: S608  # checked above
 
 
@@ -344,10 +342,10 @@ def services_sql(pairs: list[tuple[str, str]], rollup: bool = False) -> str:
     """Use per service (see `_use_ctes`)."""
     return f"""
 WITH {_use_ctes(pairs, rollup)}
-SELECT service_id, sum(n)::BIGINT AS events, count(DISTINCT who) AS people,
+SELECT service_id, sum(n)::BIGINT AS events,
+       list(DISTINCT who ORDER BY who) FILTER (WHERE who IS NOT NULL) AS people,
        count(DISTINCT machine) AS machines, min(first_t) AS first_seen,
        max(last_t) AS last_seen,
-       list_slice(list(DISTINCT who ORDER BY who) FILTER (WHERE who IS NOT NULL), 1, 5) AS top,
        list_slice(list(DISTINCT machine ORDER BY machine) FILTER (WHERE machine IS NOT NULL), 1, 5)
 FROM r
 -- Ties by id, so the 500 kept and their order are the same on every load (fix list S6).
@@ -368,7 +366,8 @@ def answer_sql(services: Sequence[Any], from_ip: bool = False) -> str:
     non-usage hosts left out as the page leaves them out, and the sources
     each service was seen in; one row per service id, as the page lists them, so two
     services with one name stay two rows. `services` are catalog entries (`Service` or the shipped
-    `ServiceDef`). With `from_ip`, only the rows whose source address is `{{ip}}` (P4)."""
+    `ServiceDef`). People are counted by person (`PERSON`, D205), as the pages count
+    them. With `from_ip`, only the rows whose source address is `{{ip}}` (P4)."""
     pairs = [(s.id, d) for s in services for d in s.domains]
     names = ", ".join(
         f"('{s.id}', {_name(s.name)})"
@@ -376,16 +375,19 @@ def answer_sql(services: Sequence[Any], from_ip: bool = False) -> str:
         if s.kind != NON_USAGE and s.id.replace("_", "").isalnum()
     )
     only = f" AND {FROM_IP}" if from_ip else ""
-    return f"""WITH {_use_ctes(pairs, False, only).strip()},
+    return f"""WITH {_use_ctes(pairs, False, only, ORG, from_ip).strip()},
 names(service_id, service) AS (VALUES {names or "('none', 'none')"})
 SELECT any_value(names.service) AS service, sum(n)::BIGINT AS events,
-       count(DISTINCT who) AS people, count(DISTINCT machine) AS machines,
+       count(DISTINCT {PERSON}) AS people, count(DISTINCT machine) AS machines,
        max(last_t) AS last_seen,
        array_to_string(list(DISTINCT r.source_id ORDER BY r.source_id), ', ') AS sources,
        r.service_id
 FROM r JOIN names ON r.service_id = names.service_id
 GROUP BY r.service_id
 ORDER BY events DESC, r.service_id"""  # noqa: S608  # fixed SQL text; domains checked, names quoted
+
+
+DAILY_ROWS = 500_000  # rows `daily_sql` returns at most; a caller at it says it may undercount
 
 
 def daily_sql(pairs: list[tuple[str, str]], rollup: bool = False) -> str:
@@ -401,7 +403,58 @@ SELECT service_id, who, machine, CAST(timezone($tz, t) AS DATE) AS day,
        CASE WHEN last_t >= $cur THEN 2 WHEN last_t >= $prev THEN 1 ELSE 0 END AS period
 FROM r
 GROUP BY 1, 2, 3, 4, 8
-LIMIT 500000"""  # noqa: S608  # fixed SQL text; domains checked against DOMAIN in _values
+LIMIT {DAILY_ROWS}"""  # noqa: S608  # fixed SQL text; domains checked against DOMAIN in _values
+
+
+COPILOT = "microsoft_copilot"  # the catalog service a Copilot conversation counts under (D284)
+COPILOT_WHERE = "template_id = 'm365_management_activity' AND message = 'CopilotInteraction'"
+# Copilot's conversations as use rows (`r`'s columns), one per interaction with a thread:
+# what an AI Watch drill reads besides the network use, so its rows are the card's.
+COPILOT_USE = f"""SELECT '{COPILOT}' AS service_id, source_id, 1::BIGINT AS n, time AS first_t,
+  time AS last_t, time AS t, {WHO_EXPR} AS who, CAST(NULL AS VARCHAR) AS machine,
+  CAST(NULL AS VARCHAR) AS ip
+FROM events WHERE {COPILOT_WHERE} AND nullif(ai_thread_id, '') IS NOT NULL"""  # noqa: S608  # fixed SQL text
+# Microsoft 365 Copilot conversations (D284): the CopilotInteraction records per thread,
+# person, app, and day (the viewer's), with `period` as `daily_sql` has it (2 from `$cur`,
+# 1 from `$prev`), and the earliest interaction read since `$base` for First seen. One
+# query for both: AI usage Activity's conversation rows add up its days in the window,
+# and every panel and AI Watch number counts the same days (`Usage.days`), so they always
+# agree (owner, 2026-11-21). Microsoft's marks are chips, never scored.
+COPILOT_SQL = f"""
+WITH c AS (
+  SELECT {WHO_EXPR} AS who, nullif(ai_app_host, '') AS app, nullif(ai_thread_id, '') AS thread,
+         time AS t, ai_jailbreak, ai_xpia, ai_resource_count, nullif(src_endpoint_ip, '') AS ip
+  FROM events
+  WHERE {COPILOT_WHERE}
+    AND time >= $base AND time < $end
+),
+g AS (
+  SELECT who, app, thread, CAST(timezone($tz, t) AS DATE) AS day,
+         CASE WHEN t >= $cur THEN 2 WHEN t >= $prev THEN 1 ELSE 0 END AS period,
+         count(*)::BIGINT AS n, min(t) AS first_t, max(t) AS last_t,
+         coalesce(bool_or(ai_jailbreak), false) AS jailbreak,
+         coalesce(bool_or(ai_xpia), false) AS xpia,
+         sum(ai_resource_count)::BIGINT AS resources,
+         list(DISTINCT ip ORDER BY ip) FILTER (WHERE ip IS NOT NULL) AS ips
+  FROM c WHERE thread IS NOT NULL
+  GROUP BY 1, 2, 3, 4, 5
+)
+SELECT e.earliest, g.* FROM (SELECT min(t) AS earliest FROM c WHERE thread IS NOT NULL) e
+LEFT JOIN g ON true
+ORDER BY g.last_t DESC NULLS LAST, g.thread, g.who
+LIMIT {DAILY_ROWS}"""  # noqa: S608  # fixed SQL text
+
+
+@dataclass(slots=True)
+class UseDays:
+    """The daily use rows (`daily_sql`'s shape) with Copilot's conversation days among them,
+    the sources read, and Copilot's own rows (`COPILOT_SQL`) for AI usage's conversation
+    rows."""
+
+    rows: list[list[Any]]
+    sources: list[str]
+    copilot: list[list[Any]]
+    network: int = 0  # how many of `rows` come first from network use; the rest are Copilot's
 
 
 def review_sql(pairs: list[tuple[str, str]], rollup: bool = False) -> str:
@@ -540,79 +593,6 @@ FROM t WHERE lower(name) NOT IN {NO_MCP_NAMES}
 GROUP BY 1
 LIMIT 500"""  # noqa: S608  # fixed SQL text
 
-# Claude Code per person from telemetry and the hooks plugin (owner, 2026-11-02: a person
-# seen only through hooks is a Claude Code user too). Sessions, tool calls, and errors come
-# from one source per session: telemetry when it saw the session, else the hook records
-# (as D151 counts MCP calls), so a session both report is counted once. Cost, tokens, and
-# models come from telemetry only. `via` says which sent anything. A hook record sent twice
-# (an answer lost, the plugin resent it) is counted once, as on Agents and Sessions.
-PEOPLE_SQL = f"""
-WITH {_ONE_COPY},
-c AS (
-  SELECT nullif(actor_user_name, '') AS person, message,
-         TRY_CAST(json_extract_string(unmapped, '$.value') AS DOUBLE) AS value,
-         json_extract_string(unmapped, '$.attr.session_id') AS session,
-         json_extract_string(unmapped, '$.attr.model') AS model,
-         TRY_CAST(json_extract_string(unmapped, '$.attr.sensitive_total') AS BIGINT) AS sens,
-         status_id, nullif(device_hostname, '') AS machine
-  FROM events WHERE template_id = 'claude_code_otel'
-),
-seen AS (SELECT DISTINCT session FROM c WHERE session IS NOT NULL),
-h AS (
-  SELECT nullif(actor_user_name, '') AS person, message,
-         json_extract_string(unmapped, '$.attr.session_id') AS session
-  FROM hooks
-  -- Claude Code's own bookkeeping is not a tool call (D186).
-  WHERE {counted("json_extract_string(unmapped, '$.attr.tool_name')")}
-),
-hk AS (
-  SELECT person,
-         count(DISTINCT session)
-           FILTER (WHERE session NOT IN (SELECT session FROM seen)) AS sessions,
-         count(*) FILTER (WHERE message = 'claude_hooks.pre_tool_use'
-           AND coalesce(session NOT IN (SELECT session FROM seen), true)) AS tools,
-         count(*) FILTER (WHERE message = 'claude_hooks.post_tool_use_failure'
-           AND coalesce(session NOT IN (SELECT session FROM seen), true)) AS errors
-  FROM h WHERE person IS NOT NULL GROUP BY 1
-),
-tel AS (
-  SELECT person,
-         round(coalesce(sum(value) FILTER (WHERE message = 'claude_code.cost.usage'
-           AND isfinite(value) AND value >= 0 AND value <= 1000000), 0), 4) AS usd,
-         CAST(coalesce(sum(value) FILTER (WHERE message = 'claude_code.token.usage'
-           AND isfinite(value) AND value >= 0 AND value < 1e15), 0) AS BIGINT) AS tokens,
-         count(DISTINCT session) AS sessions,
-         count(*) FILTER (WHERE message = 'claude_code.tool_result') AS tools,
-         count(*) FILTER (WHERE message = 'claude_code.api_error') AS errors,
-         coalesce(sum(sens), 0) AS sensitive,
-         list(DISTINCT model) FILTER (WHERE model IS NOT NULL) AS models,
-         bool_or(message IN ('claude_code.cost.usage', 'claude_code.token.usage')) AS metered
-  FROM c WHERE person IS NOT NULL GROUP BY 1
-),
--- Each person's machine with the most records, the name on ties (shown when names are
--- hidden, D242).
-pm AS (
-  SELECT person, (list(machine ORDER BY k DESC, machine))[1] AS machine FROM (
-    SELECT person, machine, count(*) AS k
-    FROM (SELECT person, machine FROM c
-          UNION ALL SELECT nullif(actor_user_name, ''), nullif(device_hostname, '') FROM hooks)
-    WHERE person IS NOT NULL AND machine IS NOT NULL GROUP BY 1, 2)
-  GROUP BY 1
-)
-SELECT coalesce(tel.person, hk.person) AS person,
-       coalesce(tel.usd, 0), coalesce(tel.tokens, 0),
-       coalesce(tel.sessions, 0) + coalesce(hk.sessions, 0),
-       coalesce(tel.tools, 0) + coalesce(hk.tools, 0),
-       coalesce(tel.errors, 0) + coalesce(hk.errors, 0),
-       coalesce(tel.sensitive, 0), coalesce(tel.models, []),
-       list_filter(['telemetry', 'hooks'], x -> (x = 'telemetry' AND tel.person IS NOT NULL)
-                                               OR (x = 'hooks' AND hk.person IS NOT NULL)) AS via,
-       coalesce(tel.metered, false), pm.machine
-FROM tel FULL OUTER JOIN hk ON tel.person = hk.person
-LEFT JOIN pm ON pm.person = coalesce(tel.person, hk.person)
-ORDER BY 2 DESC, 3 DESC, 4 DESC, 1
-LIMIT 1000"""  # noqa: S608  # fixed SQL text
-
 
 def fact_range(scope: QueryScope, upto: datetime) -> dict[str, datetime]:
     """The hours of rollup facts a range reads (they are per hour): a day only partly in
@@ -623,19 +603,18 @@ def fact_range(scope: QueryScope, upto: datetime) -> dict[str, datetime]:
     return {"fact_lo": lo.replace(minute=0, second=0, microsecond=0), "fact_hi": upto}
 
 
-@dataclass(slots=True)
-class Earlier:
-    """The period before a range, as `Usage.earlier` read it."""
-
-    services: list[ServiceUse]
-    mcp: list[McpUse]
-    sources: list[str]
-
-
 class Usage:
-    def __init__(self, engine: QueryEngine, catalog: Catalog, rollup: Any = None) -> None:
+    def __init__(
+        self,
+        engine: QueryEngine,
+        catalog: Catalog,
+        rollup: Any = None,
+        domains: Callable[[], list[str]] = list,
+    ) -> None:
         self._engine = engine
         self._catalog = catalog
+        # The organization domains in force (`IdentityStore.load`), bound as `$id_org`.
+        self._domains = domains
         # The daily AI rollup (ADR-0035 row 8): ranges of 2 days or more read closed days
         # from it. `Any` to avoid an import cycle (app.ai.rollup imports this module).
         self._rollup = rollup
@@ -665,11 +644,6 @@ class Usage:
     def _rows(self, sql: str, scope: QueryScope) -> list[list[Any]]:
         return self._engine.run(sql, scope, timeout_s=TIMEOUT_S, page=True).rows
 
-    def services(self, scope: QueryScope) -> tuple[list[ServiceUse], list[str]]:
-        """Use per service, plus the sources read. Non-usage hosts are left out."""
-        found, sources = self.all_services(scope)
-        return [u for u in found if u.service.kind != NON_USAGE], sources
-
     def all_services(self, scope: QueryScope) -> tuple[list[ServiceUse], list[str]]:
         """Every catalog match, non-usage hosts included, plus the sources read."""
         key = ("usage.all_services", self._catalog_key(), *self._scope_key(scope))
@@ -686,24 +660,23 @@ class Usage:
         known = {s.id: s for s in self._catalog.services()}
         result = self._run_use(services_sql, scope, "ai_use.services", head=True)
         out = []
-        for sid, events, people, machines, first, last, top, top_m in result.rows:
+        for sid, events, people, machines, first, last, top_m in result.rows:
             if sid in known:
-                out.append(
-                    ServiceUse(
-                        known[sid],
-                        int(events),
-                        int(people),
-                        int(machines),
-                        first,
-                        last,
-                        list(top or []),
-                        list(top_m or []),
-                    )
-                )
+                out.append(ServiceUse(
+                    known[sid], int(events), [str(p) for p in people or []], int(machines),
+                    first, last, list(top_m or []),
+                ))  # fmt: skip
         # Equal counts by name, as the page lists them, never in the order rows arrived
         # (fix list S6: services with the same events swapped places between loads).
         out.sort(key=lambda u: (-u.events, u.service.name.lower(), u.service.id))
         return out, result.sources
+
+    def run(
+        self, build: Any, scope: QueryScope, name: str, params: dict[str, Any] | None = None
+    ) -> Any:
+        """A use query built by `build(pairs, rollup=...)` elsewhere (AI usage Activity's
+        windows), read as every use query is: closed days from the rollup."""
+        return self._run_use(build, scope, name, params)
 
     def _run_use(
         self,
@@ -724,6 +697,7 @@ class Usage:
         from events. The rollup keeps use and identities by the hour (the identities by
         each hour's first and last time), so the answer is the one events give."""
         upto = scope.end or clock.now()
+        bound = {"id_org": self._domains() or [""], **(params or {})}
         covered: list[str] = []
         keys: list[str] = []
         first: list[str] = []
@@ -746,7 +720,7 @@ class Usage:
             return self._engine.run(
                 build(self._catalog.domain_table(), rollup=True),
                 scope,
-                {"covered": keys, **hours, **(params or {})},
+                {"covered": keys, **hours, **bound},
                 timeout_s=TIMEOUT_S,
                 rollup=True,
                 skip_days=covered + first,
@@ -756,7 +730,7 @@ class Usage:
                 head=cut,
             )
         return self._engine.run(
-            build(self._catalog.domain_table()), scope, params or None, timeout_s=TIMEOUT_S,
+            build(self._catalog.domain_table()), scope, bound, timeout_s=TIMEOUT_S,
             name=name, page=True,
         )  # fmt: skip
 
@@ -778,8 +752,22 @@ class Usage:
 
     def review(self, scope: QueryScope) -> list[list[Any]]:
         """(service id, sources, people, devices without a person, devices with one,
-        [device, address] pairs without a person)."""
-        return list(self._run_use(review_sql, scope, "ai_use.review").rows)
+        [device, address] pairs without a person), with Copilot's conversation people among
+        Copilot's (`copilot_days`, the rows its counts read), so its review item names the
+        people AI Watch and the Inventory count, and Copilot seen only in conversations is
+        reviewed too."""
+        rows = [list(r) for r in self._run_use(review_sql, scope, "ai_use.review").rows]
+        start = scope.start or clock.now()
+        co = self.copilot_days(scope, "UTC", start, start)
+        who = sorted({str(d[1]) for d in co.rows if d[1]})
+        if who:
+            row = next((r for r in rows if r[0] == COPILOT), None)
+            if row is None:
+                row = [COPILOT, [], [], [], [], []]
+                rows.append(row)
+            row[1] = sorted({*(row[1] or []), *co.sources})
+            row[2] = sorted({*(row[2] or []), *who})
+        return rows
 
     def review_mcp(self, scope: QueryScope) -> list[list[Any]]:
         """(server name, sources, people, devices without a person, devices with one)."""
@@ -795,86 +783,38 @@ class Usage:
         result = self._run_use(daily_sql, scope, "ai_use.daily", params)
         return result.rows, result.sources
 
-    def changes(
-        self,
-        services: list[ServiceUse],
-        mcp: list[McpUse],
-        before: QueryScope,
-        ident: IdentityMap | None = None,
-    ) -> tuple[Changes, list[str]]:
-        """Compare the range with `before`: what is new in it, and what was seen before it
-        and not in it (an approved service nobody uses any more is worth a review). Returns
-        the sources read for the earlier period too."""
-        return self.compare(services, mcp, self.earlier(before, ident))
+    def days(self, scope: QueryScope, tz: str, cur: datetime, prev: datetime) -> UseDays:
+        """`daily`, with Microsoft 365 Copilot's conversations among them (`copilot_days`):
+        the one set of rows AI usage Activity's panels and AI Watch's cards, chart, and top
+        services count, so Copilot counts like every other use (owner, 2026-11-21)."""
+        rows, read = self.daily(scope, tz, cur, prev)
+        co = self.copilot_days(scope, tz, cur, prev)
+        return UseDays(rows + co.rows, sorted(set(read) | set(co.sources)), co.copilot, len(rows))
 
-    def earlier(self, before: QueryScope, ident: IdentityMap | None = None) -> Earlier:
-        """What `changes` reads of the period before: on its own, so a page can read it
-        beside the range's own reads. `ident` only counts people, which `compare` never
-        uses."""
-        old_services, sources = self.services(before)
-        return Earlier(old_services, self.mcp(before, ident), sources)
+    def copilot_days(self, scope: QueryScope, tz: str, cur: datetime, prev: datetime) -> UseDays:
+        """Microsoft 365 Copilot's conversations (`COPILOT_SQL`) as daily rows of its
+        service (no device: a conversation always names its person), and the conversation
+        rows themselves; none when the catalog has no Copilot service. The earliest
+        interaction read is one more row with no events and no period, for First seen. The
+        Inventory adds these rows to Copilot's use as `days` does. Kept in the page cache as
+        the other use answers are, so the Inventory and the rail's count share one read."""
+        key = ("usage.copilot_days", self._catalog_key(), tz, cur, prev, *self._scope_key(scope))
+        return self._memo(key, lambda: self._copilot_days(scope, tz, cur, prev))  # type: ignore[no-any-return]  # what _copilot_days returns
 
-    def compare(
-        self, services: list[ServiceUse], mcp: list[McpUse], before: Earlier
-    ) -> tuple[Changes, list[str]]:
-        """`changes`, from the period before as `earlier` read it."""
-        old_services, old_mcp, sources = before.services, before.mcp, before.sources
-        now_s = {u.service.id for u in services}
-        now_m = {m.name for m in mcp}
-        was_s = {u.service.id for u in old_services}
-        was_m = {m.name for m in old_mcp}
-        gone = [
-            Gone("service", u.service.id, u.service.name, u.service.status, u.last_seen)
-            for u in old_services
-            if u.service.id not in now_s
-        ] + [
-            Gone("mcp", m.name, m.name, m.status, m.last_seen)
-            for m in old_mcp
-            if m.name not in now_m
-        ]
-        return (
-            Changes(
-                new_services=sorted(now_s - was_s),
-                new_mcp=sorted(now_m - was_m),
-                gone=sorted(gone, key=lambda g: (g.status != "approved", g.kind, g.name)),
-                earlier=len(was_s) + len(was_m),
-            ),
-            sources,
-        )
-
-    def claude_network_people(self, scope: QueryScope) -> list[NetUse]:
-        """People seen reaching a Claude service (vendor Anthropic in the catalog) on the
-        network: DNS, firewall, or proxy records (owner, 2026-11-02)."""
-        ids = sorted(s.id for s in self._catalog.services() if s.vendor == "Anthropic")
-        if not ids:
-            return []
-        wanted = "[" + ", ".join("'" + i.replace("'", "''") + "'" for i in ids) + "]"
-
-        def build(pairs: list[tuple[str, str]], rollup: bool = False) -> str:
-            return (
-                # The machine with the most lookups, the name on ties, for when names are
-                # hidden (D242).
-                f"""WITH {_use_ctes(pairs, rollup)},
-m AS (
-  SELECT who, machine, list(DISTINCT service_id) AS sids, sum(n) AS k, max(last_t) AS last_t
-  FROM r WHERE who IS NOT NULL AND list_contains({wanted}, service_id) GROUP BY 1, 2
-)
-SELECT who, list_sort(list_distinct(flatten(list(sids)))), sum(k), count(DISTINCT machine),
-       max(last_t),
-       (list(machine ORDER BY k DESC, machine) FILTER (WHERE machine IS NOT NULL))[1]
-FROM m GROUP BY 1 LIMIT 100000"""  # noqa: S608  # fixed SQL text; ids quoted
-            )
-
-        result = self._run_use(build, scope, "ai_use.claude_people", head=True)
-        names = {s.id: s.name for s in self._catalog.services()}
-        return [
-            NetUse(
-                str(who), [names.get(str(s), str(s)) for s in sids or []], int(n or 0),
-                int(devs or 0), last.isoformat() if isinstance(last, datetime) else (
-                    str(last) if last else None), None if top is None else str(top),
-            )
-            for who, sids, n, devs, last, top in result.rows
-        ]  # fmt: skip
+    def _copilot_days(self, scope: QueryScope, tz: str, cur: datetime, prev: datetime) -> UseDays:
+        if not any(s.id == COPILOT and s.kind != NON_USAGE for s in self._catalog.services()):
+            return UseDays([], [], [])
+        end = scope.end or clock.now()
+        params = {"base": scope.start, "cur": cur, "prev": prev, "end": end, "tz": tz}
+        res = self._engine.run(COPILOT_SQL, scope, params, timeout_s=TIMEOUT_S, page=True)
+        copilot = [r for r in res.rows if r[3] is not None]
+        days = [[COPILOT, who, None, day, n, last, first, period]
+                for _, who, _a, _t, day, period, n, first, last, *_ in copilot]  # fmt: skip
+        earliest = flags.moment(res.rows[0][0]) if res.rows else None
+        if earliest is not None:
+            day = earliest.astimezone(ZoneInfo(tz)).date()
+            days.append([COPILOT, None, None, day, 0, res.rows[0][0], res.rows[0][0], 0])
+        return UseDays(days, list(res.sources), copilot)
 
     def unreviewed_use(self, scope: QueryScope) -> list[tuple[str | None, str | None]]:
         """(person, machine) pairs seen using an AI service nobody has reviewed yet, on the
@@ -901,15 +841,11 @@ FROM m GROUP BY 1 LIMIT 100000"""  # noqa: S608  # fixed SQL text; ids quoted
             (None if w is None else str(w), None if m is None else str(m)) for w, m in result.rows
         ]
 
-    def mcp(self, scope: QueryScope, ident: IdentityMap | None = None) -> list[McpUse]:
-        """MCP servers in use. People are counted once across names (`alice` from the
-        inventory and `alice@example.com` from telemetry are one person, QA F4)."""
-        who = None if ident is None else (
-            tuple(ident.domains), tuple(sorted(ident.aliases.items())),
-            tuple(sorted(ident.email_people)),
-        )  # fmt: skip
-        del who
-        return self.mcp_and_sources(scope, ident)[0]
+    def mcp(self, scope: QueryScope) -> list[McpUse]:
+        """MCP servers in use, with the names of their people: the Inventory counts them
+        once across names (`alice` from the inventory and `alice@example.com` from
+        telemetry are one person, QA F4)."""
+        return self.mcp_and_sources(scope)[0]
 
     def _mcp_rows(self, scope: QueryScope) -> tuple[list[list[Any]], list[str]]:
         """MCP_SQL's rows: closed days the rollup has MCP rows for come from there, the rest
@@ -926,25 +862,12 @@ FROM m GROUP BY 1 LIMIT 100000"""  # noqa: S608  # fixed SQL text; ids quoted
             )  # fmt: skip
         return list(res.rows), list(res.sources)
 
-    def mcp_sources(self, scope: QueryScope, ident: IdentityMap | None = None) -> list[str]:
-        """The sources the MCP list was read from (for the audit row)."""
-        return self.mcp_and_sources(scope, ident)[1]
-
-    def mcp_and_sources(
-        self, scope: QueryScope, ident: IdentityMap | None = None
-    ) -> tuple[list[McpUse], list[str]]:
+    def mcp_and_sources(self, scope: QueryScope) -> tuple[list[McpUse], list[str]]:
         """`mcp`, and the sources read for it."""
-        who = None if ident is None else (
-            tuple(ident.domains), tuple(sorted(ident.aliases.items())),
-            tuple(sorted(ident.email_people)),
-        )  # fmt: skip
-        key = ("usage.mcp+read", self._catalog_key(), who, *self._scope_key(scope))
+        key = ("usage.mcp+read", self._catalog_key(), *self._scope_key(scope))
+        return self._memo(key, lambda: self._mcp(scope))  # type: ignore[no-any-return]  # what _mcp returns
 
-        return self._memo(key, lambda: self._mcp(scope, ident))  # type: ignore[no-any-return]  # what _mcp returns
-
-    def _mcp(
-        self, scope: QueryScope, ident: IdentityMap | None = None
-    ) -> tuple[list[McpUse], list[str]]:
+    def _mcp(self, scope: QueryScope) -> tuple[list[McpUse], list[str]]:
         rules = self._catalog.mcp_rules()
         out = []
         rows, read = self._mcp_rows(scope)
@@ -955,7 +878,7 @@ FROM m GROUP BY 1 LIMIT 100000"""  # noqa: S608  # fixed SQL text; ids quoted
                     name=str(name),
                     status=self._catalog.mcp_status(str(name), rules),
                     calls=int(calls or 0),
-                    people=len({ident.key(str(p)) if ident else str(p) for p in people or []}),
+                    people=sorted(str(p) for p in people or []),
                     machines=int(machines),
                     installs=int(installs),
                     clients=sorted(str(c) for c in (clients or [])),
@@ -965,134 +888,3 @@ FROM m GROUP BY 1 LIMIT 100000"""  # noqa: S608  # fixed SQL text; ids quoted
                 )
             )
         return out, read
-
-    def people(self, scope: QueryScope, ident: IdentityMap | None = None) -> list[PersonUse]:
-        """Claude usage per person; names that are one person are added up (ADR-0018).
-        Sessions add up too, since one session is reported under one name."""
-        rows = self._people(scope)
-        return rows if ident is None else merge_people(rows, ident)
-
-    def _people(self, scope: QueryScope) -> list[PersonUse]:
-        return [
-            PersonUse(
-                person=str(p),
-                cost_usd=float(usd or 0),
-                tokens=int(tokens or 0),
-                sessions=int(sessions),
-                tool_calls=int(tools),
-                errors=int(errors),
-                sensitive=int(sens or 0),
-                models=sorted(str(m) for m in (models or [])),
-                via=[str(v) for v in (via or [])],
-                cost_reported=bool(metered),
-                machine=None if machine is None else str(machine),
-            )
-            for p, usd, tokens, sessions, tools, errors, sens, models, via, metered, machine in (
-                self._rows(PEOPLE_SQL, scope)
-            )
-        ]
-
-
-def merge_people(rows: list[PersonUse], ident: IdentityMap) -> list[PersonUse]:
-    """Names that are one person, added up (ADR-0018), shown in the email form `ident`
-    gives them. The caller passes the part of Identities it may use (T70, D219, D223)."""
-    merged: dict[str, PersonUse] = {}
-    email: dict[str, bool] = {}
-    weight: dict[str, int] = {}  # activity behind each merged person's machine
-    for r in rows:
-        key = ident.key(r.person)
-        email[key] = email.get(key, False) or ident.org_email(r.person)
-        cur = merged.get(key)
-        if cur is None:
-            merged[key] = PersonUse(key, r.cost_usd, r.tokens, r.sessions, r.tool_calls,
-                                    r.errors, r.sensitive, list(r.models),
-                                    via=list(r.via),
-                                    cost_reported=r.cost_reported,
-                                    machine=r.machine)  # fmt: skip
-            weight[key] = r.sessions + r.tool_calls if r.machine else -1
-            continue
-        if r.machine and r.sessions + r.tool_calls > weight[key]:
-            # Merged aliases show the machine of the busiest alias that names one.
-            cur.machine, weight[key] = r.machine, r.sessions + r.tool_calls
-        cur.via = sorted(set(cur.via) | set(r.via))
-        cur.cost_reported = cur.cost_reported or r.cost_reported
-        cur.cost_usd = round(cur.cost_usd + r.cost_usd, 4)
-        cur.tokens += r.tokens
-        cur.sessions += r.sessions
-        cur.tool_calls += r.tool_calls
-        cur.errors += r.errors
-        cur.sensitive += r.sensitive
-        cur.models = sorted(set(cur.models) | set(r.models))
-    for key, p in merged.items():
-        p.person = ident.display(key, email[key])
-    # Ties as PEOPLE_SQL orders them, then by name (fix list S6).
-    return sorted(
-        merged.values(), key=lambda p: (-p.cost_usd, -p.tokens, -p.sessions, p.person.lower())
-    )
-
-
-def seen_through(
-    people: list[PersonUse], network: list[NetUse] | list[str], ident: IdentityMap | None = None
-) -> tuple[list[PersonUse], dict[str, int]]:
-    """Each Claude user with how they were seen (owner, 2026-11-02): "plugin" (telemetry
-    or the hooks plugin), "network" (DNS, firewall, or proxy to a Claude service), or
-    "both". People seen only on the network are added with no plugin numbers, so a Claude
-    Code user missing the plugin (or a browser-only user) shows up. Returns the people and
-    the count of each."""
-
-    def key(name: str) -> str:
-        return ident.key(name) if ident else name.lower()
-
-    from app.search.timeline import related  # timeline imports this module
-
-    net: dict[str, NetUse] = {}
-    net_weight: dict[str, int] = {}
-    for n in network:
-        u = n if isinstance(n, NetUse) else NetUse(n)
-        cur = net.get(key(u.who))
-        if cur is None:
-            net[key(u.who)] = NetUse(
-                u.who, list(u.services), u.lookups, u.devices, u.last_seen, u.machine
-            )
-            net_weight[key(u.who)] = u.lookups if u.machine else -1
-            continue
-        if u.machine and u.lookups > net_weight[key(u.who)]:
-            # Merged names show the machine of the name with the most lookups.
-            cur.machine, net_weight[key(u.who)] = u.machine, u.lookups
-        cur.services = sorted(set(cur.services) | set(u.services))
-        cur.lookups += u.lookups
-        cur.devices += u.devices
-        cur.last_seen = max(filter(None, [cur.last_seen, u.last_seen]), default=None)
-    out: list[PersonUse] = []
-    seen: set[str] = set()
-    for p in people:
-        k = key(p.person)
-        seen.add(k)
-        p.seen_through = "both" if k in net else "plugin"
-        p.network = net.get(k)
-        out.append(p)
-    for k, u in sorted(net.items()):
-        if k in seen:
-            continue
-        shown = ident.display(k, ident.org_email(u.who)) if ident else u.who
-        # A network name no plugin person matches, that reads as one of them ("dana" and
-        # "dana.lee@example.com"): the hint offers the alias in Identities.
-        maybe = next((p.person for p in people if related(k, key(p.person))), None)
-        out.append(
-            PersonUse(
-                shown,
-                0.0,
-                0,
-                0,
-                0,
-                0,
-                0,
-                [],
-                seen_through="network",
-                network=u,
-                maybe=maybe,
-                machine=u.machine,
-            )
-        )
-    counts = {c: sum(1 for p in out if p.seen_through == c) for c in ("both", "plugin", "network")}
-    return out, counts

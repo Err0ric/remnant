@@ -1,7 +1,7 @@
-"""Owner item 3 (2026-11-08): AI usage > People is filled from hooks plugin records alone
-(no telemetry), for Last 7 days, across a day boundary, with the AI rollup for older days
-built or not. D115: People counts named people; a session telemetry also saw counts once.
-Synthetic data."""
+"""Owner item 3 (2026-11-08): AI usage lists a person's Claude Code sessions from hooks plugin
+records alone (no telemetry), for Last 7 days, across a day boundary, with the AI rollup for
+older days built or not; a resent record counts once. Activity's session
+rows since ADR-0054 (the People tab is gone). Synthetic data."""
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,13 +19,18 @@ def lab(hooks_lab: dict[str, Any]) -> dict[str, Any]:  # noqa: F811  # wraps the
     return hooks_lab
 
 
-def _people(lab: dict[str, Any], start: datetime) -> dict[str, dict[str, Any]]:
+def _people(lab: dict[str, Any], start: datetime) -> dict[str, list[dict[str, Any]]]:
+    """Activity's Claude Code session rows by person."""
     app = lab["app"]
     app.state.page_cache.clear()
     app.state.ai_usage.cache = None
-    res = lab["admin"].get("/api/ai/usage", params={"start": start.isoformat()})
+    res = lab["admin"].get("/api/ai/activity", params={"start": start.isoformat()})
     assert res.status_code == 200, res.text
-    return {p["person"]: p for p in res.json()["people"]}
+    out: dict[str, list[dict[str, Any]]] = {}
+    for r in res.json()["rows"]:
+        if r["kind"] == "session":
+            out.setdefault(r["person"], []).append(r)
+    return out
 
 
 def _ingest(lab: dict[str, Any], now: datetime, records: list[dict[str, Any]]) -> None:
@@ -53,10 +58,10 @@ def test_hooks_only_person_five_days_old_shows_for_last_7_days(
         lab["app"].state.ai_rollup.run()
         lab["app"].state.ai_rollup.refresh_today(max_age_s=0)
     people = _people(lab, (now - timedelta(days=7)).replace(second=0))
-    row = people.get("dana@example.com")
-    assert row is not None, people
-    assert (row["via"], row["seen_through"]) == (["hooks"], "plugin")
-    assert (row["sessions"], row["tool_calls"], row["cost_reported"]) == (1, 5, False)
+    rows = people.get("dana@example.com")
+    assert rows is not None, people
+    (row,) = rows  # one session
+    assert (row["sources"], row["activity"]) == (["Hooks"], 5)
 
 
 @pytest.mark.parametrize("built", [False, True])
@@ -77,18 +82,15 @@ def test_a_session_across_utc_midnight_counts_once_and_the_range_edge_holds(
         lab["app"].state.ai_rollup.run()
     people = _people(lab, start)
     assert set(people) == {"dana@example.com"}
-    assert (people["dana@example.com"]["sessions"], people["dana@example.com"]["tool_calls"]) == (
-        1,
-        2,
-    )
+    assert [r["activity"] for r in people["dana@example.com"]] == [2]  # one session
 
 
-def test_a_resent_record_and_a_test_record_are_not_use(lab: dict[str, Any]) -> None:
+def test_a_resent_record_counts_once(lab: dict[str, Any]) -> None:
+    """Test records are not use either: test_plugin_test_record.py, with a real one."""
     now = _now()
     at = now - timedelta(days=5)
     one = _record(at, 7)
-    test = _record(at, 8, test_record="true", user="")
-    _ingest(lab, now, [one, one, test])  # the same install and seq twice: one copy
+    _ingest(lab, now, [one, one])  # the same install and seq twice: one copy
     people = _people(lab, (now - timedelta(days=7)).replace(second=0))
     assert set(people) == {"dana@example.com"}
-    assert people["dana@example.com"]["tool_calls"] == 1
+    assert [r["activity"] for r in people["dana@example.com"]] == [1]

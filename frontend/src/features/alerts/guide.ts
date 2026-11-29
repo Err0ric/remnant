@@ -24,6 +24,13 @@ export type Rule =
   | "agent_busy"
   | "agent_review"
   | "blocked_calls"
+  | "mcp_failures"
+  | "session_tokens"
+  | "paste_site"
+  | "copilot_jailbreak"
+  | "copilot_xpia"
+  | "copilot_label"
+  | "copilot_connector"
   | "personal_account"
   | "sensitive"
   | "service_review"
@@ -34,7 +41,20 @@ export type Rule =
   | "rule"
   | "schedule";
 
+/** AI Watch's detections (ADR-0055), by the rule id their items store. */
+const DETECTIONS = [
+  "mcp_failures",
+  "session_tokens",
+  "paste_site",
+  "copilot_jailbreak",
+  "copilot_xpia",
+  "copilot_label",
+  "copilot_connector",
+] as const;
+type Detection = (typeof DETECTIONS)[number];
+
 export function ruleOf(i: AlertItem): Rule {
+  if (i.rule && (DETECTIONS as readonly string[]).includes(i.rule)) return i.rule as Detection;
   if (i.rule === "agent_change" || i.rule === "agent_busy" || i.rule === "blocked_calls")
     return i.rule;
   if (i.kind === "gap") return i.subject.includes("/") ? "queue" : "gap";
@@ -77,6 +97,55 @@ export const GUIDE: Record<Rule, { why: string; steps: string[] }> = {
       "Open the person's AI use and see which tool and commands failed.",
       "If a hook or permission rule blocked them, confirm with the person what they were trying to do.",
       "Close as Resolved with what you found, or False positive if a tool was simply broken.",
+    ],
+  },
+  mcp_failures: {
+    why: "Right after a call to an MCP server, several of the agent's tool calls failed or were interrupted: a server feeding it instructions, or a broken tool.",
+    steps: [
+      "Open the events and see which MCP server was called and which tools failed after it.",
+      "Ask the person what the session was doing; close as False positive if a tool was simply broken.",
+    ],
+  },
+  session_tokens: {
+    why: "One agent session used far more input and output tokens than usual work does, cache not counted.",
+    steps: [
+      "Open the events and see how long the session ran and what it was doing.",
+      "A large migration or batch job is Expected; a loop or someone else's workload is worth a closer look.",
+    ],
+  },
+  copilot_jailbreak: {
+    why: "Microsoft marked a Copilot message as a jailbreak; its own detector can be wrong.",
+    steps: [
+      "Open the conversation's records and see the app and the time.",
+      "Ask the person what they were doing; close as False positive if it was harmless.",
+    ],
+  },
+  copilot_xpia: {
+    why: "Microsoft marked something Copilot read as cross-prompt injection: text in a file or mail that tries to steer Copilot.",
+    steps: [
+      "Open the conversation's records and find the resource it read.",
+      "Have the file or message checked and removed if it is hostile, then close as Resolved.",
+    ],
+  },
+  copilot_label: {
+    why: "Copilot read a file with a sensitivity label chosen in Settings > AI watch.",
+    steps: [
+      "Open the conversation's records and see which app it was in.",
+      "Close as Expected if the person may use that file with Copilot.",
+    ],
+  },
+  copilot_connector: {
+    why: "Copilot used a plugin or agent that is not on the allowed list of Microsoft's own and approved connectors.",
+    steps: [
+      "Find out what the connector is and what it can reach.",
+      "Add its id to the allowed list in Settings > AI watch if it is approved, or have it removed.",
+    ],
+  },
+  paste_site: {
+    why: "A person or device that used an AI service also reached a paste site the same day, a common way to move text out.",
+    steps: [
+      "Open the events and see which paste site was reached and when.",
+      "Ask the person what was shared; close as Expected if the site is used for work.",
     ],
   },
   personal_account: {
@@ -212,6 +281,11 @@ const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;
  * alert's span, or the source's for a gap. The SQL goes to Search, where it runs through
  * the guard on the viewer's own sources. None when the alert names nothing to filter on. */
 export function evidenceSql(i: AlertItem): string | null {
+  // A paste-site contact is in DNS, proxy, and firewall records, which name an address,
+  // not the person: the server builds that drill (`item.drill`).
+  // A Copilot conversation's drill is server-built too, from its thread.
+  const rule = ruleOf(i);
+  if (rule === "paste_site" || rule.startsWith("copilot_")) return null;
   const where: string[] = [];
   const person = i.people?.[0];
   const device = i.devices?.[0];

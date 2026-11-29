@@ -12,6 +12,8 @@ The server must be on loopback with no accounts (open mode), with the logs folde
 3. adds an OTLP source and sends Claude Code hook and telemetry records for a few people
 4. marks some AI services approved or not approved, leaving DeepSeek unreviewed, and
    approves two MCP servers and marks one (paste-share) not approved
+5. with --m365-connector, adds a Microsoft 365 connector source for the Copilot
+   conversations and waits until they land (the server must run under `m365_fake.py`)
 
 Synthetic only: example.com people, corp.internal hosts, documentation addresses.
 """
@@ -237,6 +239,7 @@ def main() -> None:
         default=Path(os.environ.get("APP__PATHS__DATA_DIR", ROOT / "data" / "demo" / "state")),
         help="the demo server's data folder (the first administrator is made there)",
     )
+    ap.add_argument("--m365-connector", action="store_true", help="add the Copilot source")
     args = ap.parse_args()
     wait_for(args.url.rstrip("/"))
     api = Client(args.url, args.data)
@@ -277,7 +280,25 @@ def main() -> None:
     api.call("PUT", "/api/ai/mcp-rules", {"pattern": "jira", "status": "approved"})
     api.call("PUT", "/api/ai/mcp-rules", {"pattern": "paste-share", "status": "not_approved"})
     print("AI services reviewed (DeepSeek left unreviewed); MCP servers reviewed")
+    if args.m365_connector and "m365_copilot" not in have:
+        copilot(api, args.logs.resolve() / "m365_connector" / "copilot.jsonl")
     print("done: the first ingest pass takes a few seconds")
+
+
+def copilot(api: Client, records: Path) -> None:
+    """A Microsoft 365 connector source (synthetic ids, a placeholder secret) that the
+    server's fake Microsoft 365 answers; returns once its records are in the lake."""
+    m365 = {"tenant_id": "00000000-0000-4000-8000-0000000000aa", "client_id": "00000000-0000-4000-8000-0000000000c1", "auth": "secret", "content_types": ["Audit.General"], "graph": []}  # fmt: skip
+    body = {"source_id": "m365_copilot", "kind": "m365", "format": "json", "template_id": "auto", "m365": m365, "credentials": {"client_secret": "demo-placeholder"}}  # fmt: skip
+    api.call("POST", "/api/sources", body)
+    want = sum(1 for line in records.read_text("utf-8").splitlines() if line.strip())
+    sql = "SELECT count(*) FROM events WHERE source_id = 'm365_copilot'"
+    deadline = time.monotonic() + 60
+    while (got := int(api.call("POST", "/api/query", {"sql": sql})["rows"][0][0])) < want:
+        if time.monotonic() > deadline:
+            sys.exit(f"source m365_copilot: {got} of {want} Copilot records after 60 s")
+        time.sleep(1)
+    print(f"source m365_copilot: {got} Copilot records through the Microsoft 365 connector")
 
 
 if __name__ == "__main__":

@@ -119,7 +119,7 @@ def drill_sql(blocked: bool) -> str:
 
 
 def describe(latest: Any, named: bool = True) -> str:
-    """'Lab Notes App (User.Read, Mail.Read) by sam@example.com'. Without `named` (a viewer
+    """'Lab Notes App (User.Read, Mail.Read) by erin@example.com'. Without `named` (a viewer
     without View people in AI usage, D242) the person is left out."""
     if not isinstance(latest, dict):
         return ""

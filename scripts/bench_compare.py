@@ -47,7 +47,6 @@ import itertools
 import json
 import os
 import shutil
-import signal
 import socket
 import statistics
 import subprocess
@@ -65,6 +64,7 @@ from pathlib import Path
 from typing import Any
 
 import devauth
+import runend
 
 ROOT = Path(__file__).resolve().parents[1]
 # One zone per round, never repeated in a run (rounds 0 to 3n+1 for --rounds n up to 8).
@@ -90,7 +90,11 @@ Call = tuple[str, str, Any]  # method, path, JSON body; {start} {end} {tz} fille
 ADDRESS = "10.20.1.10"  # alice's desk in the demo: DNS, SSH, and firewall rows
 # Rows whose requests the before side does not have yet: timed on the after side only,
 # shown as "new", never flagged. Remove a name once the before side has its requests.
-NEW_PAGES = frozenset({"Address page sections"})
+NEW_PAGES: frozenset[str] = frozenset()
+# Rows whose requests the after side no longer has (ADR-0054: Agents merged into AI usage,
+# whose Activity rows above time the page that replaced them): timed on the before side
+# only, shown as "gone", never flagged. Remove a name once the before side lacks them too.
+GONE_PAGES: frozenset[str] = frozenset()
 
 
 def pages() -> dict[str, list[Call]]:
@@ -162,30 +166,20 @@ def pages() -> dict[str, list[Call]]:
             ("GET", f"/api/entities/graph?mode=ai&kind=user&value=alice&{week}", None)
         ],
         "Top bar lookup": [("GET", f"/api/entities/lookup?q=alice&{week}", None)],
-        "AI usage": [("GET", f"/api/ai/usage?{week}", None)],
-        # Agents > Sessions at 7 days (fix list item 15): the header, strip, and Needs
-        # attention (one answer, for the time chosen: `start`), the Agents card, the
-        # Sessions list, and the accounts it looks tiers up in (30 days). The
-        # whole AI usage answer is read on the MCP servers tab only. Endpoints every
-        # version since ADR-0052 has, so the before side times the same calls.
-        "Agents": [
-            ("GET", "/api/alerts/count", None),
-            ("GET", f"/api/agents/overview?days=7&{week}", None),
-            ("GET", "/api/ai/agents", None),
-            ("GET", f"/api/ai/sessions?days=7&{week}", None),
-            ("GET", "/api/agents/accounts?days=30", None),
-        ],
-        # Agents > MCP servers at 7 days: the strip's answer (Needs attention and the
-        # header) and the MCP servers table, read side by side.
-        "Agents, MCP servers tab": [
-            ("GET", "/api/alerts/count", None),
-            ("GET", f"/api/agents/overview?days=7&{week}", None),
-            ("GET", f"/api/ai/usage?{week}", None),
+        # The Activity tab's one answer (ADR-0054): panels and the scored table, at the
+        # page's 7 days and at 30, where the table's windows read the most (new pages).
+        "AI usage, Activity": [("GET", f"/api/ai/activity?{week}&tz={{tz}}", None)],
+        "AI usage, Activity 30 days": [("GET", "/api/ai/activity?days=30&tz={tz}", None)],
+        # The Inventory reads services, agents, MCP servers, Microsoft 365 apps, and since
+        # ADR-0054 the Claude accounts (one answer, 30 days), and its count beside it.
+        "AI usage, Inventory": [
+            ("GET", "/api/ai/inventory", None),
+            ("GET", "/api/ai/inventory/count", None),
         ],
         "Alerts": [("GET", "/api/alerts?state=open", None)],
         # An address's page at 7 days: what main's page asks for (the summary, the lanes,
         # and the inventory line), then its four sections (P4), each its own request, as
-        # a row of their own that is new (NEW_PAGES).
+        # a row of their own.
         "Address page": [
             ("GET", f"/api/entities/summary?kind=ip&value={ADDRESS}&{week}", None),
             ("GET", f"/api/entities/graph?mode=entity&kind=ip&value={ADDRESS}&{week}", None),
@@ -312,6 +306,10 @@ if os.environ.get("REMNANT_BENCH_NO_REFRESH") == "1":
         print("bench: cannot turn off background refresh (app.main.REFRESH_EVERY_S)", file=sys.stderr)
         raise SystemExit(70)
     app.main.REFRESH_EVERY_S = 10.0**9
+if os.environ.get("REMNANT_DEMO_M365"):  # the build's server only: Copilot from a fake
+    sys.path.insert(0, str(want.parents[1] / "scripts" / "demo"))
+    import m365_fake
+    m365_fake.install(Path(os.environ["REMNANT_DEMO_M365"]))
 from app.launch import run
 raise SystemExit(run())
 """
@@ -338,22 +336,27 @@ def serve(
     cmd = [python, "-c", BOOT]
     with log.open("ab") as out:
         proc = subprocess.Popen(cmd, cwd=code / "backend", env=env, stdout=out, stderr=out)  # noqa: S603  # fixed command
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            why = "failed its start check" if proc.returncode == WRONG_APP else "exited"
-            raise RuntimeError(f"server from {code} {why}; see {log}")
-        try:
-            base = f"http://127.0.0.1:{port}"
-            Api(base).call("GET", "/api/auth/state", timeout=3)
-            session = devauth.sign_in(base, data, env, code / "backend", python)
-            if session is not None:
-                SESSIONS[base] = session
-            return proc
-        except (OSError, urllib.error.URLError):
-            time.sleep(1)
-    proc.terminate()
-    raise RuntimeError(f"server from {code} did not answer; see {log}")
+    # Until this returns, nobody else holds the server: whatever ends the wait (no answer,
+    # an error, a stop of the whole run) stops it here, or it would stay behind.
+    try:
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                why = "failed its start check" if proc.returncode == WRONG_APP else "exited"
+                raise RuntimeError(f"server from {code} {why}; see {log}")
+            try:
+                base = f"http://127.0.0.1:{port}"
+                Api(base).call("GET", "/api/auth/state", timeout=3)
+                session = devauth.sign_in(base, data, env, code / "backend", python)
+                if session is not None:
+                    SESSIONS[base] = session
+                return proc
+            except (OSError, urllib.error.URLError):
+                time.sleep(1)
+        raise RuntimeError(f"server from {code} did not answer; see {log}")
+    except BaseException:
+        stop(proc)
+        raise
 
 
 def stop(proc: subprocess.Popen[bytes]) -> None:
@@ -578,14 +581,20 @@ def build(
     # Compaction, and the rollups after it, every minute instead of hourly, so the lake is
     # kept with its closed days compacted and rolled up (built_rollups), the default lake
     # too (owner, 2026-11-14): the timed servers run what an install runs.
-    proc = serve(code, lake / "data", lake, port, log, extra=BUILD_ENV)
+    # Copilot through the Microsoft 365 connector, from the demo's fake (a tree that has it).
+    fake = (scripts / "demo/m365_fake.py").is_file()
+    records = lake / "logs" / "m365_connector" / "copilot.jsonl"
+    extra = BUILD_ENV | ({"REMNANT_DEMO_M365": str(records)} if fake else {})
+    proc = serve(code, lake / "data", lake, port, log, extra=extra)
     try:
         url = f"http://127.0.0.1:{port}"
         # Both sign in with the account `serve` made, which is in this lake's data folder,
         # not the demo's (D245): without --data a rebuild of the lake stopped here.
-        run(scripts / "demo/load.py", "--url", url, "--logs", lake / "logs", "--data", lake / "data")  # fmt: skip
+        run(scripts / "demo/load.py", "--url", url, "--logs", lake / "logs", "--data", lake / "data", *(["--m365-connector"] if fake else []))  # fmt: skip
         run(scripts / "demo_lab.py", "--url", url, "--logs", lake / "lab", "--rules", lake / "rules", "--data", lake / "data")  # fmt: skip
         api = Api(url)
+        if fake:  # its rows are in: no feeds, so later servers (no fake) never call Microsoft
+            api.call("PATCH", "/api/sources/m365_copilot", {"connector": {"content_types": [], "graph": []}})  # fmt: skip
         for sid, fmt, sub, glob in (("volume_syslog", "syslog", "syslog", "**/*.log"), ("volume_web", "json", "apps", "*.jsonl")):  # fmt: skip
             api.call("POST", "/api/sources", {"source_id": sid, "format": fmt, "path": str(lake / "vol" / sub), "glob": glob, "template_id": "auto"})  # fmt: skip
         api.call("PUT", "/api/identities/domains", {"domains": ["example.com", "example.org"]})
@@ -714,6 +723,8 @@ def measure(
             for side in order:
                 if side == "before" and page in NEW_PAGES:
                     continue  # the before side has none of its requests
+                if side == "after" and page in GONE_PAGES:
+                    continue  # the after side has none of its requests
                 # Any successful change empties the page cache (`clear_on_change`); a
                 # query does. So this load is computed, not answered from an earlier
                 # round or page.
@@ -733,7 +744,8 @@ def judge(t: dict[str, list[float]]) -> str:
     slower path or a lock wait slows every round), or the server spent more than 10% more
     CPU on it. Load from other work on a shared machine only adds wall time, moving the
     median but rarely every round and not this server's CPU."""
-    if not t["before"] or not flag(*medians(t)):  # a new row is never flagged
+    # A new or a gone row is never flagged.
+    if not t["before"] or not t["after"] or not flag(*medians(t)):
         return ""
     cb, ca = medians(t, "_cpu")
     if flag(min(t["before"]), min(t["after"])) or (cb > 0 and ca > cb * (1 + PCT / 100)):
@@ -753,7 +765,7 @@ def flag(before: float, after: float) -> str:
 def main() -> int:
     # A stop (the queue's timeout, a person's kill) still runs the cleanup below, so no
     # server outlives the bench.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    runend.exit_on_term()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--before", default="origin/main", help="git ref or checkout folder")
     ap.add_argument("--after", default="HEAD", help="git ref or checkout folder")
@@ -830,6 +842,11 @@ def main() -> int:
                 a, ca = statistics.median(t["after"]), statistics.median(t["after_cpu"])
                 rows.append({"page": page, "before_ms": None, "after_ms": round(a), "before_cpu_ms": None, "after_cpu_ms": round(ca), "flag": "new"})  # fmt: skip
                 print(f"| {page} | new | {a:.0f} | new | new | new to {ca:.0f} | new |")
+                continue
+            if not t["after"]:  # a gone row: timed on the before side only, never flagged
+                b, cb = statistics.median(t["before"]), statistics.median(t["before_cpu"])
+                rows.append({"page": page, "before_ms": round(b), "after_ms": None, "before_cpu_ms": round(cb), "after_cpu_ms": None, "flag": "gone"})  # fmt: skip
+                print(f"| {page} | {b:.0f} | gone | gone | gone | {cb:.0f} to gone | gone |")
                 continue
             b, a = medians(t)
             cb, ca = medians(t, "_cpu")

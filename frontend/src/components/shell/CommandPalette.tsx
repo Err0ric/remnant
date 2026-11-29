@@ -7,7 +7,7 @@ import { guestLabel, showGuestEvents } from "@/features/investigate/InventoryLin
 import { isIpAddress, openEntity } from "@/lib/entity";
 import { setAskProvider, useAskProvider } from "@/lib/askProvider";
 import { openAsk } from "@/lib/askSlideOver";
-import { LOGS_VIEWS, visibleNav, visibleSections } from "@/lib/nav";
+import { visibleNav, visibleSections } from "@/lib/nav";
 import {
   arrange,
   looksLikeQuestion,
@@ -162,6 +162,7 @@ export function CommandPalette({
         key: `nav:${n.id}:${x.id}`,
         section: "Navigate",
         label: `${n.label} › ${x.label}`,
+        aliases: x.aliases,
         run: () => navigate(n.page as PageId, x.id),
       })),
     ]);
@@ -204,15 +205,6 @@ export function CommandPalette({
         label: "Logs › Library",
         aliases: ["query library", "library", "grimoire", "packs", "shipped queries"],
         run: () => navigate("library"),
-      });
-    // The views of Logs are server-built lists: open to everyone, with or without SQL.
-    for (const v of LOGS_VIEWS)
-      out.push({
-        key: `nav:logs:view:${v.tab}`,
-        section: "Navigate",
-        label: `Logs › ${v.label}`,
-        aliases: v.aliases,
-        run: () => navigate("m365", v.tab),
       });
     if (canAsk) {
       out.push({

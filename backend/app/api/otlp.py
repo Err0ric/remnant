@@ -46,56 +46,73 @@ PER_MINUTE = 1200  # requests per source; Claude Code sends logs every 5 s per u
 _MAX_COMPRESSED = MAX_BODY  # a compressed body larger than the cap is refused unread
 
 
-class _Limiter:
-    def __init__(self) -> None:
+class RateLimiter:
+    """At most `per_minute` requests a minute per key (a source here, a token for the
+    browser receiver)."""
+
+    def __init__(self, per_minute: int = PER_MINUTE, what: str = "source") -> None:
         self._hits: dict[str, deque[float]] = {}
         self._lock = threading.Lock()
+        self._per_minute = per_minute
+        self._what = what
 
     def check(self, key: str, now: float) -> None:
         with self._lock:
             q = self._hits.setdefault(key, deque())
             while q and now - q[0] > 60:
                 q.popleft()
-            if len(q) >= PER_MINUTE:
-                raise RateLimitedError("Too many requests for this source", 10)
+            if len(q) >= self._per_minute:
+                raise RateLimitedError(f"Too many requests for this {self._what}", 10)
             q.append(now)
 
 
-_limiter = _Limiter()
+_limiter = RateLimiter()
+REFUSED = {
+    "token": "Refused: unknown token",
+    "revoked": "Refused: the token was revoked",
+    "disabled": "Refused: its source is turned off or was removed",
+    "receiver": "Refused: this token is for another receiver",
+}
 
 
-def _source(request: Request) -> tuple[SourceConfig, Match]:
+def source_for(request: Request, kind: str = "otlp") -> tuple[SourceConfig, Match]:
+    """The enabled source of this `kind` the bearer token names. Only the Authorization
+    header is read: never a cookie or session."""
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     token = token.strip()
     store: SourceStore = request.app.state.sources
     tokens: OtlpTokens = request.app.state.otlp_tokens
     match = tokens.match(token) if scheme.lower() == "bearer" else None
     found = [s for s in store.list() if match and s.source_id == match.source_id]
-    if match is None or match.revoked or not found or not found[0].enabled:
+    reason = (
+        "token" if match is None
+        else "revoked" if match.revoked
+        else "disabled" if not found or not found[0].enabled
+        else "receiver" if found[0].kind != kind
+        else None
+    )  # fmt: skip
+    if reason is not None or match is None:
         # Never the token: its id when it is one of ours, else its first 8 characters
         # when it has our shape, so repeated refusals from one address are searchable.
-        reason = "revoked" if match and match.revoked else "disabled" if match else "token"
+        prefix = token[:8] if token.startswith("rmt_") and not match else None
+        tid = match.token_id if match else None
         log.warning(
             "otlp.refused",
             reason=reason,
+            receiver=kind,
             client=client_ip(request),
-            token_id=match.token_id if match else None,
-            token_prefix=token[:8] if token.startswith("rmt_") and not match else None,
+            token_id=tid,
+            token_prefix=prefix,
         )
         tokens.failed(
             match,
             token[:8] if token.startswith("rmt_") else None,
             client_ip(request) or "",
-            "Refused: the token was revoked" if match and match.revoked
-            else "Refused: its source is turned off or was removed" if match
-            else "Refused: unknown token",
-        )  # fmt: skip
+            REFUSED[reason or "token"],
+            kind,
+        )
         request.app.state.server_events.refused(
-            "otlp_token",
-            client_ip(request),
-            reason=reason,
-            token_id=match.token_id if match else None,
-            token_prefix=token[:8] if token.startswith("rmt_") and not match else None,
+            "otlp_token", client_ip(request), reason=reason, token_id=tid, token_prefix=prefix
         )
         raise AuthRequiredError("Send the source's ingest token as a bearer token")
     return found[0], match
@@ -125,15 +142,22 @@ async def _body(request: Request) -> Any:
         )
     if ctype != "application/json":
         raise UnsupportedMediaError("Send OTLP JSON (Content-Type: application/json)")
+    raw = await read_capped(request, _MAX_COMPRESSED)
+    return decode_body(raw, request.headers.get("content-encoding"))
+
+
+async def read_capped(request: Request, limit: int) -> bytes:
+    """The body as sent, refused unread when it declares more than `limit` bytes and
+    refused as soon as more arrive."""
     declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > _MAX_COMPRESSED:
+    if declared and declared.isdigit() and int(declared) > limit:
         raise PayloadTooLargeError("The request is too large")
     raw = bytearray()
     async for chunk in request.stream():
         raw += chunk
-        if len(raw) > _MAX_COMPRESSED:
+        if len(raw) > limit:
             raise PayloadTooLargeError("The request is too large")
-    return decode_body(bytes(raw), request.headers.get("content-encoding"))
+    return bytes(raw)
 
 
 async def _accept(
@@ -151,7 +175,7 @@ async def _accept(
 
 
 async def _receive(request: Request, kind: str) -> JSONResponse:
-    source, match = await run_in_threadpool(_source, request)
+    source, match = await run_in_threadpool(source_for, request)
     tokens: OtlpTokens = request.app.state.otlp_tokens
     try:
         _limiter.check(source.source_id, time.monotonic())

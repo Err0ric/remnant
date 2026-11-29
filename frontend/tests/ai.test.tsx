@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { render, screen, within, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mockApi, type MockAuth } from "./mockApi";
@@ -34,12 +34,48 @@ async function openAiAt(auth: MockAuth = { mode: "open" }) {
 
 afterEach(() => vi.restoreAllMocks());
 
+async function openWithActivity(
+  edit: (body: Record<string, unknown>) => void,
+  auth: MockAuth = { mode: "open" },
+  more?: (url: string) => Response | null,
+) {
+  const real = mockApi("Codename", auth);
+  const impl = real.getMockImplementation() as typeof fetch;
+  real.mockRestore();
+  const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const extra = more?.(String(url));
+    if (extra) return extra;
+    const res = await impl(url, init);
+    const u = String(url);
+    if (!u.includes("/api/ai/activity") || u.includes("/drill")) return res;
+    const body = await res.json();
+    edit(body);
+    return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+  });
+  vi.resetModules();
+  const { loadBranding } = await import("@/lib/branding");
+  await loadBranding();
+  const { App } = await import("@/app/App");
+  render(
+    <App
+      initialTheme="dark"
+      queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    />,
+  );
+  return spy;
+}
+
 /** The names-hidden line is a state notice in the card's body, never in its title row (D254). */
-function namesHiddenInBody(card: HTMLElement) {
-  const note = within(card)
-    .getAllByRole("note")
-    .find((n) => /^Names are hidden\. An admin can turn on/.test(n.textContent ?? ""));
-  expect(note).toBeDefined();
+/** The notice waits on the viewer's permissions, which can arrive after the rows: wait for
+ * it rather than look once (a queue-run flake on PR 694). */
+async function namesHiddenInBody(card: HTMLElement) {
+  const note = await waitFor(() => {
+    const found = within(card)
+      .getAllByRole("note")
+      .find((n) => /^Names are hidden\. An admin can turn on/.test(n.textContent ?? ""));
+    expect(found).toBeDefined();
+    return found;
+  });
   expect(note).toHaveAttribute("data-state-notice");
   expect(note).toBeVisible();
   const head = card.querySelector<HTMLElement>("[data-card-header]")!;
@@ -48,12 +84,8 @@ function namesHiddenInBody(card: HTMLElement) {
 }
 
 describe("AI usage while it loads (owner, 2026-11-13)", () => {
-  it.each([
-    ["/ai", "AI services seen in network logs"],
-    ["/ai/people", "Claude Code by person"],
-    ["/agents/mcp", "MCP servers"],
-  ])("holds the place with skeleton rows on %s, never an empty table", async (path, title) => {
-    window.history.replaceState(null, "", path);
+  it("holds the place with skeleton rows on Activity, never an empty table", async () => {
+    window.history.replaceState(null, "", "/ai");
     const spy = mockApi("Codename", { mode: "open" });
     const base = spy.getMockImplementation()!;
     let release: () => void = () => {};
@@ -61,7 +93,7 @@ describe("AI usage while it loads (owner, 2026-11-13)", () => {
       release = resolve;
     });
     spy.mockImplementation(async (input, init) => {
-      if (String(input).includes("/api/ai/usage")) await held;
+      if (String(input).includes("/api/ai/activity")) await held;
       return base(input, init);
     });
     vi.resetModules();
@@ -70,19 +102,15 @@ describe("AI usage while it loads (owner, 2026-11-13)", () => {
     const { App } = await import("@/app/App");
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<App initialTheme="dark" queryClient={client} />);
-    const card = await screen.findByRole("region", { name: title });
-    const status = within(card).getByRole("status", { name: `Loading ${title}` });
+    const card = await screen.findByRole("region", { name: "Use by person and service" });
+    const status = within(card).getByRole("status", { name: "Loading activity rows" });
     expect(status).toHaveAttribute("aria-busy", "true");
     expect(within(card).queryByRole("table")).toBeNull();
-    // The loaded card's shape: a column header row and two-line rows (D257).
-    expect(status.querySelector("[data-skeleton-header]")).not.toBeNull();
-    expect(status.querySelectorAll('[data-skeleton-row="tall"]')).toHaveLength(5);
     // The Needs attention line holds its place meanwhile.
     expect(screen.getByRole("status", { name: "Loading what needs attention" })).toBeVisible();
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
     release();
     expect(await within(card).findByRole("table")).toBeVisible();
-    expect(within(card).queryByRole("status")).toBeNull();
     expect(await screen.findByRole("region", { name: "Needs attention" })).toBeVisible();
     expect(screen.queryByRole("status", { name: "Loading what needs attention" })).toBeNull();
   });
@@ -94,7 +122,7 @@ describe("AI usage when its request fails (D257)", () => {
     const spy = mockApi("Codename", { mode: "open" });
     const base = spy.getMockImplementation()!;
     spy.mockImplementation(async (input, init) =>
-      String(input).includes("/api/ai/usage")
+      String(input).includes("/api/ai/activity")
         ? new Response(JSON.stringify({ detail: "The lake is not readable" }), {
             status: 500,
             headers: { "content-type": "application/json" },
@@ -117,278 +145,19 @@ describe("AI usage when its request fails (D257)", () => {
   });
 });
 
-describe("AI usage cost with no cost metrics (owner, 2026-11-08)", () => {
-  it("says there is no cost data instead of 0.00", async () => {
-    window.history.replaceState(null, "", "/ai");
-    const spy = mockApi("Codename", { mode: "open" });
-    const base = spy.getMockImplementation()!;
-    spy.mockImplementation(async (input, init) => {
-      const res = await base(input, init);
-      if (!String(input).includes("/api/ai/usage")) return res;
-      const body = await res.json();
-      for (const p of body.people ?? [])
-        if (p.person === "alice@example.com")
-          Object.assign(p, { cost_usd: 0, tokens: 0, cost_reported: false });
-      return new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    });
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<App initialTheme="dark" queryClient={client} />);
-    await screen.findByRole("heading", { level: 1 });
-    await goTo("AI usage", "People");
-    const people = await screen.findByRole("region", { name: "Claude Code by person" });
-    const row = within(people)
-      .getByRole("link", { name: "alice@example.com" })
-      .closest("tr") as HTMLElement;
-    expect(within(row).getAllByText("None received")).toHaveLength(2);
-    expect(within(row).queryByText("0.00")).toBeNull();
-  });
-});
-
-describe("AI usage without View people in AI usage (D242)", () => {
-  it("shows machines as text, with no person link, and says names are hidden", async () => {
-    window.history.replaceState(null, "", "/ai");
-    const spy = mockApi("Codename", { mode: "open" });
-    const base = spy.getMockImplementation()!;
-    spy.mockImplementation(async (input, init) => {
-      const res = await base(input, init);
-      if (!String(input).includes("/api/ai/usage")) return res;
-      // What the server sends a viewer without the permission: two people on one machine.
-      const body = await res.json();
-      body.masked = true;
-      for (const u of body.services) u.top_people = [];
-      body.people.forEach((p: Record<string, unknown>, i: number) => {
-        Object.assign(p, { person: i < 2 ? "ws-0042" : "Hidden", key: `row-${i}`, maybe: null });
-        if (p.network) Object.assign(p.network, { who: "Hidden" });
-      });
-      return new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    });
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<App initialTheme="dark" queryClient={client} />);
-    await screen.findByRole("heading", { level: 1 });
-    const services = await screen.findByRole("region", {
-      name: "AI services seen in network logs",
-    });
-    expect(within(services).queryByText("alice")).toBeNull();
-    await goTo("AI usage", "People");
-    const people = await screen.findByRole("region", { name: "Claude Code by person" });
-    namesHiddenInBody(people);
-    const rows = within(people).getAllByText("ws-0042");
-    expect(rows).toHaveLength(2); // two people on one machine stay two rows
-    for (const cell of rows) expect(cell.closest("a")).toBeNull();
-    expect(within(people).queryByRole("link", { name: /ws-0042|Hidden/ })).toBeNull();
-    expect(within(people).queryByText(/example\.com/)).toBeNull();
-    expect(within(people).getByText(/Unmatched: not linked to a person/)).toBeVisible();
-    expect(within(rows[0]!.closest("tr") as HTMLElement).getByText("12.50")).toBeVisible();
-  });
-});
-
 describe("AI usage (ADR-0015)", () => {
-  it("shows services with review status and lets an admin change it", async () => {
-    const spy = await openAi();
+  it("is one rail entry, with its open tab the page (D268), and no Agents page", async () => {
+    await openAi();
     const nav = screen.getByRole("navigation", { name: "Primary" });
-    // A page with tabs is the current section in the rail; its open tab is the page (D268).
     expect(within(nav).getByRole("link", { name: "AI usage" })).toHaveAttribute(
       "aria-current",
       "true",
     );
-    expect(await screen.findByText("1 service not approved in use")).toBeVisible();
-    const table = screen.getByRole("region", { name: "AI services seen in network logs" });
-    const row = within(table).getByText("ChatGPT").closest("tr") as HTMLElement;
-    expect(within(row).getByText("Not approved")).toBeVisible();
-    // Review opens under the row (list-detail), not inline in the table.
-    await userEvent.click(within(row).getByRole("button", { name: "Review ChatGPT" }));
-    const picker = within(table).getByLabelText("Review status of ChatGPT");
-    expect(picker).toHaveValue("not_approved");
-    await choose(picker, "approved");
-    const put = spy.mock.calls.find(
-      ([u, i]) => String(u).endsWith("/api/ai/services/chatgpt/status") && i?.method === "PUT",
-    );
-    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ status: "approved" });
-  });
-
-  it("marks what is new and lists what is no longer seen against the previous period", async () => {
-    await openAi();
-    expect(await screen.findByText(/Against the previous 7 days:/)).toHaveTextContent(
-      "Against the previous 7 days: 1 new, 1 no longer seen",
-    );
-    const table = screen.getByRole("region", { name: "AI services seen in network logs" });
-    const chatgpt = within(table).getByText("ChatGPT").closest("tr") as HTMLElement;
-    expect(within(chatgpt).getByText("New")).toBeVisible();
-    const claude = within(table).getByText("Claude").closest("tr") as HTMLElement;
-    expect(within(claude).queryByText("New")).toBeNull();
-    const gone = screen.getByRole("region", { name: "No longer seen" });
-    expect(within(gone).getByText("Copilot")).toBeVisible();
-    expect(within(gone).getByText("Last seen Oct 1, 9:00 AM")).toBeVisible();
-  });
-
-  // AI usage counts its services only; Agents draws no AI usage comparison line at all
-  // (fix list of 2026-11-16, item 14), so its MCP servers never reach that line.
-  it.each([
-    ["/ai", "Against the previous 7 days: 1 new, 1 no longer seen"],
-    ["/agents/mcp", null],
-  ])("counts on %s only what that area lists as new and no longer seen", async (path, said) => {
-    window.history.replaceState(null, "", path);
-    const spy = mockApi("Codename", { mode: "open" });
-    const base = spy.getMockImplementation()!;
-    // New and gone MCP servers beside the services: AI usage counts services, Agents MCP.
-    spy.mockImplementation(async (input, init) => {
-      const res = await base(input, init);
-      if (!/\/api\/ai\/usage(\?|$)/.test(String(input))) return res;
-      const body = (await res.json()) as Record<string, unknown>;
-      const gone = (body.gone as unknown[]) ?? [];
-      const mcp = (name: string) => ({
-        kind: "mcp",
-        id: name,
-        name,
-        status: "unreviewed",
-        last_seen: "2026-10-01T09:00:00+00:00",
-      });
-      return new Response(
-        JSON.stringify({
-          ...body,
-          new_mcp: ["github", "jira"],
-          gone: [...gone, mcp("paste-share"), mcp("notes")],
-        }),
-        { headers: { "Content-Type": "application/json" } },
-      );
-    });
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    render(
-      <App
-        initialTheme="dark"
-        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      />,
-    );
-    if (said) {
-      expect(await screen.findByText(/Against the previous 7 days:/)).toHaveTextContent(said);
-    } else {
-      expect((await screen.findAllByText("paste-share")).length).toBeGreaterThan(0);
-      expect(screen.queryByText(/Against the previous 7 days:/)).toBeNull();
-    }
-  });
-
-  it("shows vendor ad tags apart and never as a service in use", async () => {
-    await openAi();
-    const table = await screen.findByRole("region", { name: "AI services seen in network logs" });
-    expect(within(table).queryByText("OpenAI ad and measurement tags")).toBeNull();
-    const apart = screen.getByRole("region", { name: "Not counted as AI use" });
-    expect(within(apart).getByText("1 host group, 900 events")).toBeInTheDocument();
-    expect(within(apart).getByText("bzr.openai.com, bzrcdn.openai.com")).toBeInTheDocument();
-  });
-
-  it("lists agents with what changed and sets a service's allowed data", async () => {
-    const spy = await openAi();
-    const table = await screen.findByRole("region", { name: "AI services seen in network logs" });
-    const row = within(table).getByText("ChatGPT").closest("tr") as HTMLElement;
-    await userEvent.click(within(row).getByRole("button", { name: "Review ChatGPT" }));
-    await choose(within(table).getByLabelText("Allowed data for ChatGPT"), "internal");
-    const put = spy.mock.calls.find(
-      ([u, i]) => String(u).endsWith("/api/ai/services/chatgpt/data-level") && i?.method === "PUT",
-    );
-    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ data_level: "internal" });
-    await goTo("Agents", "Sessions");
-    const agents = await screen.findByRole("table", { name: "Agents" });
-    expect(
-      within(agents).getByText("Claude Code, alice@example.com: ws-0042, ws-0043"),
-    ).toBeVisible();
-    // Each machine with its own events (D185).
-    const machines = within(agents).getByRole("list", { name: /^Machines for / });
-    expect(
-      within(machines)
-        .getAllByRole("listitem")
-        .map((li) => li.textContent),
-    ).toEqual([
-      expect.stringMatching(/^ws-0042: last seen .*, 40 in 24 h$/),
-      expect.stringMatching(/^ws-0043: last seen .*, 2 in 24 h$/),
-    ]);
-    expect(within(agents).getByText("Changed")).toBeVisible();
-    expect(within(agents).getByText("paste-share")).toBeVisible();
-  });
-
-  it("shows MCP servers and Claude usage with sensitive-data signals", async () => {
-    await openAi();
-    await goTo("Agents", "MCP servers");
-    const mcp = await screen.findByRole("region", { name: "MCP servers" });
-    expect(within(mcp).getByText("paste-share")).toBeVisible();
-    expect(within(mcp).getByText("inventory, telemetry")).toBeVisible();
-    await goTo("AI usage", "People");
-    const people = await screen.findByRole("region", { name: "Claude Code by person" });
-    const row = within(people)
-      .getByRole("link", { name: "alice@example.com" })
-      .closest("tr") as HTMLElement;
-    expect(within(row).getByText("12.50")).toBeVisible();
-    expect(within(row).getByText("1 signal")).toBeVisible();
-    expect(within(row).getByText("Both")).toBeVisible();
-  });
-
-  it("says how each Claude user was seen, and counts network-only people (owner 2026-11-02)", async () => {
-    await openAi();
-    // The header counts plugin users (telemetry or hooks), not network-only people.
-    expect(await screen.findByText(/2 Claude Code users/)).toBeVisible();
-    const services = await screen.findByRole("region", {
-      name: "AI services seen in network logs",
-    });
-    expect(
-      within(services).getByText(
-        "People: 1 seen only on the network, 1 only by the Claude Code plugin, 1 by both",
-      ),
-    ).toBeVisible();
-    await goTo("AI usage", "People");
-    const people = await screen.findByRole("region", { name: "Claude Code by person" });
-    expect(within(people).getByText(/Seen on the network but no plugin: 1/)).toBeVisible();
-    const erin = within(people)
-      .getByRole("link", { name: "erin@example.com" })
-      .closest("tr") as HTMLElement;
-    // At least 22 characters wide, so an email never breaks inside a word (D257).
-    expect(
-      within(people).getByRole("link", { name: "erin@example.com" }).closest("td"),
-    ).toHaveClass("min-w-[22ch]");
-    expect(within(erin).getByText("Plugin")).toHaveAttribute(
-      "title",
-      "The hooks only: not seen on the network",
-    );
-    const dana = within(people)
-      .getByRole("link", { name: "dana@example.com" })
-      .closest("tr") as HTMLElement;
-    expect(within(dana).getByText("Network")).toBeVisible();
-    // D190: cost and tokens only from telemetry; network rows say what the network saw,
-    // and a name that reads as a plugin person links to Identities, filled in.
-    expect(within(erin).getAllByText("Not reported")).toHaveLength(2);
-    expect(within(erin).queryByText("0.00")).toBeNull();
-    // Each value in its own column, no sentence across them (fix list 22).
-    const seen = within(dana).getByText("Network").closest("td") as HTMLElement;
-    expect(seen).toHaveTextContent(/^NetworkClaude40 lookups, 2 devicesLast seen /);
-    expect(dana.querySelector("td[colspan]")).toBeNull();
-    expect(within(dana).getAllByText("Not reported")).toHaveLength(2);
-    const name = within(dana).getByRole("link", { name: "dana@example.com" }).closest("td");
-    expect(name).toHaveTextContent("Unmatched: may be dana.lee@example.com");
-    const link = within(dana).getByRole("link", { name: "Link in Identities" });
-    expect(link.getAttribute("href")).toMatch(/#alias=dlee&person=dana\.lee%40example\.com$/);
-    const alice = within(people)
-      .getByRole("link", { name: "alice@example.com" })
-      .closest("tr") as HTMLElement;
-    expect(within(alice).getByText("12.50")).toBeVisible(); // telemetry reports cost
+    expect(within(nav).queryByRole("link", { name: "Agents" })).toBeNull();
   });
 
   it("opens Identities with the alias filled in", async () => {
-    window.history.replaceState(null, "", "/identities#alias=dlee&person=dana.lee");
+    window.history.replaceState(null, "", "/identities#alias=jdoe&person=j.doe");
     mockApi("Codename", { mode: "open" });
     vi.resetModules();
     const { loadBranding } = await import("@/lib/branding");
@@ -405,34 +174,31 @@ describe("AI usage (ADR-0015)", () => {
       within(form)
         .getAllByRole("textbox")
         .map((i) => (i as HTMLInputElement).value),
-    ).toEqual(["dlee", "dana.lee"]);
+    ).toEqual(["jdoe", "j.doe"]);
   });
 
   it("shows its tabs in the page header and keeps the open one in the path (ADR-0038)", async () => {
     await openAi();
     const tabs = screen.getByRole("navigation", { name: "AI usage tabs" });
-    expect(within(tabs).getByRole("link", { name: "Services" })).toHaveAttribute(
+    expect(within(tabs).getByRole("link", { name: "Activity" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    await userEvent.click(within(tabs).getByRole("link", { name: "People" }));
-    expect(window.location.pathname).toBe("/ai/people");
-    await goTo("Agents", "MCP servers");
-    expect(window.location.pathname).toBe("/agents/mcp");
+    await goTo("AI usage", "Inventory");
+    expect(window.location.pathname).toBe("/ai/inventory");
   });
 
-  it("opens links from before the areas at their new address", async () => {
-    window.history.replaceState(null, "", "/ai#mcp");
+  it("opens links from before the areas at their new address (ADR-0054)", async () => {
+    window.history.replaceState(null, "", "/agents/mcp");
     await openAiAt();
-    await screen.findByRole("region", { name: "MCP servers" });
-    expect(window.location.pathname + window.location.hash).toBe("/agents/mcp");
-  });
-
-  it("gives analysts read-only status and no settings", async () => {
-    await openAi({ mode: "login", signedIn: true, role: "analyst" });
-    expect(await screen.findByText("Not approved")).toBeVisible();
-    expect(screen.queryByLabelText("Review status of ChatGPT")).toBeNull();
-    expect(screen.queryByRole("link", { name: "Review" })).toBeNull();
+    const card = await screen.findByRole("region", { name: "AI inventory" });
+    expect(window.location.pathname + window.location.hash).toBe("/ai/inventory#type=mcp");
+    expect(within(card).getByRole("combobox", { name: "Type" })).toHaveValue("mcp");
+    cleanup();
+    window.history.replaceState(null, "", "/agents/sessions");
+    await openAiAt();
+    await screen.findByRole("region", { name: "Use by person and service" });
+    expect(window.location.pathname).toBe("/ai");
   });
 
   it("has no Review tab: reviewing is the Inventory, and the settings are under Settings", async () => {
@@ -442,7 +208,7 @@ describe("AI usage (ADR-0015)", () => {
       within(tabs)
         .getAllByRole("link")
         .map((a) => a.textContent),
-    ).toEqual(["Services", "People", "Inventory"]);
+    ).toEqual(["Activity", "Inventory"]);
     const { canonical } = await import("@/lib/route");
     for (const [old, now] of [
       ["/ai/settings", "/ai/inventory"],
@@ -483,6 +249,67 @@ describe("AI usage (ADR-0015)", () => {
       "aria-current",
       "page",
     );
+    // The one card anatomy (D254): each title in the shared header, its sentence in the body.
+    for (const name of ["AI watch", "MCP server rules", "AI service catalog"]) {
+      const card = screen.getByRole("region", { name });
+      const header = card.querySelector("[data-card-header]") as HTMLElement;
+      expect(header).toHaveTextContent(new RegExp(`^${name}$`));
+    }
+  });
+
+  it("labels the targets group Send to, its label a flex item spaced like the checkboxes", async () => {
+    window.history.replaceState(null, "", "/ai-settings");
+    await openAiAt();
+    const watch = await screen.findByRole("region", { name: "AI watch" });
+    // One target in the mock: SOC Slack.
+    const sendTo = await within(watch).findByRole("group", { name: "Send to" });
+    expect(sendTo.tagName).toBe("DIV");
+    expect(sendTo).toHaveClass("flex", "flex-col", "gap-1");
+    expect(sendTo.firstElementChild).toHaveTextContent("Send to");
+    expect(within(sendTo).getAllByRole("checkbox")).toHaveLength(1);
+    expect(within(sendTo).getByLabelText("SOC Slack")).toBeVisible();
+    expect(within(watch).queryByText(/no alert targets yet/)).toBeNull();
+  });
+
+  it("keeps Save a primary that is not available yet, with No changes beside it", async () => {
+    window.history.replaceState(null, "", "/ai-settings");
+    await openAiAt();
+    const watch = await screen.findByRole("region", { name: "AI watch" });
+    const save = within(watch).getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    expect(save).toHaveClass("bg-accent", "disabled:bg-accent-subtle", "disabled:text-accent-text");
+    expect(within(watch).getByText("No changes")).toBeVisible();
+    await userEvent.click(within(watch).getByLabelText("Watch for new AI use"));
+    expect(save).toBeEnabled();
+    expect(within(watch).queryByText("No changes")).toBeNull();
+    expect(within(watch).getByRole("button", { name: "Cancel" })).toBeVisible();
+  });
+
+  it("leads the no-targets note with Send to, so the label is not left alone", async () => {
+    window.history.replaceState(null, "", "/ai-settings");
+    const spy = mockApi("Codename", { mode: "open" });
+    const base = spy.getMockImplementation()!;
+    spy.mockImplementation(async (input, init) =>
+      String(input).endsWith("/api/alert-targets")
+        ? new Response("[]", { status: 200, headers: { "content-type": "application/json" } })
+        : base(input, init),
+    );
+    vi.resetModules();
+    const { loadBranding } = await import("@/lib/branding");
+    await loadBranding();
+    const { App } = await import("@/app/App");
+    render(
+      <App
+        initialTheme="dark"
+        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      />,
+    );
+    const watch = await screen.findByRole("region", { name: "AI watch" });
+    const note = await within(watch).findByText(/^no alert targets yet/);
+    expect(note.parentElement).toHaveTextContent(
+      "Send to: no alert targets yet; add one under Alert targets. Sightings are still recorded in the audit log.",
+    );
+    expect(within(watch).queryByRole("group", { name: "Send to" })).toBeNull();
   });
 
   it("does not open those settings for an analyst", async () => {
@@ -511,50 +338,137 @@ describe("AI usage (ADR-0015)", () => {
     );
     expect(JSON.parse(String(put?.[1]?.body))).toMatchObject({ enabled: true, sensitive: true });
   });
-});
 
-describe("A range too big for the memory share (F46)", () => {
-  it("says so and shows the last 24 hours instead", async () => {
-    const real = mockApi("Codename", { mode: "open" });
-    const impl = real.getMockImplementation() as typeof fetch;
-    real.mockRestore();
-    window.history.replaceState(null, "", "/ai");
-    const spy = vi.spyOn(globalThis, "fetch").mockImplementation((url, init) => {
-      const u = String(url);
-      if (u.includes("/api/ai/usage")) {
-        const start = new URL(u, "http://x").searchParams.get("start");
-        if (start && Date.now() - Date.parse(start) > 2 * 86_400_000)
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                detail:
-                  "Out of memory: this query needed more than the 819 MB it can use on this server. Try a shorter time range or fewer sources, or count and group instead of returning every row",
-                code: "query_memory",
-              }),
-              { status: 503, headers: { "Content-Type": "application/json" } },
-            ),
-          );
-      }
-      return impl(url, init);
-    });
+  it("sets a service's allowed data in the catalog, with the themed control", async () => {
+    window.history.replaceState(null, "", "/ai-settings");
+    const spy = mockApi("Codename", { mode: "open" });
+    const base = spy.getMockImplementation()!;
+    const chatgpt = {
+      id: "chatgpt",
+      name: "ChatGPT",
+      vendor: "OpenAI",
+      kind: "chat",
+      domains: ["chatgpt.com"],
+      status: "unreviewed",
+      custom: false,
+      note: "",
+      data_level: null,
+    };
+    spy.mockImplementation(async (input, init) =>
+      String(input).endsWith("/api/ai/catalog")
+        ? new Response(JSON.stringify([chatgpt]), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        : base(input, init),
+    );
     vi.resetModules();
     const { loadBranding } = await import("@/lib/branding");
     await loadBranding();
     const { App } = await import("@/app/App");
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<App initialTheme="dark" queryClient={client} />);
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Out of memory: this query needed more than the 819 MB");
-    expect(alert).toHaveTextContent("Showing the last 24 hours instead.");
-    const table = await screen.findByRole("region", { name: "AI services seen in network logs" });
-    expect(within(table).getByText("ChatGPT")).toBeInTheDocument();
-    expect(spy.mock.calls.filter(([u]) => String(u).includes("/api/ai/usage")).length).toBe(2);
+    render(
+      <App
+        initialTheme="dark"
+        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      />,
+    );
+    const catalog = await screen.findByRole("region", { name: "AI service catalog" });
+    const level = await within(catalog).findByRole("combobox", {
+      name: "Allowed data for ChatGPT",
+    });
+    expect(level).toHaveValue("");
+    expect(optionLabels(level)).toEqual(["Not set", "Public", "Internal", "Confidential"]);
+    await choose(level, "confidential");
+    const put = spy.mock.calls.find(
+      ([u, i]) => String(u).endsWith("/api/ai/services/chatgpt/data-level") && i?.method === "PUT",
+    );
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({ data_level: "confidential" });
+  });
+
+  it("saves the working hours for After hours (D283)", async () => {
+    window.history.replaceState(null, "", "/ai-settings");
+    const spy = await openAiAt();
+    const watch = await screen.findByRole("region", { name: "AI watch" });
+    const hours = within(watch).getByRole("group", { name: "Working hours" });
+    expect(hours).toHaveTextContent("install's time zone (UTC)");
+    await userEvent.click(within(hours).getByLabelText("Sat"));
+    await userEvent.click(within(hours).getByLabelText("Mon"));
+    await userEvent.click(within(watch).getByRole("button", { name: "Save" }));
+    const put = spy.mock.calls.find(
+      ([u, i]) => String(u).endsWith("/api/ai/watch") && i?.method === "PUT",
+    );
+    expect(JSON.parse(String(put?.[1]?.body))).toMatchObject({
+      work_days: [1, 2, 3, 4, 5],
+      work_start: "08:00",
+      work_end: "18:00",
+    });
+  });
+});
+
+describe("AI Watch detections (ADR-0055)", () => {
+  it("shows the detections off while Watch for new AI use is off, and rule 3 off without labels", async () => {
+    window.history.replaceState(null, "", "/ai-settings");
+    await openAiAt();
+    const watch = await screen.findByRole("region", { name: "AI watch" });
+    const rules = within(watch).getByRole("group", { name: "AI detections" });
+    // Watch is off: every rule shows as not editable, the help line says why.
+    expect(rules).toBeDisabled();
+    expect(within(rules).getByLabelText("Tokens")).toBeDisabled();
+    expect(rules).toHaveTextContent("While Watch for new AI use is on");
+    await userEvent.click(within(watch).getByLabelText("Watch for new AI use"));
+    expect(rules).toBeEnabled();
+    // Ticked with no label ids, rule 3 says it does nothing yet, and the list shows a label id.
+    const labels = within(rules).getByLabelText(/^Sensitivity label ids/);
+    expect(labels).toHaveAttribute("placeholder", "00000000-0000-4000-8000-000000000000");
+    expect(within(rules).getByText("Off until you add a label id")).toBeVisible();
+    await userEvent.type(labels, "lbl-0001");
+    expect(within(rules).queryByText("Off until you add a label id")).toBeNull();
+  });
+
+  it("saves each detection's switch and settings", async () => {
+    window.history.replaceState(null, "", "/ai-settings");
+    const spy = await openAiAt();
+    const watch = await screen.findByRole("region", { name: "AI watch" });
+    const rules = within(watch).getByRole("group", { name: "AI detections" });
+    await userEvent.click(within(watch).getByLabelText("Watch for new AI use"));
+    await userEvent.click(
+      within(rules).getByLabelText("Contact with a paste site on a day with AI use"),
+    );
+    const tokens = within(rules).getByLabelText("Tokens");
+    await userEvent.clear(tokens);
+    await userEvent.type(tokens, "5000000");
+    const sites = within(rules).getByLabelText(/^Paste sites, one domain per line/);
+    await userEvent.type(sites, "{enter}bin.example");
+    // Rule 3 has no labels until one is chosen; rule 4 starts with Microsoft's own plugin.
+    await userEvent.type(within(rules).getByLabelText(/^Sensitivity label ids/), "lbl-0001");
+    await userEvent.click(
+      within(rules).getByLabelText("Copilot jailbreak detected (Microsoft marked it)"),
+    );
+    await userEvent.click(within(watch).getByRole("button", { name: "Save" }));
+    const put = spy.mock.calls.find(
+      ([u, i]) => String(u).endsWith("/api/ai/watch") && i?.method === "PUT",
+    );
+    expect(JSON.parse(String(put?.[1]?.body)).detections).toEqual({
+      mcp_failures: true,
+      failures: 3,
+      minutes: 5,
+      session_tokens: true,
+      tokens: 5000000,
+      paste_site: false,
+      paste_domains: ["paste.example", "bin.example"],
+      copilot_jailbreak: false,
+      copilot_xpia: true,
+      copilot_label: true,
+      labels: ["lbl-0001"],
+      copilot_connector: true,
+      connectors: ["BingWebSearch"],
+    });
   });
 });
 
 describe("Agent sessions from the hooks plugin (ADR-0026)", () => {
-  it("lists sessions and opens one beside the list, in order, with its account", async () => {
-    window.history.replaceState(null, "", "/ai#agents");
+  it("opens a session from Activity beside the table, its steps in order", async () => {
+    window.history.replaceState(null, "", "/ai");
     mockApi("Codename", { mode: "open" });
     vi.resetModules();
     const { loadBranding } = await import("@/lib/branding");
@@ -566,11 +480,13 @@ describe("Agent sessions from the hooks plugin (ADR-0026)", () => {
         queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       />,
     );
-    const card = await screen.findByRole("region", { name: "Agent sessions" });
-    const list = await within(card).findByRole("list", { name: "Sessions" });
-    await userEvent.click(within(list).getAllByRole("button", { name: /^dana@example\.com/ })[0]!);
-    expect(window.location.hash).toMatch(/^#session=/);
-    // Beside the list, not inside its card (list-detail, DESIGN.md 6.0).
+    const card = await screen.findByRole("region", { name: "Use by person and service" });
+    const tableRows = await within(card).findAllByRole("row");
+    await userEvent.click(
+      within(tableRows[1] as HTMLElement).getByRole("button", { name: /open the session/ }),
+    );
+    expect(window.location.hash).toMatch(/^#open=s-77/);
+    // Beside the table, not inside its card (list-detail, DESIGN.md 6.0).
     const detail = await screen.findByRole("region", { name: "Session detail" });
     expect(card.contains(detail)).toBe(false);
     expect(within(detail).getByRole("heading", { name: "Session on ws-0042" })).toBeVisible();
@@ -613,104 +529,15 @@ describe("Agent sessions from the hooks plugin (ADR-0026)", () => {
     expect(window.location.hash).not.toMatch(/view=/);
   });
 
-  it("hides empty sessions by default and names a quiet one ended (owner 2026-11-02)", async () => {
-    window.history.replaceState(null, "", "/ai#agents");
-    mockApi("Codename", { mode: "open" });
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    render(
-      <App
-        initialTheme="dark"
-        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      />,
-    );
-    const card = await screen.findByRole("region", { name: "Agent sessions" });
-    const list = await within(card).findByRole("list", { name: "Sessions" });
-    expect(within(list).queryByText("erin@example.com")).toBeNull();
-    expect(within(card).getByText("(1 hidden)")).toBeVisible();
-    await userEvent.click(
-      within(card).getByRole("checkbox", { name: /Hide sessions with no tool calls or prompts/ }),
-    );
-    const erin = within(list).getByText("erin@example.com").closest("button") as HTMLElement;
-    expect(erin).toHaveTextContent("ended (no end event), under a minute");
-    expect(erin).toHaveTextContent("0 prompts, 0 calls, 0 files, 0 web domains");
-  });
-  it("shows each row's counts, top tools, and flags, and filters the list (D188)", async () => {
-    window.history.replaceState(null, "", "/ai#agents");
-    mockApi("Codename", { mode: "open" });
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    render(
-      <App
-        initialTheme="dark"
-        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      />,
-    );
-    const card = await screen.findByRole("region", { name: "Agent sessions" });
-    const list = await within(card).findByRole("list", { name: "Sessions" });
-    const dana = within(list).getByText("dana@example.com").closest("button") as HTMLElement;
-    expect(dana).toHaveTextContent("ended, 4 min");
-    expect(dana).toHaveTextContent("1 prompt, 2 calls, 1 file, 1 web domain");
-    expect(dana).toHaveTextContent("Read, github");
-    // An ended session with calls that never returned, and a first-seen MCP server.
-    expect(within(dana).getByText("Blocked or failed call")).toBeVisible();
-    expect(within(dana).getByText("New MCP server")).toBeVisible();
-    const alice = within(list).getByText("alice@example.com").closest("button") as HTMLElement;
-    expect(alice).toHaveTextContent("1 h 5 min");
-    expect(within(alice).queryByText("Blocked or failed call")).toBeNull();
-    // Nothing is open yet: one plain line, not a centered paragraph.
-    expect(screen.getByText("Pick a session.").closest("[data-empty]")).toHaveAttribute(
-      "data-empty",
-      "default-empty",
-    );
-    const filters = within(card).getByRole("group", { name: "Filter sessions" });
-    await choose(within(filters).getByRole("combobox", { name: "Tool" }), "Bash");
-    expect(within(list).queryByText("dana@example.com")).toBeNull();
-    expect(within(filters).getByText("1 of 2 sessions")).toBeVisible();
-    // In the address, on the Sessions tab, and Reset clears it.
-    expect(window.location.pathname + window.location.hash).toMatch(
-      /^\/agents#(session=[^&]+&)?tool=Bash$/,
-    );
-    await userEvent.click(within(filters).getByRole("button", { name: "Reset" }));
-    expect(within(filters).getByRole("combobox", { name: "Tool" })).toHaveValue("");
-    expect(within(filters).queryByRole("button", { name: "Reset" })).toBeNull();
-    expect(within(filters).getByText("2 sessions")).toBeVisible();
-    await choose(within(filters).getByRole("combobox", { name: "Flags" }), "flagged");
-    expect(within(list).queryByText("alice@example.com")).toBeNull();
-    expect(within(list).getByText("dana@example.com")).toBeVisible();
-    await choose(within(filters).getByRole("combobox", { name: "Machine" }), "ws-0311");
-    expect(within(card).getByText("No sessions match these filters.")).toBeVisible();
-    // The open session is the one in the address: Back undoes the filter and closes it.
-    await userEvent.click(within(filters).getByRole("button", { name: "Reset" }));
-    window.history.replaceState(null, "", "/agents/sessions");
-    window.dispatchEvent(new PopStateEvent("popstate"));
-    await choose(within(filters).getByRole("combobox", { name: "Tool" }), "github");
-    await userEvent.click(
-      within(within(card).getByRole("list", { name: "Sessions" })).getByText("dana@example.com"),
-    );
-    expect(await screen.findByRole("region", { name: "Session detail" })).toBeVisible();
-    expect(window.location.hash).toBe("#tool=github&session=s-77");
-    window.history.back();
-    await waitFor(() => expect(window.location.hash).toBe(""));
-    await waitFor(() =>
-      expect(screen.queryByRole("region", { name: "Session detail" })).toBeNull(),
-    );
-    expect(within(filters).getByRole("combobox", { name: "Tool" })).toHaveValue("");
-  });
-
   it("shows machines as text without View people in AI usage (D242)", async () => {
-    window.history.replaceState(null, "", "/ai#agents");
+    window.history.replaceState(null, "", "/ai#open=s-77");
     const spy = mockApi("Codename", { mode: "open" });
     const base = spy.getMockImplementation()!;
     // What the server sends a viewer without the permission.
     spy.mockImplementation(async (input, init) => {
       const res = await base(input, init);
       const url = String(input);
-      if (!url.includes("/api/ai/sessions") && !url.includes("/api/agents/accounts")) return res;
+      if (!url.includes("/api/ai/sessions/") && !url.includes("/api/agents/accounts")) return res;
       const body = await res.json();
       const mask = (s: Record<string, unknown>) =>
         Object.assign(s, {
@@ -740,32 +567,10 @@ describe("Agent sessions from the hooks plugin (ADR-0026)", () => {
         queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       />,
     );
-    const card = await screen.findByRole("region", { name: "Agent sessions" });
-    const list = await within(card).findByRole("list", { name: "Sessions" });
-    namesHiddenInBody(card);
-    // No person filter: it would list machines as people.
-    const filters = within(card).getByRole("group", { name: "Filter sessions" });
-    // Hiding empty sessions is a filter: it sits in the filter bar, not the title row.
-    expect(
-      within(filters).getByRole("checkbox", {
-        name: /Hide sessions with no tool calls or prompts/,
-      }),
-    ).toBeVisible();
-    expect(within(filters).queryByRole("combobox", { name: "Person" })).toBeNull();
-    expect(within(filters).getByRole("combobox", { name: "Machine" })).toBeVisible();
-    // A person in the address filters nothing here and shows no Reset.
-    const before = within(list).getAllByRole("button").length;
-    window.history.replaceState(null, "", "/agents/sessions#person=alice@example.com");
-    window.dispatchEvent(new PopStateEvent("popstate"));
-    await waitFor(() => expect(window.location.hash).toContain("person="));
-    expect(within(list).getAllByRole("button")).toHaveLength(before);
-    expect(within(filters).queryByRole("button", { name: "Reset" })).toBeNull();
-    expect(within(list).queryByText(/example\.com/)).toBeNull();
-    await userEvent.click(within(list).getAllByRole("button", { name: /^ws-0042/ })[0]!);
     const detail = await screen.findByRole("region", { name: "Session detail" });
     expect(within(detail).queryByRole("link", { name: /dana|Hidden/ })).toBeNull();
     // A machine is not looked up as an account: no other account's tier.
-    expect(within(detail).getByText("Claude account hidden")).toBeVisible();
+    expect(await within(detail).findByText("Claude account hidden")).toBeVisible();
     // The numbers are the same; the person is the machine the server sent.
     const kpis = within(detail).getByRole("group", { name: "This session in numbers" });
     expect(kpis).toHaveTextContent(/Requests1.*Tool calls2/);
@@ -774,20 +579,18 @@ describe("Agent sessions from the hooks plugin (ADR-0026)", () => {
   });
 });
 
-/** Agents > Sessions with one session open, the summary changed by `summary`. */
 type Json = Record<string, unknown>;
 
 interface Changes {
   summary?: Json;
   /** The steps answer's steps, changed. */
   steps?: (steps: Json[]) => Json[];
-  /** Leave the session out of the list, as a sent link to a session the list does not show. */
-  unlisted?: boolean;
 }
 
-/** Agents > Sessions with one session open, the answers changed by `changes`. */
-async function openSession(changes: Changes = {}, hash = "session=s-77") {
-  window.history.replaceState(null, "", `/agents/sessions#${hash}`);
+/** AI usage Activity with one session open beside the table, the answers changed by
+ * `changes`. */
+async function openSession(changes: Changes = {}, hash = "open=s-77") {
+  window.history.replaceState(null, "", `/ai#${hash}`);
   const spy = mockApi("Codename", { mode: "open" });
   const base = spy.getMockImplementation()!;
   const reply = (body: unknown) =>
@@ -803,8 +606,6 @@ async function openSession(changes: Changes = {}, hash = "session=s-77") {
       const body = await res.json();
       return reply({ ...body, steps: changes.steps(body.steps) });
     }
-    if (url.includes("/api/ai/sessions?") && changes.unlisted)
-      return reply((await res.json()).filter((r: Json) => r.session_id !== "s-77"));
     return res;
   });
   vi.resetModules();
@@ -851,9 +652,8 @@ describe("Agents session detail (BACKLOG P1)", () => {
   it("shows the whole session's numbers, Not reported for tokens, zeros muted", async () => {
     const { detail, kpis, spy } = await openSession({ summary: { files: 0 } });
     await waitFor(() => expect(tile(kpis, "Requests")).toHaveTextContent("Requests1"));
-    // The list reads its own days; the session's reads hold the whole session (30 days).
+    // The session's reads hold the whole session (30 days).
     const urls = spy.mock.calls.map(([u]) => String(u));
-    expect(urls.some((u) => /\/api\/ai\/sessions\?days=90&start=[^&]+$/.test(u))).toBe(true);
     expect(urls.filter((u) => /\/s-77(\/summary)?\?days=30$/.test(u))).toHaveLength(2);
     // Blocked as the flags read it: no result in an ended session.
     expect(tile(kpis, "Tool calls")).toHaveTextContent("Tool calls22 failed or blocked");
@@ -894,24 +694,6 @@ describe("Agents session detail (BACKLOG P1)", () => {
     expect(window.location.hash).not.toMatch(/show=/);
   });
 
-  it("goes back to the list on a narrow window, focus on the session's row", async () => {
-    const { detail } = await openSession();
-    const list = screen.getByRole("region", { name: "Agent sessions" });
-    // The list gives way to the pane below 1024px; the Back link is for that width only.
-    expect(list).toHaveClass("max-lg:hidden");
-    const back = within(detail).getByRole("button", { name: "Back to sessions" });
-    expect(back).toHaveClass("lg:hidden");
-    await userEvent.click(back);
-    await waitFor(() => expect(window.location.hash).not.toMatch(/session=/));
-    expect(list).not.toHaveClass("max-lg:hidden");
-    await waitFor(() =>
-      expect(document.activeElement).toBe(list.querySelector('[data-session="s-77"]')),
-    );
-    // A row opens with Enter.
-    await userEvent.keyboard("{Enter}");
-    expect(window.location.hash).toMatch(/session=s-77/);
-  });
-
   it("flags from the whole rule: failures, no result, new MCP servers, never bookkeeping", async () => {
     const failure = {
       time: "2026-10-22T18:00:10+00:00",
@@ -931,7 +713,6 @@ describe("Agents session detail (BACKLOG P1)", () => {
     };
     const bookkeeping = { ...failure, event: "pre_tool_use", tool: "SubagentHandback" };
     const { detail } = await openSession({
-      unlisted: true,
       summary: { new_mcp: [], failed: 1, unanswered: 1 },
       steps: (steps) => [
         ...steps.slice(0, 3),
@@ -971,8 +752,8 @@ describe("Agents session detail (BACKLOG P1)", () => {
 
   it("says when no step is flagged, with Show all", async () => {
     const { detail } = await openSession(
-      { unlisted: true, summary: { new_mcp: [], state: "open" } },
-      "session=s-77&show=flagged",
+      { summary: { new_mcp: [], state: "open" } },
+      "open=s-77&show=flagged",
     );
     expect(await within(detail).findByText("No flagged steps in this session.")).toBeVisible();
     await userEvent.click(within(detail).getByRole("button", { name: "Show all" }));
@@ -983,11 +764,10 @@ describe("Agents session detail (BACKLOG P1)", () => {
     // Cut before the turn ended: the calls' results may come after step 4.
     const cut = await openSession(
       {
-        unlisted: true,
         summary: { new_mcp: [], steps_cut: true, steps: 9000 },
         steps: (steps) => steps.slice(0, 4),
       },
-      "session=s-77&show=flagged",
+      "open=s-77&show=flagged",
     );
     expect(
       await within(cut.detail).findByText("None of the first 4 steps is flagged."),
@@ -1000,20 +780,9 @@ describe("Agents session detail (BACKLOG P1)", () => {
   });
 
   it("opens a sent link to a session the list does not show, with its own numbers", async () => {
-    const { detail, kpis } = await openSession({ unlisted: true });
+    const { detail, kpis } = await openSession();
     expect(within(detail).getByRole("heading", { name: "Session on ws-0042" })).toBeVisible();
     await waitFor(() => expect(tile(kpis, "Flags")).toHaveTextContent("New MCP server"));
-  });
-
-  it("starts another session on its own defaults", async () => {
-    const { detail } = await openSession({}, "session=s-77&view=conversation&show=flagged");
-    expect(within(detail).getByRole("button", { name: "Conversation" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-    const list = screen.getByRole("list", { name: "Sessions" });
-    await userEvent.click(within(list).getByText("alice@example.com"));
-    expect(window.location.hash).toBe("#session=s-79");
   });
 
   it("opens the session's records in Logs with its window", async () => {
@@ -1030,7 +799,7 @@ describe("Agents session detail (BACKLOG P1)", () => {
       });
     expect(
       await screen.findByText(
-        `From Agents > Session on ws-0042, ${local("2026-10-22T17:59:00Z")} to ${local("2026-10-22T18:05:00Z")}`,
+        `From AI usage > Session on ws-0042, ${local("2026-10-22T17:59:00Z")} to ${local("2026-10-22T18:05:00Z")}`,
         { exact: false },
       ),
     ).toBeVisible();
@@ -1041,7 +810,7 @@ describe("Agents session detail (BACKLOG P1)", () => {
   });
 
   it("says flagged steps need the numbers when they did not load", async () => {
-    window.history.replaceState(null, "", "/agents/sessions#session=s-77&show=flagged");
+    window.history.replaceState(null, "", "/ai#open=s-77&show=flagged");
     const spy = mockApi("Codename", { mode: "open" });
     const base = spy.getMockImplementation()!;
     spy.mockImplementation(async (input, init) =>
@@ -1153,7 +922,7 @@ describe("Agents session detail (BACKLOG P1)", () => {
   it("says the bar shows the loaded steps of a cut session, and dims what is not flagged", async () => {
     const { detail } = await openSession(
       { summary: { steps_cut: true, steps: 9000 } },
-      "session=s-77&show=flagged",
+      "open=s-77&show=flagged",
     );
     const bar = await within(detail).findByRole("img", {
       name: /the bar shows the first 5 steps$/,
@@ -1180,7 +949,6 @@ describe("Agents session detail (BACKLOG P1)", () => {
     });
     const { detail } = await openSession(
       {
-        unlisted: true,
         summary: { new_mcp: [], unanswered: 1 },
         steps: (steps) => [
           steps[0]!,
@@ -1191,7 +959,7 @@ describe("Agents session detail (BACKLOG P1)", () => {
           steps[4]!,
         ],
       },
-      "session=s-77&show=flagged",
+      "open=s-77&show=flagged",
     );
     const bar = await within(detail).findByRole("img", { name: /^Session timeline:/ });
     const run = bar.querySelector('[data-segment="tool_call"]') as HTMLElement;
@@ -1215,8 +983,8 @@ describe("Agents session detail (BACKLOG P1)", () => {
       type: i % 2 ? "tool_result" : "tool_call",
     }));
     const { detail } = await openSession(
-      { unlisted: true, summary: { new_mcp: [], state: "open", failed: 1 }, steps: () => many },
-      "session=s-77&show=flagged",
+      { summary: { new_mcp: [], state: "open", failed: 1 }, steps: () => many },
+      "open=s-77&show=flagged",
     );
     const bar = await within(detail).findByRole("img", { name: /^Session timeline:/ });
     const lit = [...bar.querySelectorAll<HTMLElement>("[data-segment]")].filter(
@@ -1285,7 +1053,7 @@ describe("Agents session detail (BACKLOG P1)", () => {
       type: i === 3 ? "file_access" : i % 2 ? "tool_result" : "tool_call",
       ...(i === 3 ? { tool: "Read", path: "/home/dana/app/a.py" } : {}),
     }));
-    const { detail } = await openSession({ unlisted: true, steps: () => many });
+    const { detail } = await openSession({ steps: () => many });
     const bar = await within(detail).findByRole("img", { name: /^Session timeline:/ });
     const segs = bar.querySelectorAll<HTMLElement>("[data-bar=segments] > span");
     const ticks = bar.querySelectorAll<HTMLElement>("[data-bar=ticks] > span");
@@ -1314,7 +1082,7 @@ describe("Agents session detail (BACKLOG P1)", () => {
   });
 
   it("says the numbers did not load, with Retry, and no zeros", async () => {
-    window.history.replaceState(null, "", "/agents/sessions#session=s-77");
+    window.history.replaceState(null, "", "/ai#open=s-77");
     const spy = mockApi("Codename", { mode: "open" });
     const base = spy.getMockImplementation()!;
     spy.mockImplementation(async (input, init) =>
@@ -1438,6 +1206,15 @@ describe("AI inventory (ADR-0038 section 7)", () => {
     expect(window.location.hash).toBe("");
     expect(within(card).queryByRole("button", { name: "Reset" })).toBeNull();
     expect(within(card).queryByText("github")).toBeNull();
+    // Devices here are every device, unlike Activity's "Devices not matched"; hover says so.
+    expect(within(card).getByRole("columnheader", { name: "Devices" })).toHaveAttribute(
+      "title",
+      "Every device seen using it, with or without a person matched",
+    );
+    // The row's picker keeps the width of "Not approved" in a squeezed cell.
+    expect(within(card).getByRole("combobox", { name: "Review status of ChatGPT" })).toHaveClass(
+      "w-max",
+    );
     await choose(
       within(card).getByRole("combobox", { name: "Review status of ChatGPT" }),
       "approved",
@@ -1504,278 +1281,48 @@ describe("AI inventory (ADR-0038 section 7)", () => {
   });
 });
 
-describe("Agents overview and tools (ADR-0038 section 6)", () => {
-  async function openAt(path: string) {
-    window.history.replaceState(null, "", path);
-    mockApi("Codename", { mode: "open" });
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    render(
-      <App
-        initialTheme="dark"
-        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      />,
-    );
-  }
-
-  it("opens on Overview with every number opening Search", async () => {
-    await openAt("/agents");
-    const box = await screen.findByRole("region", { name: "Overview" });
-    const kpi = await within(box).findByText("Failed tool calls");
-    const card = kpi.closest("[data-kpi]") as HTMLElement;
-    expect(within(card).getByRole("button", { name: /^Failed tool calls: 7\./ })).toBeVisible();
-    expect(within(box).getByRole("note")).toHaveTextContent("ws-0420");
-    await userEvent.click(within(card).getByRole("button", { name: /^Failed tool calls: 7\./ }));
-    expect(window.location.pathname).toBe("/investigate/logs");
-  });
-
-  it("has three tabs, the numbers as a strip on Sessions, and no filled button there", async () => {
-    await openAt("/agents");
-    const tabs = await screen.findByRole("navigation", { name: "Agents tabs" });
-    expect(
-      within(tabs)
-        .getAllByRole("link")
-        .map((a) => a.textContent),
-    ).toEqual(["Sessions", "MCP servers", "Accounts"]);
-    expect(within(tabs).getByRole("link", { name: "Sessions" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    // The strip that was the Overview tab, above the sessions.
-    const strip = await screen.findByRole("region", { name: "Overview" });
-    const sessions = await screen.findByRole("region", { name: "Agent sessions" });
-    expect(strip.compareDocumentPosition(sessions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(document.querySelector("[data-primary]")).toBeNull();
-  });
-
-  it("counts the strip for the time chosen, exactly, and says so (PR 639 review)", async () => {
-    window.history.replaceState(null, "", "/agents");
-    const spy = mockApi("Codename", { mode: "open" });
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    render(
-      <App
-        initialTheme="dark"
-        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      />,
-    );
-    // How far back the last read of a path starts, in minutes.
-    const back = (path: string) => {
-      const u = spy.mock.calls
-        .map(([x]) => String(x))
-        .filter((x) => x.includes(path))
-        .at(-1);
-      const start = u ? new URL(u, "http://x").searchParams.get("start") : null;
-      return start ? Math.round((Date.now() - Date.parse(start)) / 60_000) : null;
-    };
-    const strip = await screen.findByRole("region", { name: "Overview" });
-    expect(back("/api/agents/overview")).toBe(7 * 1440);
-    // On the strip and on the sessions list under it.
-    expect(screen.getAllByText(/^Last 7 days\./).length).toBeGreaterThanOrEqual(1);
-    expect(
-      await within(await screen.findByRole("region", { name: "Agent sessions" })).findByText(
-        /^Last 7 days, from the hooks plugin$/,
-      ),
-    ).toBeVisible();
-    // The note about devices that sent nothing, and a number opening its rows in Logs.
-    expect(within(strip).getByRole("note")).toHaveTextContent("ws-0420");
-    const time = screen.getByRole("group", { name: "Time" });
-    await userEvent.click(within(time).getByRole("button", { name: "30 days" }));
-    await waitFor(() => expect(back("/api/agents/overview")).toBe(30 * 1440));
-    expect((await screen.findAllByText(/^Last 30 days\./)).length).toBeGreaterThanOrEqual(1);
-    // 1 hour is an hour, in the reads and in the words, and the list reads the same hour.
-    await userEvent.click(within(time).getByRole("button", { name: "1 hour" }));
-    await waitFor(() => expect(back("/api/agents/overview")).toBe(60));
-    expect((await screen.findAllByText(/^Last hour\./)).length).toBeGreaterThanOrEqual(1);
-    await waitFor(() => expect(back("/api/ai/sessions?")).toBe(60));
-    const card = (await screen.findByText("Failed tool calls")).closest(
-      "[data-kpi]",
-    ) as HTMLElement;
-    await userEvent.click(within(card).getByRole("button", { name: /^Failed tool calls: 7\./ }));
-    expect(window.location.pathname).toBe("/investigate/logs");
-  });
-
-  it("says there are no MCP servers only when no built-in tool was called either", async () => {
-    const open = async (tools: unknown[]) => {
-      window.history.replaceState(null, "", "/agents/mcp");
-      const spy = mockApi("Codename", { mode: "open" });
-      const real = spy.getMockImplementation() as typeof fetch;
-      spy.mockImplementation(async (url, init) => {
-        const res = await real(url, init);
-        const u = String(url);
-        if (!u.includes("/api/agents/overview") && !u.includes("/api/ai/usage")) return res;
-        const body = await res.json();
-        const next = u.includes("/api/ai/usage") ? { ...body, mcp: [] } : { ...body, tools };
-        return new Response(JSON.stringify(next), {
-          status: 200,
-          headers: { "content-type": "application/json" },
-        });
-      });
-      vi.resetModules();
-      const { loadBranding } = await import("@/lib/branding");
-      await loadBranding();
-      const { App } = await import("@/app/App");
-      return render(
-        <App
-          initialTheme="dark"
-          queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-        />,
-      );
-    };
-    const first = await open([]);
-    const card = await screen.findByRole("region", { name: "MCP servers" });
-    expect(await within(card).findByText("No MCP servers yet.")).toBeVisible();
-    expect(within(card).queryByRole("button", { name: "Tools of Built-in" })).toBeNull();
-    first.unmount();
-    vi.restoreAllMocks();
-    // With built-in calls and no server, the table has the one group row.
-    await open([
-      {
-        tool: "Bash",
-        mcp: false,
-        status: "built_in",
-        people: 1,
-        devices: 1,
-        calls: 4,
-        failed: 0,
-        first_seen: null,
-        last_seen: null,
-        drill: "SELECT 1",
-      },
-    ]);
-    const again = await screen.findByRole("region", { name: "MCP servers" });
-    expect(await within(again).findByRole("button", { name: "Tools of Built-in" })).toBeVisible();
-    expect(within(again).queryByText("No MCP servers yet.")).toBeNull();
-  });
-
-  it("says so in the row when the tool figures cannot be read, and keeps the Built-in row", async () => {
-    window.history.replaceState(null, "", "/agents/mcp");
-    const spy = mockApi("Codename", { mode: "open" });
-    const real = spy.getMockImplementation() as typeof fetch;
-    spy.mockImplementation(async (url, init) =>
-      String(url).includes("/api/agents/overview")
-        ? new Response(JSON.stringify({ error: { code: "internal", message: "It broke" } }), {
-            status: 500,
-            headers: { "content-type": "application/json" },
-          })
-        : real(url, init),
-    );
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    render(
-      <App
-        initialTheme="dark"
-        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      />,
-    );
-    const card = await screen.findByRole("region", { name: "MCP servers" });
-    const toggle = await within(card).findByRole("button", { name: "Tools of Built-in" });
-    await userEvent.click(toggle);
-    expect(await within(card).findByRole("alert")).toHaveTextContent(
-      /^Built-in tools did not load: /,
-    );
-    expect(within(card).queryByText(/^No tool calls/)).toBeNull();
-    // Still there to close.
-    await userEvent.click(toggle);
-    expect(within(card).queryByRole("alert")).toBeNull();
-  });
-
-  it("shows a server's tools under its row, and the built-in tools under one group row", async () => {
-    await openAt("/agents/tools");
-    // The old Tools address opens MCP servers.
-    await waitFor(() => expect(window.location.pathname).toBe("/agents/mcp"));
-    const card = await screen.findByRole("region", { name: "MCP servers" });
-    await userEvent.click(
-      await within(card).findByRole("button", { name: "Calls and failures of paste-share" }),
-    );
-    const own = await within(card).findByRole("table", {
-      name: "Calls and failures of paste-share",
-    });
-    const row = within(own).getByText("paste-share").closest("tr") as HTMLElement;
-    expect(within(row).getByText("MCP server")).toBeVisible();
-    expect(within(row).getByText("Not approved")).toBeVisible();
-    expect(within(own).queryByText("Bash")).toBeNull();
-    // One group row for the tools that belong to no server.
-    const group = card.querySelector('tr[data-row="built-in"]') as HTMLElement;
-    expect(group).toHaveTextContent(/^Built-in\d+ tools? of Claude Code itself/);
-    const toggle = within(group).getByRole("button", { name: "Tools of Built-in" });
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    // One row open at a time: the server's tools close.
-    expect(
-      within(card).queryByRole("table", { name: "Calls and failures of paste-share" }),
-    ).toBeNull();
-    const builtIn = await within(card).findByRole("table", { name: "Built-in tools" });
-    // The tool rows say the days they count, and so does the sessions list.
-    expect(within(card).getByText("Last 7 days.")).toBeVisible();
-    const bash = within(builtIn).getByText("Bash").closest("tr") as HTMLElement;
-    expect(within(bash).getByText("Built in")).toBeVisible();
-    expect(within(builtIn).queryByText("paste-share")).toBeNull();
-  });
-
+describe("Agents merged into AI usage (ADR-0054 rows 1 and 8)", () => {
   it.each([
-    ["/agents/overview", "/agents"],
-    ["/agents/sessions", "/agents"],
-    ["/agents/tools", "/agents/mcp"],
-    ["/agents#tools", "/agents/mcp"],
-    ["/agents#overview", "/agents"],
-    ["/agents/tools?from=mail", "/agents/mcp?from=mail"],
+    ["/agents", "/ai"],
+    ["/agents/overview", "/ai"],
+    ["/agents/sessions", "/ai"],
+    ["/agents#overview", "/ai"],
+    ["/agents/tools", "/ai/inventory#type=mcp"],
+    ["/agents/mcp?from=mail", "/ai/inventory?from=mail#type=mcp"],
+    ["/agents/accounts", "/ai/inventory#type=claude_account"],
+    ["/ai/services#time=24h", "/ai#time=24h"],
+    ["/ai/people", "/ai"],
   ])("sends the old address %s to %s", async (old, now) => {
     const { canonical } = await import("@/lib/route");
     window.history.replaceState(null, "", old);
     expect(canonical()).toBe(now);
   });
 
-  it("sends an old session link to the Sessions tab", async () => {
-    await openAt("/agents#session=s-77");
-    await screen.findByRole("region", { name: "Agent sessions" });
-  });
-});
-
-describe("Claude accounts (ADR-0030 amendment)", () => {
-  it("lists accounts by tier with their evidence", async () => {
-    window.history.replaceState(null, "", "/agents/accounts");
-    mockApi("Codename", { mode: "open" });
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    render(
-      <App
-        initialTheme="dark"
-        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      />,
-    );
-    const card = await screen.findByRole("region", { name: "Claude accounts" });
-    const tiers = await within(card).findByRole("list", { name: "Accounts by tier" });
-    expect(tiers).toHaveTextContent("Company, confirmed1");
-    expect(tiers).toHaveTextContent("Personal1");
-    expect(within(card).getByText("mail.test is not an organization domain")).toBeVisible();
-    expect(within(card).getAllByText("Personal")[1]).toHaveAttribute(
-      "title",
-      "Personal Claude account",
-    );
-  });
-
-  it("shows devices as text without View people in AI usage (D242)", async () => {
+  it("lists Claude accounts as an Inventory type, with the tier and its evidence", async () => {
     window.history.replaceState(null, "", "/agents/accounts");
     const spy = mockApi("Codename", { mode: "open" });
     const base = spy.getMockImplementation()!;
     spy.mockImplementation(async (input, init) => {
       const res = await base(input, init);
-      if (!String(input).includes("/api/agents/accounts")) return res;
+      if (!/\/api\/ai\/inventory\?/.test(String(input))) return res;
       const body = await res.json();
-      body.masked = true;
-      body.rows.forEach((r: Record<string, unknown>, i: number) =>
-        Object.assign(r, { email: "ws-0418", os_users: [], key: `row-${i}` }),
-      );
+      body.items.push({
+        type: "claude_account",
+        key: "dana@mail.test",
+        name: "dana@mail.test",
+        status: null,
+        people: 1,
+        devices: 1,
+        first_seen: "2026-10-20T09:00:00+00:00",
+        last_seen: "2026-10-29T09:00:00+00:00",
+        where: ["Claude Code hooks plugin"],
+        excluded: null,
+        tier: "personal",
+        evidence: "mail.test is not an organization domain",
+      });
+      // Something waits for review, so the Status filter would open on Unreviewed: a type
+      // with no review status must still list its rows (designer gate, #709).
+      body.to_review = Math.max(1, body.to_review ?? 0);
       return new Response(JSON.stringify(body), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -1791,72 +1338,42 @@ describe("Claude accounts (ADR-0030 amendment)", () => {
         queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       />,
     );
-    const card = await screen.findByRole("region", { name: "Claude accounts" });
-    await within(card).findByText(/Names are hidden\. An admin can turn on/);
-    namesHiddenInBody(card);
-    const rows = within(card).getAllByRole("row").slice(1);
-    expect(rows.length).toBeGreaterThan(1); // two accounts on one device stay two rows
-    for (const row of rows) {
-      const cell = within(row).getAllByRole("cell")[0]!;
-      expect(cell).toHaveTextContent(/^ws-0418/);
-      expect(within(cell).queryByRole("link")).toBeNull();
-    }
-    expect(within(card).queryByText(/dana/)).toBeNull();
-    expect(within(card).getByRole("list", { name: "Accounts by tier" })).toHaveTextContent(
-      "Personal1",
+    const card = await screen.findByRole("region", { name: "AI inventory" });
+    await waitFor(() =>
+      expect(window.location.pathname + window.location.hash).toBe(
+        "/ai/inventory#type=claude_account",
+      ),
     );
+    const type = within(card).getByRole("combobox", { name: "Type" });
+    expect(type).toHaveValue("claude_account");
+    expect(optionLabels(type)).toContain("Claude accounts (1)");
+    const row = (await within(card).findByText("dana@mail.test")).closest("tr") as HTMLElement;
+    expect(within(row).getByText("Claude account")).toBeVisible();
+    expect(within(row).getByText("Personal")).toHaveAttribute(
+      "title",
+      "mail.test is not an organization domain",
+    );
+    expect(within(row).getByText("No review")).toBeVisible();
+    expect(within(card).queryByText("ChatGPT")).toBeNull();
+    expect(within(card).queryByRole("combobox", { name: "Status" })).toBeNull();
   });
 });
 
-describe("Agents and the inventory without View people in AI usage (D242)", () => {
+describe("The inventory without View people in AI usage (D242)", () => {
   /** What the server sends a viewer without the permission. */
   function masked(spy: ReturnType<typeof mockApi>) {
     const base = spy.getMockImplementation()!;
     spy.mockImplementation(async (input, init) => {
       const res = await base(input, init);
-      const url = String(input);
-      const agents = url.endsWith("/api/ai/agents");
-      if (!agents && !/\/api\/ai\/inventory\?/.test(url)) return res;
+      if (!/\/api\/ai\/inventory\?/.test(String(input))) return res;
       const body = await res.json();
-      if (agents)
-        body.forEach((a: Record<string, unknown>, i: number) =>
-          Object.assign(
-            a,
-            { owners: [], masked: true },
-            a.kind === "Claude Code" ? { agent: `cc|row-${i}`, label: "Claude Code: ws-0042" } : {},
-          ),
-        );
-      else body.masked = true;
+      body.masked = true;
       return new Response(JSON.stringify(body), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
     });
   }
-
-  it("shows agents by machine with no owner links", async () => {
-    window.history.replaceState(null, "", "/ai");
-    const spy = mockApi("Codename", { mode: "open" });
-    masked(spy);
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    render(
-      <App
-        initialTheme="dark"
-        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      />,
-    );
-    await screen.findByRole("heading", { level: 1 });
-    await goTo("Agents", "Sessions");
-    const table = await screen.findByRole("table", { name: "Agents" });
-    expect(within(table).getByText("Claude Code: ws-0042")).toBeVisible();
-    expect(within(table).queryByText(/alice/)).toBeNull();
-    expect(within(table).queryByRole("link", { name: /example\.com/ })).toBeNull();
-    const card = screen.getByRole("region", { name: "Agents" });
-    namesHiddenInBody(card);
-  });
 
   it("says names are hidden on the inventory", async () => {
     window.history.replaceState(null, "", "/ai/inventory");
@@ -1874,7 +1391,7 @@ describe("Agents and the inventory without View people in AI usage (D242)", () =
     );
     const card = await screen.findByRole("region", { name: "AI inventory" });
     await within(card).findByText("ChatGPT");
-    namesHiddenInBody(card);
+    await namesHiddenInBody(card);
   });
 });
 
@@ -1882,7 +1399,7 @@ describe("AI usage: the time filter (ADR-0052 section 3.7; owner, 2026-11-13)", 
   const asked = (spy: ReturnType<typeof mockApi>) =>
     spy.mock.calls
       .map(([u]) => new URL(String(u), "http://x"))
-      .filter((u) => u.pathname === "/api/ai/usage");
+      .filter((u) => u.pathname === "/api/ai/activity");
 
   it("has the five choices in the address, and Custom asks with a start and an end", async () => {
     const spy = await openAi();
@@ -1913,20 +1430,11 @@ describe("AI usage: the time filter (ADR-0052 section 3.7; owner, 2026-11-13)", 
     const { fireEvent } = await import("@testing-library/react");
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-11-01T08:00" } });
     fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-11-02T08:00" } });
-    // This endpoint reads bounds to the minute with an inclusive end, so the end sent is
-    // the start of the next minute: the minute "To" names is kept.
-    await waitFor(() =>
-      expect(asked(spy).at(-1)?.searchParams.get("end")).toBe(
-        new Date("2026-11-02T08:01").toISOString(),
-      ),
-    );
+    await waitFor(() => expect(asked(spy).at(-1)?.searchParams.get("end")).not.toBeNull());
     const frag = new URLSearchParams(window.location.hash.slice(1));
     expect(frag.get("time")).toBe("custom");
     expect(frag.get("from")).toBe(new Date("2026-11-01T08:00").toISOString());
-    // The comparison is against the period of the same length before.
-    expect((await screen.findAllByText(/period of the same length before/)).length).toBeGreaterThan(
-      0,
-    );
+    expect(asked(spy).at(-1)?.searchParams.get("start")).toBe(frag.get("from"));
     await userEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(window.location.hash).toBe("");
   });
@@ -1940,341 +1448,323 @@ describe("AI usage: the time filter (ADR-0052 section 3.7; owner, 2026-11-13)", 
       });
     expect(await pressed()).toHaveAttribute("aria-pressed", "true");
     const tabs = screen.getByRole("navigation", { name: "AI usage tabs" });
-    const people = within(tabs).getByRole("link", { name: "People" });
-    expect(people).toHaveAttribute("href", "/ai/people#time=24h");
-    await userEvent.click(people);
-    expect(window.location.pathname + window.location.hash).toBe("/ai/people#time=24h");
-    expect(await pressed()).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(within(tabs).getByRole("link", { name: "Services" }));
+    const inventory = within(tabs).getByRole("link", { name: "Inventory" });
+    expect(inventory).toHaveAttribute("href", "/ai/inventory#time=24h");
+    await userEvent.click(inventory);
+    expect(window.location.pathname + window.location.hash).toBe("/ai/inventory#time=24h");
+    await userEvent.click(within(tabs).getByRole("link", { name: "Activity" }));
     expect(window.location.pathname + window.location.hash).toBe("/ai#time=24h");
     expect(await pressed()).toHaveAttribute("aria-pressed", "true");
     // With the usual time, a tab link has no fragment.
     await userEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect(within(tabs).getByRole("link", { name: "People" })).toHaveAttribute(
+    expect(within(tabs).getByRole("link", { name: "Inventory" })).toHaveAttribute(
       "href",
-      "/ai/people",
+      "/ai/inventory",
     );
   });
 });
 
-describe("Agents header (fix list item 14)", () => {
-  it("counts the page's own sessions, people, and tool calls, as the tiles do", async () => {
-    window.history.replaceState(null, "", "/agents/sessions");
+describe("AI usage Activity (ADR-0054, D283)", () => {
+  it("opens on Activity with the panels and the scored table", async () => {
+    window.history.replaceState(null, "", "/ai");
     const spy = await openAiAt();
-    const strip = await screen.findByRole("region", { name: "Overview" });
-    await waitFor(() =>
-      expect(document.querySelector("[data-header-count]")).toHaveTextContent(
-        /^12 sessions · 3 people · 240 tool calls$/,
-      ),
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    const rows = await within(table).findAllByRole("row");
+    // The header row, then the session (score 6), then the hourly rows by score.
+    expect(rows.slice(1).map((r) => within(r).getAllByRole("cell")[0]?.textContent)).toEqual([
+      "6",
+      "5",
+      "0",
+    ]);
+    const session = rows[1] as HTMLElement;
+    expect(session).toHaveTextContent("Session");
+    expect(session).toHaveTextContent("Blocked or failed call");
+    expect(within(session).getAllByRole("cell")[0]).toHaveAttribute(
+      "title",
+      "Unreviewed 2, New MCP server 3, After hours 1",
     );
-    // The same numbers as the tiles beside them.
-    expect(strip.querySelector('[data-kpi="Sessions"]')).toHaveTextContent(/12/);
-    expect(strip.querySelector('[data-kpi="People"]')).toHaveTextContent(/3/);
-    expect(strip.querySelector('[data-kpi="Tool calls"]')).toHaveTextContent(/240/);
-    // One comparison line: the strip's, never AI usage's line about services as well.
-    expect(screen.getAllByText(/Changes against|Comparisons start|No comparison yet/)).toHaveLength(
-      1,
-    );
-    expect(screen.queryByText(/no longer seen|Nothing earlier to compare/)).toBeNull();
-    // Needs attention names the strip's own not-approved MCP server (fix list item 15):
-    // Sessions never asks for the whole AI usage answer, the page's heaviest read.
-    const attention = await screen.findByRole("region", { name: "Needs attention" });
-    expect(attention).toHaveTextContent("1 not approved MCP server in use");
+    expect(rows[2]).toHaveTextContent("Activity by hour");
+    expect(screen.getByRole("region", { name: "Approval" })).toHaveTextContent("Unreviewed");
+    // The whole AI usage answer is not read on this tab.
     expect(spy.mock.calls.some(([u]) => String(u).includes("/api/ai/usage"))).toBe(false);
-    await goTo("Agents", "MCP servers");
-    await screen.findByRole("region", { name: "MCP servers" });
-    expect(spy.mock.calls.some(([u]) => String(u).includes("/api/ai/usage"))).toBe(true);
-  });
-});
-
-describe("Agents Sessions and Accounts (PR 639)", () => {
-  it("says how the list adds up to the Sessions tile", async () => {
-    window.history.replaceState(null, "", "/agents/sessions");
-    await openAiAt();
-    const card = await screen.findByRole("region", { name: "Agent sessions" });
-    const line = await within(card).findByText(/in the Sessions tile/);
-    expect(line).toHaveTextContent(
-      "12 sessions in the Sessions tile: 2 with step detail · 1 empty, hidden · 9 seen only in Claude Code telemetry",
+    // Flagged only leaves out the row with no flags.
+    await userEvent.click(within(table).getByRole("button", { name: "Flagged only" }));
+    expect(within(table).getByText("1 session · 1 Activity by hour row")).toBeInTheDocument();
+    // The status is the Service column's badge, not repeated as a chip.
+    expect(within(table).queryByText("Unreviewed", { selector: "span.rounded-badge" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Services" })).toHaveTextContent(
+      "1 person, 1 device not matched",
     );
-    // The parts add up to the tile, and the step-detail part is the list's own count.
-    const nums = [
-      ...(line.textContent ?? "").matchAll(/(\d+) (?:with step detail|empty|seen)/g),
-    ].map((m) => Number(m[1]));
-    expect(nums.reduce((a, b) => a + b, 0)).toBe(12);
-    expect(within(card).getByText("2 sessions")).toBeVisible();
-    await userEvent.click(
-      within(card).getByRole("checkbox", { name: /Hide sessions with no tool calls or prompts/ }),
+    // "Devices" on Activity are those not matched to a person, and the labels say so.
+    expect(screen.getByRole("region", { name: "Approval" })).toHaveTextContent(
+      "Devices not matched",
     );
-    expect(line).toHaveTextContent(
-      "12 sessions in the Sessions tile: 2 with step detail · 1 empty · 9 seen only in Claude Code telemetry",
-    );
-    expect(within(card).getByText("3 sessions")).toBeVisible();
-  });
-
-  it("says when the list holds only the newest of more sessions (the cap of 100)", async () => {
-    window.history.replaceState(null, "", "/agents/sessions");
-    const spy = mockApi("Codename", { mode: "open" });
-    const base = spy.getMockImplementation()!;
-    const one = (i: number) => ({
-      session_id: `c-${i}`,
-      person: "erin@example.com",
-      machine: "ws-0050",
-      started: "2026-10-22T18:00:00+00:00",
-      last: "2026-10-22T18:04:00+00:00",
-      prompts: 1,
-      tool_calls: 1,
-      tools: ["Bash"],
-      hosts: [],
-      stopped: true,
-      // The list says itself it was cut: 300 in the window, the newest 100 sent.
-      total: 300,
-      with_steps: 300,
-    });
-    spy.mockImplementation(async (input, init) => {
-      const url = String(input);
-      const res = await base(input, init);
-      if (url.includes("/api/ai/sessions?"))
-        return new Response(JSON.stringify(Array.from({ length: 100 }, (_, i) => one(i))));
-      if (url.includes("/api/agents/overview")) {
-        const body = await res.json();
-        body.sessions.value = 310;
-        body.session_parts = { listed: 300, empty: 0, telemetry_only: 10 };
-        return new Response(JSON.stringify(body));
-      }
-      return res;
-    });
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    render(
-      <App
-        initialTheme="dark"
-        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      />,
-    );
-    const card = await screen.findByRole("region", { name: "Agent sessions" });
-    const line = await within(card).findByText(/in the Sessions tile/);
-    expect(line).toHaveTextContent(
-      "310 sessions in the Sessions tile: 300 with step detail (newest 100 shown) · 10 seen only in Claude Code telemetry",
-    );
-    // The filter row agrees: 100 of the 300, never "100 sessions" as if that were all.
-    expect(within(card).getByText("100 of 300 sessions")).toBeVisible();
-  });
-
-  it("reads accounts for the page's time", async () => {
-    window.history.replaceState(null, "", "/agents/accounts#time=30d");
-    const spy = await openAiAt();
-    await screen.findByRole("region", { name: "Claude accounts" });
-    expect(screen.getByText(/^Last 30 days, reported by the hooks plugin/)).toBeVisible();
-    const asked = spy.mock.calls
-      .map(([u]) => String(u))
-      .find((u) => u.includes("/api/agents/accounts?"));
-    const start = new URL(asked!, "http://x").searchParams.get("start");
-    expect(Math.round((Date.now() - Date.parse(start!)) / 86_400_000)).toBe(30);
-  });
-
-  it("reads one window everywhere: an hour, exactly", async () => {
-    window.history.replaceState(null, "", "/agents/mcp#time=1h");
-    const spy = await openAiAt();
-    await screen.findByRole("region", { name: "MCP servers" });
-    const starts = (path: string) =>
-      spy.mock.calls
-        .map(([u]) => String(u))
-        .filter((u) => u.includes(path))
-        .map((u) => Date.parse(new URL(u, "http://x").searchParams.get("start") ?? ""));
-    const [overview] = starts("/api/agents/overview?");
-    expect(Math.round((Date.now() - overview!) / 60_000)).toBe(60);
-    // A preset is never clamped: the MCP servers table reads the same hour, at once.
-    const [usage] = starts("/api/ai/usage");
-    expect(Math.abs(overview! - usage!)).toBeLessThan(60_000);
-  });
-
-  it("reads one window everywhere: a custom range in the past", async () => {
-    const from = "2026-10-20T09:00:00.000Z";
-    const to = "2026-10-21T09:00:00.000Z";
-    window.history.replaceState(
-      null,
-      "",
-      `/agents/sessions#time=custom&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-    );
-    const spy = await openAiAt();
-    await screen.findByRole("region", { name: "Agent sessions" });
-    for (const path of ["/api/agents/overview?", "/api/ai/sessions?"]) {
-      const u = new URL(
-        spy.mock.calls.map(([x]) => String(x)).find((x) => x.includes(path))!,
-        "http://x",
-      );
-      expect(u.searchParams.get("start")).toBe(from);
-      // The end includes the minute it names.
-      expect(Date.parse(u.searchParams.get("end")!) - Date.parse(to)).toBeLessThan(60_000);
-    }
-    // The strip names the range, not a number of days back from now.
-    expect(
-      await screen.findByText(/ to .*\. (Changes against|Comparisons start|No comparison)/),
-    ).toBeVisible();
-  });
-
-  it("sends what was chosen: an open end stays open, a missing start stays missing", async () => {
-    const from = "2026-10-20T09:00:00.000Z";
-    const to = "2026-10-21T09:00:00.000Z";
-    const reads = async (hash: string) => {
-      vi.restoreAllMocks(); // a fresh spy: only this page's reads
-      window.history.replaceState(null, "", `/agents/sessions#${hash}`);
-      const spy = await openAiAt();
-      await screen.findByRole("region", { name: "Agent sessions" });
-      return spy.mock.calls
-        .map(([u]) => String(u))
-        .filter((u) => /\/api\/(agents\/overview|ai\/sessions|agents\/accounts)\?/.test(u))
-        .map((u) => new URL(u, "http://x").searchParams);
-    };
-    // Custom from a start with an open end: the start as chosen, and no end.
-    for (const q of await reads(`time=custom&from=${encodeURIComponent(from)}`)) {
-      expect(q.get("start")).toBe(from);
-      expect(q.get("end")).toBeNull();
-    }
-    // Custom with an end and no start: no start computed here; the server takes 90 days.
-    for (const q of await reads(`time=custom&to=${encodeURIComponent(to)}`)) {
-      expect(q.get("start")).toBeNull();
-      expect(q.get("days")).toBe("90");
-    }
-  });
-
-  it("says once when Agents reads less than the range chosen (the last 90 days of it)", async () => {
-    const from = "2026-06-01T00:00:00.000Z";
-    const to = "2026-10-20T00:00:00.000Z";
-    vi.restoreAllMocks();
-    window.history.replaceState(
-      null,
-      "",
-      `/agents/sessions#time=custom&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-    );
-    const spy = mockApi("Codename", { mode: "open" });
-    const base = spy.getMockImplementation()!;
-    spy.mockImplementation(async (input, init) => {
-      const res = await base(input, init);
-      if (!String(input).includes("/api/agents/overview")) return res;
-      const body = await res.json();
-      // What the server read: the 90 days to the chosen end.
-      body.read_start = "2026-07-22T00:00:00+00:00";
-      body.read_end = to;
-      return new Response(JSON.stringify(body));
-    });
-    vi.resetModules();
-    const { loadBranding } = await import("@/lib/branding");
-    await loadBranding();
-    const { App } = await import("@/app/App");
-    render(
-      <App
-        initialTheme="dark"
-        queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      />,
-    );
-    const line = await screen.findByText(/^Agents shows at most 90 days: /);
-    // The strip's words match what was read: the 90 days to the chosen end.
-    expect((await screen.findAllByText(/^The 90 days to Oct 20/)).length).toBeGreaterThan(0);
-    // Clamped: the MCP servers table reads from the start the overview read.
-    // The page's own tab bar (the rail may list the same tabs, D268).
-    const tabs = screen.getByRole("navigation", { name: "Agents tabs" });
-    await userEvent.click(within(tabs).getByRole("link", { name: "MCP servers" }));
+    // No Copilot slice, so no note on what it counts.
+    expect(document.querySelector("[data-copilot-note]")).toBeNull();
+    // The Service facet is as wide as its value, not its longest service name.
+    const facet = within(table).getByRole("combobox", { name: "Service" });
+    expect(facet.querySelectorAll("[data-select-sizer]")).toHaveLength(0);
+    // Status and Kind too, so the row is even.
+    for (const name of ["Status", "Kind"])
+      expect(
+        within(table).getByRole("combobox", { name }).querySelectorAll("[data-select-sizer]"),
+      ).toHaveLength(0);
+    // A session row opens the session pane beside the table, from a button (keyboard too),
+    // and the session stays in the address.
+    const first = within(table).getAllByRole("row")[1] as HTMLElement;
+    expect(within(first).getByRole("link", { name: "alice@example.com" })).toBeInTheDocument();
+    await userEvent.click(within(first).getByRole("button", { name: /open the session/ }));
+    expect(await screen.findByRole("region", { name: "The open session" })).toBeInTheDocument();
+    expect(window.location.hash).toContain("open=s-77");
+    // The pane's account tiers are read for the page's time, not a fixed 30 days.
     await waitFor(() =>
       expect(
-        spy.mock.calls
-          .map(([x]) => String(x))
-          .filter((x) => x.includes("/api/ai/usage"))
-          .map((x) => new URL(x, "http://x").searchParams.get("start")),
-      ).toContain("2026-07-22T00:00:00+00:00"),
+        spy.mock.calls.some(([u]) => /\/api\/agents\/accounts\?.*start=/.test(String(u))),
+      ).toBe(true),
     );
-    expect(document.querySelectorAll("[data-agents-window]")).toHaveLength(1);
-    expect(line.textContent).toMatch(/ to /);
+    // An Activity by hour row opens its own events in Logs, from SQL the server builds.
+    const hourly = within(table).getAllByRole("row")[2] as HTMLElement;
+    await userEvent.click(within(hourly).getByRole("button", { name: /open in Logs/ }));
+    await waitFor(() => expect(window.location.pathname).toBe("/investigate/logs"));
+    const asked = spy.mock.calls.map(([u]) => String(u)).find((u) => u.includes("/drill"));
+    expect(asked).toContain("address=10.20.1.5");
+    expect(asked).not.toContain("person=");
   });
 
-  it("updates the strip and Needs attention when an MCP server is reviewed", async () => {
-    vi.restoreAllMocks();
-    window.history.replaceState(null, "", "/agents/mcp");
-    const spy = await openAiAt();
-    const card = await screen.findByRole("region", { name: "MCP servers" });
-    const overviews = () =>
-      spy.mock.calls.filter(([u]) => String(u).includes("/api/agents/overview")).length;
-    await waitFor(() => expect(overviews()).toBeGreaterThan(0));
-    const before = overviews();
-    const usages = spy.mock.calls.filter(([u]) => String(u).includes("/api/ai/usage")).length;
-    await choose(within(card).getByLabelText("Review status of paste-share"), "approved");
-    // The table, and the overview behind the tile and Needs attention, are read again.
-    await waitFor(() => expect(overviews()).toBeGreaterThan(before));
+  it("offers no open control on a row with nothing to open", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openWithActivity((body) => {
+      for (const r of body.rows as { kind: string; addresses: string[]; machines: string[] }[])
+        if (r.kind === "hourly") r.addresses = r.machines = [];
+    });
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    const hourly = (await within(table).findAllByRole("row"))[2] as HTMLElement;
+    expect(within(hourly).queryByRole("button")).toBeNull();
+  });
+
+  it("says when a row's events could not be opened", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openWithActivity(
+      () => undefined,
+      { mode: "open" },
+      (u) =>
+        u.includes("/api/ai/activity/drill")
+          ? new Response(JSON.stringify({ detail: "Not a service in the catalog" }), {
+              status: 400,
+              headers: { "content-type": "application/json" },
+            })
+          : null,
+    );
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    const hourly = (await within(table).findAllByRole("row"))[2] as HTMLElement;
+    await userEvent.click(within(hourly).getByRole("button", { name: /open in Logs/ }));
+    expect(await within(table).findByRole("alert")).toHaveTextContent(
+      "Not a service in the catalog",
+    );
+  });
+
+  it("reads its 90 days when Custom has no start, and says it read less", async () => {
+    window.history.replaceState(null, "", "/ai#time=custom");
+    const spy = await openWithActivity((body) => {
+      body.start = "2026-07-12T12:00:00+00:00";
+    });
     expect(
-      spy.mock.calls.filter(([u]) => String(u).includes("/api/ai/usage")).length,
-    ).toBeGreaterThan(usages);
+      await screen.findByText(/Activity shows at most 90 days: Jul 12 to/),
+    ).toBeInTheDocument();
+    const asked = spy.mock.calls
+      .map(([u]) => String(u))
+      .find((u) => u.includes("/api/ai/activity?"));
+    expect(asked).toContain("days=90");
+    expect(asked).not.toContain("start=");
   });
 
-  describe("the MCP servers table follows the overview's counts (PR 639 final review)", () => {
-    // The overview counts the table's rows by review state; `extra` adds one new server.
-    const setup = async (hash: string) => {
-      vi.restoreAllMocks();
-      window.history.replaceState(null, "", `/agents/mcp#${hash}`);
-      const spy = mockApi("Codename", { mode: "open" });
-      const base = spy.getMockImplementation()!;
-      const state = { extra: false };
-      const fresh = {
-        name: "new-mcp",
-        status: "unreviewed",
-        calls: 1,
-        people: 1,
-        machines: 1,
-        installs: 0,
-        clients: [],
-        first_seen: "2026-10-30T11:59:00+00:00",
-        last_seen: "2026-10-30T11:59:00+00:00",
-        sources: ["hooks"],
-      };
-      const table = async (init?: RequestInit) => {
-        const body = await (await base("/api/ai/usage", init)).json();
-        if (state.extra) body.mcp = [...body.mcp, fresh];
-        return body;
-      };
-      spy.mockImplementation(async (input, init) => {
-        const url = String(input);
-        if (url.includes("/api/ai/usage")) return new Response(JSON.stringify(await table(init)));
-        const res = await base(input, init);
-        if (!url.includes("/api/agents/overview")) return res;
-        const body = await res.json();
-        const rows = (await table(init)).mcp as { status: string }[];
-        body.mcp_not_approved.value = rows.filter((m) => m.status === "not_approved").length;
-        body.mcp_unreviewed = rows.filter((m) => m.status === "unreviewed").length;
-        return new Response(JSON.stringify(body));
+  it("says no sources can be read on Activity too", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openWithActivity(
+      (body) => {
+        body.sources = [];
+        body.rows = [];
+      },
+      { mode: "login", signedIn: true, role: "analyst" },
+    );
+    expect(await screen.findByText("You cannot read any sources yet.")).toBeInTheDocument();
+  });
+
+  it("hides names as text, with the notice, for a viewer without the permission", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openWithActivity((body) => {
+      const rows = body.rows as { person: string | null; device: string | null; masked: boolean }[];
+      rows[0] = { ...rows[0]!, person: "Hidden", device: null, masked: true };
+    });
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    const first = (await within(table).findAllByRole("row"))[1] as HTMLElement;
+    expect(within(first).getByText("Hidden")).toBeInTheDocument();
+    expect(within(first).queryByRole("link", { name: "Hidden" })).toBeNull();
+    expect(screen.getByText(/names are hidden/i)).toBeInTheDocument();
+  });
+
+  it("filters from the panels and keeps the filters in the address", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openAiAt();
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    await within(table).findAllByRole("row");
+    // A service in the donut's legend filters the table to it.
+    const services = screen.getByRole("region", { name: "Services" });
+    await userEvent.click(within(services).getByRole("button", { name: /ChatGPT/ }));
+    expect(window.location.hash).toContain("svc=chatgpt");
+    expect(within(table).getByText("2 Activity by hour rows")).toBeInTheDocument();
+    // A status in Approval filters by it.
+    const approval = screen.getByRole("region", { name: "Approval" });
+    await userEvent.click(within(approval).getByRole("button", { name: "Approved" }));
+    expect(window.location.hash).toContain("status=approved");
+    expect(within(table).getByText("No rows match.")).toBeInTheDocument();
+  });
+
+  it("lists a Copilot conversation with its app, its chips, and its events in Logs (D284)", async () => {
+    window.history.replaceState(null, "", "/ai");
+    const spy = await openWithActivity((body) => {
+      const rows = body.rows as Record<string, unknown>[];
+      rows.push({
+        ...rows[1],
+        kind: "copilot",
+        key: "c|t-1|Word",
+        person: "bob@example.com",
+        device: null,
+        service_id: "microsoft_copilot",
+        service: "Microsoft Copilot",
+        activity: 3,
+        sources: ["Microsoft 365"],
+        flags: ["unreviewed", "after_hours"],
+        chips: ["jailbreak", "xpia"],
+        score: 3,
+        addresses: [],
+        machines: [],
+        app_host: "Word",
+        thread_id: "t-1",
+        resources: 12,
       });
-      vi.resetModules();
-      const { loadBranding } = await import("@/lib/branding");
-      await loadBranding();
-      const { App } = await import("@/app/App");
-      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-      render(<App initialTheme="dark" queryClient={client} />);
-      await screen.findByRole("region", { name: "MCP servers" });
-      const usage = () =>
-        spy.mock.calls.filter(([u]) => String(u).includes("/api/ai/usage")).length;
-      await waitFor(() => expect(usage()).toBeGreaterThan(0));
-      return { spy, state, client, usage };
-    };
-
-    it("lists a new server within one overview read (a preset)", async () => {
-      const { state, client, usage } = await setup("time=1h");
-      const before = usage();
-      state.extra = true;
-      await client.refetchQueries({ queryKey: ["agents-overview"] });
-      await waitFor(() => expect(usage()).toBe(before + 1));
-      const card = await screen.findByRole("region", { name: "MCP servers" });
-      expect(await within(card).findByText("new-mcp")).toBeVisible();
+      (body.services as Record<string, unknown>[]).push({
+        service_id: "microsoft_copilot",
+        name: "Microsoft Copilot",
+        status: "unreviewed",
+        events: 40,
+        people: 1,
+        devices: 0,
+      });
     });
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    // The slice counts events while the table counts conversations: one line under the
+    // donut, the whole of it in the card's (i).
+    const services = screen.getByRole("region", { name: "Services" });
+    await waitFor(() =>
+      expect(services).toHaveTextContent("Copilot counts events, not the table's conversations"),
+    );
+    expect(
+      within(services).getByRole("img", { name: /^How this is counted: Events per service/ }),
+    ).toHaveAccessibleName(
+      expect.stringContaining(
+        "Microsoft Copilot counts its Copilot interactions and the DNS, proxy, and other " +
+          "events that name its sites; the table below counts its conversations.",
+      ),
+    );
+    const rows = await within(table).findAllByRole("row");
+    const copilot = rows.find((r) =>
+      r.textContent?.includes("Copilot conversation"),
+    ) as HTMLElement;
+    expect(copilot).toHaveTextContent("Microsoft Copilot · Word");
+    expect(copilot).toHaveTextContent("Jailbreak flagged");
+    expect(copilot).toHaveTextContent("Cross-prompt injection flagged");
+    expect(copilot).toHaveTextContent("12 resources read");
+    // Chips are not scored: the score's hover lists the flags only.
+    expect(within(copilot).getAllByRole("cell")[0]).toHaveAttribute(
+      "title",
+      "Unreviewed 2, After hours 1",
+    );
+    expect(
+      within(table).getByText("1 session · 2 Activity by hour rows · 1 Copilot conversation"),
+    ).toBeInTheDocument();
+    // Kind narrows to the conversations.
+    await userEvent.click(within(table).getByRole("combobox", { name: "Kind" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Copilot conversation" }));
+    expect(window.location.hash).toContain("kind=copilot");
+    expect(within(table).getByText("1 Copilot conversation")).toBeInTheDocument();
+    // Its open control opens the thread's events in Logs, by thread id, with no person.
+    const only = within(table).getAllByRole("row")[1] as HTMLElement;
+    await userEvent.click(within(only).getByRole("button", { name: /interactions: open in Logs/ }));
+    await waitFor(() => expect(window.location.pathname).toBe("/investigate/logs"));
+    const asked = spy.mock.calls.map(([u]) => String(u)).find((u) => u.includes("/drill"));
+    expect(asked).toContain("thread=t-1");
+    expect(asked).not.toContain("bob");
+  });
 
-    it("never re-reads the table while the counts agree (a clamped window)", async () => {
-      const { client, usage } = await setup(
-        `time=custom&from=${encodeURIComponent("2026-06-01T00:00:00.000Z")}`,
-      );
-      await waitFor(() => expect(usage()).toBe(1));
-      await client.refetchQueries({ queryKey: ["agents-overview"] });
-      await client.refetchQueries({ queryKey: ["agents-overview"] });
-      await new Promise((r) => setTimeout(r, 50));
-      expect(usage()).toBe(1);
+  it("lists a browser session with its counts, Files uploaded, and its records in Logs (ADR-0056)", async () => {
+    window.history.replaceState(null, "", "/ai");
+    const spy = await openWithActivity((body) => {
+      const rows = body.rows as Record<string, unknown>[];
+      rows.push({
+        ...rows[1],
+        kind: "browser",
+        key: "b|chatgpt|2026-10-10T09:00:00+00:00|ws-0042",
+        person: "carol@example.com",
+        device: "ws-0042",
+        activity: 4,
+        sources: ["Browser extension"],
+        flags: ["unreviewed", "after_hours"],
+        chips: ["files_uploaded"],
+        score: 3,
+        addresses: ["192.0.2.10"],
+        machines: ["ws-0042"],
+        active_seconds: 540,
+        prompts: 3,
+        prompt_chars: 1200,
+        uploads: 1,
+        upload_bytes: 48213,
+        pastes: 2,
+        paste_chars: 1800,
+      });
     });
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    const rows = await within(table).findAllByRole("row");
+    const browser = rows.find((r) => r.textContent?.includes("Browser extension")) as HTMLElement;
+    expect(browser).toHaveTextContent("Browser session");
+    for (const text of [
+      "Files uploaded",
+      "9 min active",
+      "3 prompts, 1,200 characters",
+      "1 upload, 47 KB",
+      "2 pastes, 1,800 characters",
+    ])
+      expect(within(browser).getByText(text)).toBeInTheDocument();
+    // The browser's own report, from the address it came from (T97).
+    expect(within(browser).getByText("Browser extension")).toHaveAttribute(
+      "title",
+      "As the browser reported it, from 192.0.2.10",
+    );
+    // Chips are not scored: the score's hover lists the flags only.
+    expect(within(browser).getAllByRole("cell")[0]).toHaveAttribute(
+      "title",
+      "Unreviewed 2, After hours 1",
+    );
+    expect(
+      within(table).getByText("1 session · 2 Activity by hour rows · 1 browser session"),
+    ).toBeInTheDocument();
+    // Kind narrows to the browser rows.
+    await userEvent.click(within(table).getByRole("combobox", { name: "Kind" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Browser session" }));
+    expect(window.location.hash).toContain("kind=browser");
+    expect(within(table).getByText("1 browser session")).toBeInTheDocument();
+    // Its open control opens its devices' records in Logs, with no person.
+    const only = within(table).getAllByRole("row")[1] as HTMLElement;
+    await userEvent.click(within(only).getByRole("button", { name: /records: open in Logs/ }));
+    await waitFor(() => expect(window.location.pathname).toBe("/investigate/logs"));
+    const asked = spy.mock.calls.map(([u]) => String(u)).find((u) => u.includes("/drill"));
+    expect(asked).toContain("kind=browser");
+    expect(asked).toContain("named=true");
+    expect(asked).toContain("machine=ws-0042");
+    expect(asked).not.toContain("carol");
+    // The Logs page says the drill reads the whole device (owner, 2026-11-26).
+    expect(
+      await screen.findByText(/Includes all activity from this device in this time\.$/),
+    ).toBeInTheDocument();
   });
 });

@@ -80,6 +80,15 @@ class RiskResponse(BaseModel):
     hosts: list[RiskOut]
     targeted: list[TargetedOut] = []
     targeted_total: int = 0
+    # People, one per Identities key; `users` stops at 100. A lower bound when only the
+    # busiest 1,000 names were read (`users_total_at_least`), the exact count otherwise.
+    users_total: int = 0
+    users_total_at_least: bool = False
+    # Machine and service accounts (D292): not people, so not in `users` or its total;
+    # the page shows them under its Accounts filter. Ranked as the users, 100 at most.
+    accounts: list[RiskOut] = []
+    accounts_total: int = 0
+    accounts_total_at_least: bool = False
     matches_considered: int
     sources: list[str]
     # Without View people in AI usage, people carry no AI Watch flags or alerts (D242).
@@ -124,6 +133,13 @@ class TargetOut(BaseModel):
     events: int
 
 
+class SignInSliceOut(BaseModel):
+    key: str
+    label: str
+    count: int
+    search_sql: str
+
+
 class GeoBrief(BaseModel):
     country: str | None = None
     country_name: str | None = None
@@ -142,12 +158,15 @@ class SummaryOut(BaseModel):
     hosts: int
     addresses: int
     service_addresses: int = 0
+    succeeded_by_line: int = 0
     first_seen: str | None
     last_seen: str | None
     sources: list[str]
     activities: list[ActivityOut]
     targets: list[TargetOut]
     search_sql: str
+    # The page's Sign-ins by outcome filter (D158); never sent before the review of #723.
+    sign_in_slices: list[SignInSliceOut] = []
     geo: GeoBrief | None = None
 
 
@@ -224,7 +243,7 @@ async def risk(
     with phase("identities"):
         ident = await _identities(request, scope, user)
     named_ok = can_view_people(user)
-    ranked, considered, read, spl = await run_in_threadpool(
+    ranked, considered, read, spl, people = await run_in_threadpool(
         entity_risk, engine, meta, allowed, scope, ident, request.app.state.ai_usage, named_ok
     )
     with phase("enrichment"):
@@ -240,7 +259,7 @@ async def risk(
             about = await run_in_threadpool(entity_signals.ai_alert_people, meta, allowed, scope)
             named = any(
                 r.ai_flags or (r.alerts and about & {n.lower() for n in [r.value, *r.names]})
-                for r in ranked["user"]
+                for r in [*ranked["user"], *people.accounts]
             )
         if named:
             await run_in_threadpool(
@@ -265,6 +284,11 @@ async def risk(
         hosts=[RiskOut(**to_json(r)) for r in ranked["host"]],
         targeted=targeted_rows,
         targeted_total=spl.total,
+        users_total=people.total,
+        users_total_at_least=people.at_least,
+        accounts=[RiskOut(**to_json(r)) for r in people.accounts],
+        accounts_total=people.accounts_total,
+        accounts_total_at_least=people.accounts_at_least,
         matches_considered=considered,
         sources=read,
         ai_people_hidden=not named_ok,

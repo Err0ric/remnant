@@ -156,6 +156,22 @@ COLUMNS: Final[tuple[Column, ...]] = (
         "Id shared by one operation's records.",
         ocsf_path="metadata.correlation_uid",
     ),
+    # Microsoft 365 Copilot interactions (D284): the app Copilot ran in, the conversation,
+    # Microsoft's own jailbreak and cross-prompt injection marks, and how many resources it
+    # read. Metadata only: never the prompt or the answer.
+    Column("ai_app_host", _S, _G.OCSF, "App the AI assistant ran in (Word, Teams)."),
+    Column("ai_thread_id", _S, _G.OCSF, "Conversation thread of the AI interaction."),
+    Column("ai_jailbreak", _B, _G.OCSF, "True when the vendor marked a message a jailbreak."),
+    Column(
+        "ai_xpia",
+        _B,
+        _G.OCSF,
+        "True when the vendor marked a resource read as cross-prompt injection.",
+    ),
+    Column("ai_resource_count", _I, _G.OCSF, "Resources the AI assistant read."),
+    # Their ids only, for the AI detections (ADR-0055 rules 3 and 4): never a name.
+    Column("ai_label_ids", _S, _G.OCSF, "Sensitivity label ids of what the AI assistant read."),
+    Column("ai_plugin_ids", _S, _G.OCSF, "Plugin or agent ids the AI assistant used."),
     # Escape hatches
     Column(
         "unmapped", _J, _G.ESCAPE_HATCH, "Parsed fields with no OCSF target.", ocsf_path="unmapped"

@@ -55,4 +55,4 @@ The alert reads "0 is below 1" with the search name and a link back. A schedule 
 
 - Each run ends two minutes before its time (`schedules.lag_seconds`) so slightly late events still count.
 - **Health > Sources** shows each source's last received time and any gap too; this schedule is what tells you without looking.
-- Watching many sources at once from one schedule would need one alert per source; that is planned as a built-in check (see `docs/BACKLOG.md`).
+- Watching many sources at once from one schedule would need one alert per source; that is planned as a built-in check.

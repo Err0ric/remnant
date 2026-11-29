@@ -85,9 +85,9 @@ def test_preview_tables_sample_values_questions_and_earlier_sql() -> None:
 def test_short_names_are_not_hunted_in_text() -> None:
     r = Redactor(KEY)
     (_, text) = r.messages(
-        [data_message({"actor_user_name": "bo"}, ["a"]), ChatMessage("user", "bob bo boat")]
+        [data_message({"actor_user_name": "jd"}, ["a"]), ChatMessage("user", "jdoe jd jdx")]
     )
-    assert text.content == "bob bo boat"
+    assert text.content == "jdoe jd jdx"
 
 
 def test_the_reply_gets_real_values_back_and_unknown_tokens_stay() -> None:

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useContext, useState } from "react";
 import { api, type Cell, type GeoInfo, type IntelHit } from "@/lib/api";
 import { intelLine } from "@/lib/intel";
@@ -8,6 +9,8 @@ import { AddressHolders } from "./AddressHolders";
 import { AroundEvent } from "./AroundEvent";
 import { FieldButton } from "./FieldButton";
 import { CopyRaw } from "./CopyRaw";
+import { AdminChangeView } from "./AdminChangeView";
+import { ADMIN_TEMPLATES, useAdminChange } from "./adminChange";
 import { ENTITY_COLUMNS, type InvestigateSeed } from "@/lib/investigateSeed";
 import { EntityLink } from "@/components/EntityLink";
 import { kindForColumn, openEntity, type EntityKind } from "@/lib/entity";
@@ -111,6 +114,15 @@ export function EventDetail({ columns, row, selection, geo, intel }: EventDetail
   const when = typeof record.time === "string" ? record.time : null;
   const nobody = !record.actor_user_name;
   const [aroundOpen, setAroundOpen] = useState(false);
+  // An admin change shows in words above the fields, its raw event one click away
+  // (ADR-0053 row 5); other events keep the raw event open. Until the answer comes, the
+  // raw event waits, so it neither opens and then folds nor the other way round.
+  const asks = Boolean(eventId && when) && ADMIN_TEMPLATES.has(String(record.template_id ?? ""));
+  const change = useAdminChange(eventId, when, [], asks);
+  // Folded only when the view explains the change in full (a family the server words);
+  // otherwise the raw event stays open beside the short sentence (review of 686).
+  const folded = asks && Boolean(change.data?.family);
+  const [rawOpen, setRawOpen] = useState(false);
 
   return (
     <div className="border-b border-border bg-surface-expand py-3.5 pl-12 pr-3.5">
@@ -181,6 +193,7 @@ export function EventDetail({ columns, row, selection, geo, intel }: EventDetail
       ) : null}
       {aroundOpen && eventId && when ? <AroundEvent eventId={eventId} at={when} /> : null}
       {srcIp && nobody && eventId ? <AddressHolders ip={srcIp} at={when} /> : null}
+      {asks ? <AdminChangeView eventId={eventId} at={when} /> : null}
       <div className="flex flex-wrap gap-5">
         <dl className="m-0 grid min-w-0 flex-[1_1_420px] grid-cols-[150px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
           {fields.map((k) => (
@@ -234,15 +247,38 @@ export function EventDetail({ columns, row, selection, geo, intel }: EventDetail
             </div>
           ))}
         </dl>
-        {typeof raw === "string" ? (
+        {typeof raw === "string" && asks && change.isPending ? null : typeof raw === "string" ? (
           <div className="min-w-0 flex-[1_1_380px]">
             <div className="mb-1 flex items-center gap-2 text-sm text-text-secondary">
-              {sql !== null ? "Raw event" : "raw column of this result"}
-              <CopyRaw raw={raw} />
+              {folded ? (
+                <button
+                  type="button"
+                  aria-expanded={rawOpen}
+                  onClick={() => setRawOpen((o) => !o)}
+                  className="flex items-center gap-1 rounded px-1 text-text-secondary hover:bg-surface-head hover:text-text"
+                >
+                  {rawOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  Raw event
+                </button>
+              ) : sql !== null ? (
+                "Raw event"
+              ) : (
+                "raw column of this result"
+              )}
+              {folded ? (
+                // Copy beside its folded label, not across the empty panel (UI gate of 686).
+                <span className="flex">
+                  <CopyRaw raw={raw} />
+                </span>
+              ) : (
+                <CopyRaw raw={raw} />
+              )}
             </div>
-            <pre className="m-0 whitespace-pre-wrap break-all rounded border border-border bg-inset px-3 py-2.5 font-mono text-sm">
-              {raw}
-            </pre>
+            {folded && !rawOpen ? null : (
+              <pre className="m-0 whitespace-pre-wrap break-all rounded border border-border bg-inset px-3 py-2.5 font-mono text-sm">
+                {raw}
+              </pre>
+            )}
           </div>
         ) : sql !== null && full.isError ? (
           <p className="min-w-0 flex-[1_1_380px] text-sm text-text-secondary">

@@ -30,6 +30,82 @@ export const FULL_EVENT = {
   ],
 };
 
+/** An Exchange admin change (ADR-0053): the full event, and its view from the server. */
+export const ADMIN_ID = "01a1e3b0-5c2d-7a10-8f00-0123456789ab";
+export const ADMIN_RAW =
+  '{"Operation":"Set-TransportRule","ObjectId":"Block spoofed mail","Parameters":[{"Name":"ExceptIfFrom","Value":"ceo@example.com"}]}';
+export const ADMIN_EVENT = {
+  columns: ["event_id", "source_id", "time", "template_id", "actor_user_name", "message", "raw"],
+  rows: [
+    [
+      ADMIN_ID,
+      "m365_mgmt",
+      "2026-11-18T09:30:00+00:00",
+      "m365_management_activity",
+      "admin@example.com",
+      "Set-TransportRule",
+      ADMIN_RAW,
+    ],
+  ],
+};
+const seg = (text: string, value = false, time = false) => ({ text, value, time });
+export const ADMIN_VIEW = {
+  event_id: ADMIN_ID,
+  kind: "mail_flow",
+  family: "transport_rule",
+  cmdlet: "Set-TransportRule",
+  actor: "admin@example.com",
+  at: "2026-11-18T09:30:00+00:00",
+  object: "Block spoofed mail",
+  sentence: [
+    seg("admin@example.com", true),
+    seg(" changed the transport rule "),
+    seg("Block spoofed mail", true),
+    seg(" at "),
+    seg("2026-11-18T09:30:00+00:00", false, true),
+    seg("."),
+  ],
+  purpose: [
+    seg("Quarantines mail from outside the organization claiming to be from "),
+    seg("example.com", true),
+  ],
+  changes: [
+    {
+      change: "added",
+      setting: "Except when the From address is",
+      name: "ExceptIfFrom",
+      old: null,
+      new: "ceo@example.com",
+    },
+    { change: "changed", setting: "Priority", name: "Priority", old: "0", new: "2" },
+    { change: "set", setting: "Mode", name: "Mode", old: null, new: "Enforce" },
+    { change: "cleared", setting: "Comments", name: "Comments", old: "temporary", new: "" },
+  ],
+  history: {
+    complete: true,
+    read: 2,
+    cut: false,
+    first: "2026-09-01T08:00:00+00:00",
+    since: "2025-10-14T09:30:00+00:00",
+    note: [
+      seg("Compared with every change since this rule was created, on "),
+      seg("2026-09-01T08:00:00+00:00", false, true),
+      seg("."),
+    ],
+  },
+  settings: [],
+  warnings: [
+    {
+      code: "from_exception",
+      text: "Lets mail through by its From address",
+      reason:
+        "The From address can be faked, so a spoofed message can use it to get past this rule",
+      attack: ["T1656", "T1566"],
+    },
+  ],
+  parameters: [{ name: "ExceptIfFrom", value: "ceo@example.com" }],
+};
+
 const RESULTS = {
   columns: [
     "time",
@@ -101,6 +177,8 @@ export interface MockAuth {
   /** The Inventory's items, when a test sets them: the Inventory, its count, and the
    * review calls then all read and change this one list, as the server does. */
   inventory?: { type: string; key: string; status: string | null; excluded: unknown }[];
+  /** Organization email domains are set (the Inventory's note); set when left out. */
+  domainsSet?: boolean;
   /** The signed-in user's id; "u1" when left out. */
   userId?: string;
   /** The viewer's pins (D259); none when left out. */
@@ -179,7 +257,7 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
     },
     {
       user_id: "u2",
-      username: "kelly",
+      username: "judy",
       role: "analyst",
       disabled: false,
       pending: false,
@@ -246,12 +324,12 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
     source_ids: enabled ? ["win_dc"] : [],
   });
   const rules = [
-    rule("r1", "Failed logon burst", "Jane Doe", true),
+    rule("r1", "Failed logon burst", "Jordan Doe", true),
     rule("r2", "Disabled example", "", false),
   ];
   const recommendedRules = [
     {
-      ...rule("r3", "Service installed", "Jane Doe", false),
+      ...rule("r3", "Service installed", "Jordan Doe", false),
       level: "medium",
       tags: ["attack.persistence", "attack.t1543.003"],
       attack_tags: ["attack.persistence", "attack.t1543.003"],
@@ -1002,8 +1080,8 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         domains: [],
         aliases: [
           {
-            alias: "jsmith",
-            person: "john.smith@example.com",
+            alias: "jdoe",
+            person: "jordan.doe@example.com",
             created_by: "u1",
             created_at: "2026-10-15T06:00:00Z",
           },
@@ -1134,58 +1212,6 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         sources: ["linux_sshd"],
       });
     }
-    if (url.includes("/api/ai/sessions?") && method === "GET")
-      return json([
-        {
-          session_id: "s-77",
-          person: "dana@example.com",
-          machine: "ws-0042",
-          started: "2026-10-22T18:00:00+00:00",
-          last: "2026-10-22T18:04:00+00:00",
-          prompts: 1,
-          tool_calls: 2,
-          tools: ["Read", "github"],
-          hosts: ["docs.example.com"],
-          stopped: true,
-          state: "ended",
-          top_tools: ["Read", "github"],
-          files: 1,
-          unanswered: 2,
-          new_mcp: ["github"],
-          account: "dana@example.com",
-        },
-        {
-          session_id: "s-79",
-          person: "alice@example.com",
-          machine: "ws-0311",
-          started: "2026-10-22T07:00:00+00:00",
-          last: "2026-10-22T08:05:00+00:00",
-          prompts: 3,
-          tool_calls: 9,
-          tools: ["Bash", "Edit", "Read"],
-          hosts: [],
-          stopped: true,
-          state: "ended",
-          top_tools: ["Bash", "Edit", "Read"],
-          files: 4,
-          unanswered: 0,
-          new_mcp: [],
-          account: null,
-        },
-        {
-          session_id: "s-78",
-          person: "erin@example.com",
-          machine: "ws-0418",
-          started: "2026-10-22T09:00:00+00:00",
-          last: "2026-10-22T09:00:00+00:00",
-          prompts: 0,
-          tool_calls: 0,
-          tools: [],
-          hosts: [],
-          stopped: false,
-          state: "idle",
-        },
-      ]);
     // s-79 too: a test opens it, and its tiles need a whole summary (no TypeError in the log).
     if (/\/api\/ai\/sessions\/s-7[79]\/summary/.test(url) && method === "GET")
       return json({
@@ -1312,27 +1338,6 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         status: 200,
         headers: { "Content-Type": "application/zip", "X-Script-Sha256": "ab".repeat(32) },
       });
-    if (url.endsWith("/api/ai/agents") && method === "GET")
-      return json([
-        {
-          kind: "Claude Code",
-          agent: "cc|ws-0042|alice@example.com",
-          label: "Claude Code, alice@example.com: ws-0042, ws-0043",
-          owners: ["alice@example.com"],
-          machine: "ws-0042",
-          machines: [
-            { name: "ws-0042", last_seen: "2026-10-10T11:30:00+00:00", events_24h: 40 },
-            { name: "ws-0043", last_seen: "2026-10-08T09:00:00+00:00", events_24h: 2 },
-          ],
-          first_seen: "2026-09-20T10:00:00+00:00",
-          last_seen: "2026-10-10T11:30:00+00:00",
-          events_24h: 42,
-          state: "changed",
-          new_items: [{ kind: "MCP server", name: "paste-share" }],
-          usual_peak: null,
-          recent_peak: null,
-        },
-      ]);
     if (url.endsWith("/api/health-checks/speed") && method === "GET")
       return json([
         {
@@ -1869,6 +1874,11 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         ].filter((r) => !namesHidden || (r.kind !== "session" && r.source !== "alerts")),
       });
     }
+    if (url.includes("/admin-change?at=")) {
+      return url.includes(`/events/${ADMIN_ID}/`)
+        ? json(ADMIN_VIEW)
+        : json({ detail: "That event is not an admin change", code: "not_found" }, 404);
+    }
     if (url.includes("/around?at=")) {
       const cols = [
         "time",
@@ -1973,6 +1983,7 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         items: state.inventory,
         to_review: inventoryToReview(state.inventory),
         not_approved: inventoryCount(state.inventory, "not_approved"),
+        domains_set: state.domainsSet ?? true,
       });
     }
     if (url.includes("/api/ai/inventory")) {
@@ -1981,6 +1992,7 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         last_seen: "2026-10-30T10:00:00+00:00",
       };
       return json({
+        domains_set: state.domainsSet ?? true,
         days: 30,
         sources_in_scope: ["proxy"],
         to_review: 0,
@@ -2022,61 +2034,6 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         ],
       });
     }
-    if (url.includes("/api/agents/overview")) {
-      const kpi = (n: number, b: number | null, d: string) => ({
-        value: n,
-        before: b,
-        extra: null,
-        drill: d,
-        drill_before: null,
-        extra_drill: null,
-      });
-      return json({
-        days: 7,
-        start: "2026-10-23T12:00:00+00:00",
-        end: "2026-10-30T12:00:00+00:00",
-        before: "2026-10-16T12:00:00+00:00",
-        has_source: true,
-        history: { compared: true, since: null },
-        sessions: kpi(12, 9, "SELECT 1 FROM events WHERE time >= {from} AND time < {to}"),
-        people: kpi(3, 3, "SELECT 2 FROM events WHERE time >= {from} AND time < {to}"),
-        calls: kpi(240, 180, "SELECT 3 FROM events WHERE time >= {from} AND time < {to}"),
-        failed: kpi(7, 2, "SELECT 4 FROM events WHERE time >= {from} AND time < {to}"),
-        mcp_not_approved: kpi(1, null, "SELECT 5 FROM events WHERE time >= {from} AND time < {to}"),
-        late_devices: kpi(0, null, "SELECT 6 FROM events WHERE time >= {from} AND time < {to}"),
-        // The Sessions tile in parts: s-77 and s-79 listed, s-78 empty, 9 telemetry only.
-        session_parts: { listed: 2, empty: 1, telemetry_only: 9 },
-        read_start: "2026-10-23T12:00:00+00:00",
-        read_end: "2026-10-30T12:00:00+00:00",
-        missing_devices: ["ws-0420"],
-        tools: [
-          {
-            tool: "Bash",
-            mcp: false,
-            status: "built_in",
-            people: 3,
-            devices: 3,
-            calls: 120,
-            failed: 5,
-            first_seen: "2026-10-23T13:00:00+00:00",
-            last_seen: "2026-10-30T11:00:00+00:00",
-            drill: "SELECT 7 FROM events WHERE time >= {from} AND time < {to}",
-          },
-          {
-            tool: "paste-share",
-            mcp: true,
-            status: "not_approved",
-            people: 1,
-            devices: 1,
-            calls: 4,
-            failed: 0,
-            first_seen: "2026-10-28T09:00:00+00:00",
-            last_seen: "2026-10-29T09:00:00+00:00",
-            drill: "SELECT 8 FROM events WHERE time >= {from} AND time < {to}",
-          },
-        ],
-      });
-    }
     if (url.includes("/api/agents/accounts")) {
       return json({
         days: 30,
@@ -2091,7 +2048,7 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         },
         rows: [
           {
-            email: "dana.k@example.com",
+            email: "dana@example.com",
             tier: "company_confirmed",
             account_from: "claude_json",
             devices: ["ws-0418"],
@@ -2163,6 +2120,7 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         risky: k(2, 0),
         consents: k(3, 2, 1),
         admin_changes: k(1, 0),
+        mail_security: k(1, 0),
         counts: [
           { key: "mail_rules", label: "Mail rules", kpi: k(2) },
           { key: "copilot", label: "Copilot interactions", kpi: k(31) },
@@ -2251,7 +2209,7 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
             before: [0, 1, 1, 2, 1, 2, 1],
           },
           top_failing: [
-            { label: "dana.k@example.com", count: 5, kind: "user", detail: "", last: null },
+            { label: "dana@example.com", count: 5, kind: "user", detail: "", last: null },
           ],
           history: { compared: true, since: null },
         },
@@ -2411,8 +2369,8 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         },
         {
           kind: "user",
-          value: "dana.k@example.com",
-          label: "dana.k@example.com",
+          value: "dana@example.com",
+          label: "dana@example.com",
           events: 9,
           last_seen: null,
         },
@@ -2549,134 +2507,94 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         sources: ["linux_sshd"],
       });
     }
-    if (url.includes("/api/ai/usage")) {
-      const svc = (id: string, name: string, status: string) => ({
-        id,
-        name,
-        vendor: id === "claude" ? "Anthropic" : "Vendor",
-        kind: "chat",
-        domains: [`${id}.example`],
-        status,
-        custom: false,
-        note: "",
+    if (url.includes("/api/ai/activity/drill"))
+      return json({
+        sql: "SELECT 1 -- {from} {to}",
+        start: "2026-10-10T08:00:00+00:00",
+        end: "2026-10-10T09:05:01+00:00",
+      });
+    if (url.includes("/api/ai/activity")) {
+      const row = (o: Record<string, unknown>) => ({
+        kind: "hourly",
+        person: null,
+        device: "10.20.1.5",
+        service_id: "chatgpt",
+        service: "ChatGPT",
+        status: "unreviewed",
+        activity: 4,
+        first: "2026-10-10T08:00:00+00:00",
+        last: "2026-10-10T09:05:00+00:00",
+        sources: ["dns"],
+        flags: ["unreviewed", "first_seen", "after_hours"],
+        chips: [],
+        score: 5,
+        session_id: null,
+        addresses: ["10.20.1.5"],
+        machines: ["10.20.1.5"],
+        masked: false,
+        ...o,
       });
       return json({
+        start: "2026-10-09T12:00:00+00:00",
+        end: "2026-10-10T12:00:00+00:00",
+        days: [
+          { day: "2026-10-09", events: 0, people: 0, flagged: 0, before: 2 },
+          { day: "2026-10-10", events: 5, people: 1, flagged: 2, before: 1 },
+        ],
         services: [
           {
-            service: svc("chatgpt", "ChatGPT", "not_approved"),
-            events: 120,
-            people: 3,
-            machines: 4,
-            first_seen: "2026-10-09T10:00:00+00:00",
-            last_seen: "2026-10-10T11:00:00+00:00",
-            top_people: ["alice", "bob"],
-            top_machines: [],
-          },
-          {
-            service: svc("claude", "Claude", "approved"),
-            events: 40,
-            people: 2,
-            machines: 2,
-            first_seen: null,
-            last_seen: "2026-10-10T11:30:00+00:00",
-            top_people: [],
-            top_machines: ["10.20.1.5"],
-          },
-        ],
-        non_usage: [
-          {
-            service: {
-              ...svc("openai_ad_tags", "OpenAI ad and measurement tags", "unreviewed"),
-              kind: "non_usage",
-              domains: ["bzr.openai.com", "bzrcdn.openai.com"],
-            },
-            events: 900,
-            people: 0,
-            machines: 30,
-            first_seen: null,
-            last_seen: "2026-10-10T11:45:00+00:00",
-            top_people: [],
-            top_machines: [],
-          },
-        ],
-        mcp: [
-          {
-            name: "paste-share",
+            service_id: "chatgpt",
+            name: "ChatGPT",
             status: "unreviewed",
-            calls: 7,
+            events: 5,
             people: 1,
-            machines: 1,
-            installs: 1,
-            clients: ["cursor"],
-            first_seen: null,
-            last_seen: "2026-10-10T11:00:00+00:00",
-            sources: ["inventory", "telemetry"],
+            devices: 1,
           },
         ],
-        people: [
-          {
+        approval: {
+          approved: { services: 0, people: 0, devices: 0 },
+          unreviewed: { services: 1, people: 1, devices: 1 },
+          not_approved: { services: 0, people: 0, devices: 0 },
+        },
+        rows: [
+          row({
+            kind: "session",
+            key: "s|s-77",
             person: "alice@example.com",
-            key: "alice@example.com",
-            cost_usd: 12.5,
-            tokens: 400000,
-            cost_reported: true,
-            sessions: 9,
-            tool_calls: 120,
-            errors: 2,
-            sensitive: 1,
-            models: ["claude-opus-5-5"],
-            seen_through: "both",
-            via: ["telemetry"],
-          },
-          {
-            person: "erin@example.com",
-            key: "erin@example.com",
-            cost_usd: 0,
-            tokens: 0,
-            sessions: 1,
-            tool_calls: 0,
-            errors: 0,
-            sensitive: 0,
-            models: [],
-            seen_through: "plugin",
-            via: ["hooks"],
-          },
-          {
-            person: "dana@example.com",
-            key: "dana@example.com",
-            cost_usd: 0,
-            tokens: 0,
-            sessions: 0,
-            tool_calls: 0,
-            errors: 0,
-            sensitive: 0,
-            models: [],
-            seen_through: "network",
-            via: [],
-            network: {
-              who: "dlee",
-              services: ["Claude"],
-              lookups: 40,
-              devices: 2,
-              last_seen: "2026-10-10T09:00:00+00:00",
-            },
-            maybe: "dana.lee@example.com",
-          },
+            device: "ws-0042",
+            service_id: "anthropic_api",
+            service: "Anthropic API (Claude Code, apps)",
+            activity: 12,
+            sources: ["hooks"],
+            flags: ["unreviewed", "new_mcp", "after_hours"],
+            chips: ["blocked"],
+            score: 6,
+            session_id: "s-77",
+          }),
+          row({ key: "h|chatgpt|1" }),
+          row({ key: "h|chatgpt|2", flags: [], score: 0, activity: 1 }),
         ],
-        claude_seen: { both: 1, plugin: 1, network: 1 },
-        sources_in_scope: ["dns", "claude"],
-        compared_from: "2026-09-26T12:00:00+00:00",
-        new_services: ["chatgpt"],
-        new_mcp: [],
-        gone: [
-          {
-            kind: "service",
-            id: "copilot",
-            name: "Copilot",
-            status: "approved",
-            last_seen: "2026-10-01T09:00:00+00:00",
-          },
-        ],
+        cut: false,
+        hours: "Mon, Tue, Wed, Thu, Fri, 08:00 to 18:00 (UTC)",
+        labels: {
+          not_approved: "Not approved",
+          unreviewed: "Unreviewed",
+          new_mcp: "New MCP server",
+          first_seen: "First seen",
+          volume_outlier: "Volume outlier",
+          after_hours: "After hours",
+        },
+        points: {
+          not_approved: 4,
+          unreviewed: 2,
+          new_mcp: 3,
+          first_seen: 2,
+          volume_outlier: 2,
+          after_hours: 1,
+        },
+        sources: ["dns", "hooks"],
+        panels_cut: false,
+        sensitive: 1,
       });
     }
     if (/\/api\/ai\/services\/[^/]+\/status$/.test(url) && method === "PUT") {
@@ -2712,6 +2630,25 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         target_ids: [],
         updated_at: null,
         updated_by: null,
+        work_days: [0, 1, 2, 3, 4],
+        work_start: "08:00",
+        work_end: "18:00",
+        timezone: "UTC",
+        detections: {
+          mcp_failures: true,
+          failures: 3,
+          minutes: 5,
+          session_tokens: true,
+          tokens: 2000000,
+          paste_site: true,
+          paste_domains: ["paste.example"],
+          copilot_jailbreak: true,
+          copilot_xpia: true,
+          copilot_label: true,
+          labels: [],
+          copilot_connector: true,
+          connectors: ["BingWebSearch"],
+        },
       });
     if (url.endsWith("/api/ai/watch") && method === "PUT")
       return json({ ...JSON.parse(String(init?.body ?? "{}")), updated_at: "x", updated_by: "u1" });
@@ -4063,6 +4000,7 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
             ],
           }),
         );
+      if (body.sql.includes(`WHERE event_id = '${ADMIN_ID}'`)) return json(result(ADMIN_EVENT));
       if (body.sql.includes("WHERE event_id =")) return json(result(FULL_EVENT));
       if (body.sql.startsWith('SELECT count("src_endpoint_ip")'))
         return json(result({ columns: ["src_endpoint_ip"], rows: [[0]] }));

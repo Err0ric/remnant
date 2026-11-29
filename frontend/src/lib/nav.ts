@@ -18,6 +18,8 @@ export interface NavSection {
   id: string;
   label: string;
   adminOnly?: boolean;
+  /** Words the command palette matches for this tab. */
+  aliases?: string[];
 }
 
 /** Sections this user can open (the page applies the same rule to its tabs). */
@@ -43,28 +45,7 @@ export interface AreaTab {
   /** Only for those who may run a search (an Auditor only when Auditor SQL is on, D220). */
   sqlOnly?: boolean;
   aliases?: string[];
-  /** A view of the page, opened from its Views menu: not a tab of the tab strip. */
-  view?: boolean;
 }
-
-/** The Views of Logs: Microsoft 365 has no area of its own (ADR-0052 section 3.3). */
-export const LOGS_VIEWS: { label: string; tab: string; aliases: string[] }[] = [
-  {
-    label: "Microsoft 365 sign-ins",
-    tab: "sign-ins",
-    aliases: ["m365", "office 365", "entra", "logins", "failed sign-ins"],
-  },
-  {
-    label: "Microsoft 365 mail",
-    tab: "mail",
-    aliases: ["exchange", "inbox rules", "forwarding", "dlp"],
-  },
-  {
-    label: "Microsoft 365 admin",
-    tab: "admin",
-    aliases: ["role grants", "conditional access", "consents", "app registrations", "sharepoint"],
-  },
-];
 
 export interface Area {
   id: string;
@@ -107,9 +88,6 @@ export const AREAS: Area[] = [
         sqlOnly: true,
         aliases: ["query library", "packs", "shipped queries"],
       },
-      // Views of Logs (ADR-0052 section 3.3): lists the server builds and runs on the
-      // caller's own sources, so they need no SQL access. Opened from the Views menu.
-      ...LOGS_VIEWS.map((v) => ({ ...v, page: "m365" as const, view: true })),
     ],
   },
   {
@@ -124,42 +102,74 @@ export const AREAS: Area[] = [
     tabs: [{ label: "People & devices", page: "investigate" }],
   },
   {
-    id: "ai",
-    label: "AI usage",
-    aliases: ["shadow ai", "claude usage", "dlp"],
+    // Its own page again, under Investigate (owner, 2026-11-18; amends ADR-0052 section
+    // 3.3). Server-built lists on the caller's own sources (rule 13): no SQL access needed.
+    id: "m365",
+    label: "Microsoft 365",
+    aliases: ["m365", "office 365", "identity"],
+    // The words of its old Logs views, on the tab each opens.
     tabs: [
-      { label: "Services", page: "ai", tab: "services" },
-      { label: "People", page: "ai", tab: "people", aliases: ["claude usage"] },
       {
-        label: "Inventory",
-        page: "ai",
-        tab: "inventory",
-        aliases: ["ai inventory", "export ai inventory"],
+        label: "Sign-ins",
+        page: "m365",
+        tab: "sign-ins",
+        aliases: ["entra", "logins", "failed sign-ins"],
+      },
+      {
+        label: "Mail",
+        page: "m365",
+        tab: "mail",
+        aliases: ["exchange", "inbox rules", "forwarding", "dlp"],
+      },
+      {
+        label: "Admin",
+        page: "m365",
+        tab: "admin",
+        aliases: [
+          "role grants",
+          "conditional access",
+          "consents",
+          "app registrations",
+          "sharepoint",
+        ],
       },
     ],
   },
   {
-    id: "agents",
-    label: "Agents",
-    aliases: ["ai agents", "claude code", "sessions", "mcp servers"],
+    id: "ai",
+    label: "AI usage",
+    aliases: ["shadow ai", "claude usage", "dlp"],
     tabs: [
+      // Agents' tabs merged in (ADR-0054): their words open where they live now.
       {
-        label: "Sessions",
-        page: "agents",
-        tab: "sessions",
-        aliases: ["agents overview", "failed tool calls"],
+        label: "Activity",
+        page: "ai",
+        tab: "activity",
+        aliases: [
+          "ai sessions",
+          "ai score",
+          "flagged ai use",
+          "sessions",
+          "agents",
+          "ai agents",
+          "claude code",
+          "failed tool calls",
+          "tools",
+          "tool calls",
+        ],
       },
       {
-        label: "MCP servers",
-        page: "agents",
-        tab: "mcp",
-        aliases: ["tools", "tool calls", "built-in tools"],
-      },
-      {
-        label: "Accounts",
-        page: "agents",
-        tab: "accounts",
-        aliases: ["claude accounts", "personal accounts", "account tiers"],
+        label: "Inventory",
+        page: "ai",
+        tab: "inventory",
+        aliases: [
+          "ai inventory",
+          "export ai inventory",
+          "mcp servers",
+          "claude accounts",
+          "personal accounts",
+          "account tiers",
+        ],
       },
     ],
   },
@@ -186,7 +196,7 @@ export const AREAS: Area[] = [
         tab: "sources",
         aliases: ["enrichment feeds", "enrichment health"],
       },
-      // Log collectors, apart from the AI agents of the Agents page (F48).
+      // Log collectors, apart from the AI agents of AI usage (F48).
       {
         label: "Collectors",
         page: "health",
@@ -212,8 +222,8 @@ export interface RailGroup {
 
 export const RAIL_GROUPS: RailGroup[] = [
   { id: "monitor", label: "Monitor", areas: ["dashboard", "alerts"] },
-  { id: "investigate", label: "Investigate", areas: ["logs", "ask", "people"] },
-  { id: "ai", label: "AI", areas: ["ai", "agents"] },
+  { id: "investigate", label: "Investigate", areas: ["logs", "ask", "people", "m365"] },
+  { id: "ai", label: "AI", areas: ["ai"] },
   { id: "pinned", label: "", areas: ["health"], pinned: true },
 ];
 
@@ -225,8 +235,8 @@ export const RAIL_DESCRIPTIONS: Record<string, string> = {
   logs: "Search every event",
   ask: "Ask about your logs in plain words",
   people: "Who and what is active, ranked by risk",
+  m365: "Sign-ins, mail, and admin changes",
   ai: "Which AI services people use",
-  agents: "AI agent sessions, MCP servers, and accounts",
   health: "Whether every source and collector is sending",
   settings: "Sources and app settings",
 };
@@ -239,8 +249,7 @@ export function visibleTabs(
   canRunSql = true,
 ): AreaTab[] {
   return area.tabs.filter(
-    (t) =>
-      !t.view && (isAdmin || !t.adminOnly) && (canAsk || !t.askOnly) && (canRunSql || !t.sqlOnly),
+    (t) => (isAdmin || !t.adminOnly) && (canAsk || !t.askOnly) && (canRunSql || !t.sqlOnly),
   );
 }
 
@@ -270,7 +279,12 @@ function areaItems(): NavItem[] {
             aliases: a.aliases,
             sections: a.tabs
               .filter((t) => t.page === a.tabs[0]?.page && t.tab)
-              .map((t) => ({ id: t.tab as string, label: t.label, adminOnly: t.adminOnly })),
+              .map((t) => ({
+                id: t.tab as string,
+                label: t.label,
+                adminOnly: t.adminOnly,
+                aliases: t.aliases,
+              })),
           },
           ...a.tabs
             .filter((t) => t.page !== a.tabs[0]?.page && !t.askOnly)
@@ -393,6 +407,14 @@ export const SETTINGS_GROUPS: NavGroup[] = [
         page: "plugins",
         adminOnly: true,
         aliases: ["hooks plugin", "plugin download", "deployment tokens", "ingest tokens"],
+      },
+      {
+        id: "browserext",
+        label: "Browser extension",
+        ready: true,
+        page: "browserext",
+        adminOnly: true,
+        aliases: ["device tokens", "chrome", "edge", "group policy", "intune"],
       },
       {
         id: "mcp",

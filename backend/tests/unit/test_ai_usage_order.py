@@ -9,8 +9,10 @@ import pytest
 
 from app.ai.catalog import Service
 from app.ai.inventory import APPS_SQL, Item, ordered
-from app.ai.usage import _DRILL_SELECT, PersonUse, Usage, merge_people, services_sql
+from app.ai.usage import _DRILL_SELECT, Usage, services_sql
 from app.engine.duckdb import QueryScope
+from app.search.identity import IdentityMap
+from app.search.params import PERSON, compile_sql
 
 
 def service(sid: str, name: str) -> Service:
@@ -43,12 +45,12 @@ class Engine:
 
     def run(self, sql: str, scope: QueryScope, *args: Any, **kwargs: Any) -> Result:
         events = {"svc_d": 9, "svc_a": 4, "svc_b": 4, "svc_c": 4}
-        return Result([[sid, events[sid], 1, 1, None, None, [], []] for sid in self.order])
+        return Result([[sid, events[sid], [], 1, None, None, []] for sid in self.order])
 
 
 def listed(order: list[str]) -> list[str]:
     usage = Usage(Engine(order), Catalog())  # type: ignore[arg-type]  # stubs
-    found, _ = usage.services(QueryScope(None, datetime(2026, 11, 1, tzinfo=UTC), None))
+    found, _ = usage.all_services(QueryScope(None, datetime(2026, 11, 1, tzinfo=UTC), None))
     return [u.service.name for u in found]
 
 
@@ -60,26 +62,6 @@ def test_services_with_equal_events_are_listed_by_name_whatever_order_rows_arriv
 
 def test_the_services_query_breaks_ties_before_its_limit() -> None:
     assert "ORDER BY 2 DESC, 1\nLIMIT 500" in services_sql([("svc_a", "a.example.com")])
-
-
-def test_merged_people_with_equal_numbers_are_listed_by_name() -> None:
-    class Ident:
-        def key(self, name: str) -> str:
-            return name
-
-        def org_email(self, name: str) -> bool:
-            return "@" in name
-
-        def display(self, key: str, email: bool) -> str:
-            return key
-
-    def use(name: str, sessions: int) -> PersonUse:
-        return PersonUse(name, 0.0, 0, sessions, 0, 0, 0, [])
-
-    rows = [use("carol@example.com", 3), use("bob@example.com", 3), use("alice@example.com", 2),
-            use("dave@example.com", 7)]  # fmt: skip
-    got = [p.person for p in merge_people(rows, Ident())]  # type: ignore[arg-type]  # a stub
-    assert got == ["dave@example.com", "bob@example.com", "carol@example.com", "alice@example.com"]
 
 
 def item(kind: str, name: str, last: str | None) -> Item:
@@ -97,12 +79,14 @@ def test_inventory_items_seen_at_one_time_are_ordered_by_type_then_name() -> Non
 
 
 def run(sql: str, table: str, columns: str, rows: list[tuple[Any, ...]]) -> list[Any]:
-    """`sql` over a table of `rows`, inserted in the order given."""
+    """`sql` over a table of `rows`, inserted in the order given; `{{person:...}}` with an
+    empty Identities map, so every name is its own person."""
     con = duckdb.connect()
     con.execute(f"CREATE TABLE {table} ({columns})")
     marks = ", ".join("?" for _ in columns.split(","))
     con.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
-    return [r[0] for r in con.execute(sql).fetchall()]
+    params = IdentityMap().sql_values() if PERSON.search(sql) else None
+    return [r[0] for r in con.execute(compile_sql(sql), params).fetchall()]
 
 
 @pytest.mark.parametrize("kind", ["services", "people", "devices"])
@@ -113,7 +97,7 @@ def test_ai_watch_drills_order_equal_events_by_their_first_column(kind: str) -> 
     names = [f"n{i:02d}" for i in range(40)]
     rows = [(n, (None if kind == "devices" else n), (n if kind == "devices" else None), 1, t, t)
             for n in reversed(names)]  # fmt: skip
-    got = run(sql, "r", "service_id VARCHAR, who VARCHAR, machine VARCHAR, n BIGINT,"
+    got = run(sql, "u", "service_id VARCHAR, who VARCHAR, machine VARCHAR, n BIGINT,"
               " first_t TIMESTAMPTZ, last_t TIMESTAMPTZ", rows)  # fmt: skip
     assert got == names
 

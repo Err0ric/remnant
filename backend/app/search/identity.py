@@ -20,19 +20,13 @@ from app.core import clock
 from app.core.errors import ParamInvalidError
 from app.core.schema import COLUMNS_BY_NAME
 from app.engine.duckdb import QueryEngine, QueryScope
+from app.engine.persons import NOT_PEOPLE, TRIMMED
 from app.meta.db import MetaDB
 
 DOMAIN_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 NAME_MAX = 256
 MAX_DOMAINS = 20
 MAX_ALIASES = 5000
-# Names that are roles, not people; never part of a same-machine suggestion.
-NOT_PEOPLE = frozenset(
-    {
-        "root", "admin", "administrator", "system", "guest", "nobody", "daemon", "local service",
-        "network service", "anonymous", "user", "test", "ubuntu", "oracle", "postgres", "www-data",
-    }
-)  # fmt: skip
 
 
 def _strip(name: str) -> str:
@@ -105,9 +99,28 @@ def key_sql(col: str) -> str:
 
 
 def is_person(key: str) -> bool:
+    """Whether a key (`IdentityMap.key`, or a name in lower case without its domain) is a
+    person's: not a role or built-in account, a machine account, or a service account,
+    with or without an `@domain` (`engine.persons`, D292)."""
+    local = key.partition("@")[0]
     return (
-        bool(key) and key not in NOT_PEOPLE and not key.endswith("$") and not key.startswith("svc")
+        bool(local)
+        and local not in NOT_PEOPLE
+        and not local.endswith("$")
+        and not local.startswith("svc")
     )
+
+
+def named_person(name: str) -> bool:
+    """Whether a name as logged is a person's: `is_person` on the name trimmed, in lower
+    case, without its `DOMAIN\\` prefix. The macro `person_name` is the same rule in SQL."""
+    return is_person(re.sub(r"^[^\\@]*\\", "", name.strip(TRIMMED).lower()))
+
+
+def persons_name(name: str, ident: IdentityMap) -> bool:
+    """Whether a logged name is a person's on a page that holds its Identities map: one by
+    the rule, or linked there to a person (an administrator who signs in as Administrator)."""
+    return named_person(name) or is_person(ident.key(name))
 
 
 @dataclass(slots=True)
@@ -214,6 +227,40 @@ class IdentityMap:
         s = _strip(name)
         _, at, domain = s.partition("@")
         return bool(at) and domain in self.domains
+
+
+def people(names: Iterable[object], ident: IdentityMap) -> set[str]:
+    """The people `names` are, one Identities key each (ADR-0018): "Alice" and "alice" are
+    always one person, "alice" and "alice@example.com" are when example.com is an
+    organization domain, and an alias joins the names it links. A blank name is no one.
+    Every page that counts people counts them with this, over the map `page_map` gives."""
+    return {k for n in names if n for k in (ident.key(str(n)),) if k}
+
+
+def by_person(names: Iterable[object], ident: IdentityMap) -> dict[str, list[str]]:
+    """Each person among `names` (their key, as `people` counts them) and the names they
+    were seen under, in order: a page that lists people shows one row per key."""
+    out: dict[str, list[str]] = {}
+    for n in sorted({str(n) for n in names if n}):
+        k = ident.key(n)
+        if k:
+            out.setdefault(k, []).append(n)
+    return out
+
+
+def shown(names: Iterable[str]) -> str:
+    """One name for a person seen under `names`: an email form when there is one, else the
+    first in order. A name the caller's rows show, so it opens the person's page."""
+    found = sorted(set(names))
+    mail = [n for n in found if "@" in n]
+    return (mail or found)[0]
+
+
+def page_map(m: IdentityMap, role: str | None, names: Iterable[object]) -> IdentityMap:
+    """The map a page that already holds the caller's rows counts and joins people with
+    (T70, D219, D223): the whole map for an administrator (by role, never by sources), for
+    anyone else only the links the names on those rows show (`seen_in`), with no scan."""
+    return m if role == "admin" else m.seen_in(str(n) for n in names if n)
 
 
 SCOPED_TTL_S = 60.0  # as the page cache

@@ -4,6 +4,7 @@ Migrations are an ordered list of SQL scripts, applied once each and recorded
 in `schema_migrations`. Additive only: never edit or reorder an applied script.
 """
 
+import fcntl
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
@@ -1358,6 +1359,43 @@ MIGRATIONS: tuple[Migration, ...] = (
     """
     ALTER TABLE install_settings ADD COLUMN ask_model_timeout_s INTEGER;
     """,
+    # 83: working hours for AI usage's After hours flag, set in Settings > AI watch (ADR-0054
+    # row 7, D283). NULL: Monday to Friday, 08:00 to 18:00.
+    """
+    ALTER TABLE ai_watch ADD COLUMN work_days TEXT;
+    ALTER TABLE ai_watch ADD COLUMN work_start TEXT;
+    ALTER TABLE ai_watch ADD COLUMN work_end TEXT;
+    """,
+    # 84: AI Watch's detections (ADR-0055, D287): each rule's switch and settings as JSON,
+    # and the check's cursor (NULL: every rule on with its defaults, and a first check);
+    # and the hosts a paste-site item matched, for its drill (NULL: none, other items).
+    """
+    ALTER TABLE ai_watch ADD COLUMN detections TEXT;
+    ALTER TABLE ai_watch ADD COLUMN detections_cursor TEXT;
+    ALTER TABLE alert_items ADD COLUMN hosts TEXT;
+    """,
+    # 85: an AI detection item's AI usage service, the UTC hour of its hit, and the Activity
+    # rows it is about as JSON (sessions or Copilot threads), for its chip (ADR-0055 row 4)
+    # and a Copilot rule's drill. NULL: other items, and detection items raised before.
+    """
+    ALTER TABLE alert_items ADD COLUMN service TEXT;
+    ALTER TABLE alert_items ADD COLUMN hit_hour TEXT;
+    ALTER TABLE alert_items ADD COLUMN row_keys TEXT;
+    CREATE INDEX alert_items_hit_hour ON alert_items (hit_hour) WHERE service IS NOT NULL;
+    """,
+    # 86: allow kind 'browser', the browser extension's receiver (ADR-0056, D286).
+    _rebuild_kinds(
+        ("file", "loki", "otlp", "m365", "anthropic", "syslog", "proxmox"),
+        ("file", "loki", "otlp", "m365", "anthropic", "syslog", "proxmox", "browser"),
+    ),
+    # 87: the browser extension's signing key, sealed with the install key (NULL until an
+    # admin first opens its settings), and the last build's input hash and its time stamp,
+    # the version's last two parts (ADR-0056 row 2).
+    """
+    ALTER TABLE install_settings ADD COLUMN browser_signing_key TEXT;
+    ALTER TABLE install_settings ADD COLUMN browser_build_hash TEXT;
+    ALTER TABLE install_settings ADD COLUMN browser_build_number INTEGER NOT NULL DEFAULT 0;
+    """,
 )
 
 
@@ -1406,13 +1444,21 @@ class MetaDB:
                 con.close()
 
     def _migrate(self) -> None:
-        """Apply pending migrations in one write transaction.
+        """Apply pending migrations in one write transaction, one starting process at a
+        time (a lock file beside the database): switching to the write-ahead log needs the
+        database to itself, and a second process inside its own BEGIN IMMEDIATE at that
+        moment made one of them fail with "database is locked" (CI, 2026-11-21).
 
         BEGIN IMMEDIATE takes SQLite's write lock before reading which versions are done,
         so a second process starting at the same moment waits and then finds nothing left
         to do. Statements run one by one inside the transaction (executescript would commit
         first), so a failure rolls everything back instead of leaving half a migration.
         """
+        with open(self._path.with_name(self._path.name + ".migrate.lock"), "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)  # released when the file closes
+            self._migrate_locked()
+
+    def _migrate_locked(self) -> None:
         con = sqlite3.connect(self._path, timeout=60, isolation_level=None)
         try:
             # Off (the default) so a table rebuild cannot cascade; it cannot change inside

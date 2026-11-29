@@ -183,3 +183,22 @@ def test_late_events_rebuild_the_day_and_a_removed_day_is_dropped(tmp_path: Path
     assert rollup.run().removed == 1
     built = tmp_path / "rollup-m365" / "source=m365_signin" / f"day={day.date().isoformat()}"
     assert not (built / PART).exists()
+
+
+def test_a_changed_admin_change_rule_rebuilds_every_day(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of 679: the facts call the `admin_change` macro, so its own text is part of
+    what a built day was built with; a later change to the rule rebuilds the days."""
+    engine, rollup = _lab(tmp_path)
+    LakeWriter(engine._lake).write(_rows(3))
+    first = rollup.run().built
+    assert first > 0 and rollup.run().built == 0
+    monkeypatch.setattr(M365Rollup, "MACROS", M365Rollup.MACROS + " -- one more cmdlet")
+    _, changed = _lab(tmp_path / "again")
+    assert changed.version != rollup.version
+    again = M365Rollup(
+        engine, engine._lake, tmp_path / "rollup-m365",
+        sources=lambda: [s for s, _, _ in SOURCES], clock=lambda: NOW, max_days_per_run=500,
+    )  # fmt: skip
+    assert again.run().built == first

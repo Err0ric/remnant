@@ -6,10 +6,9 @@ from datetime import timedelta
 from typing import Any
 
 from app.ai.agents import agents
-from app.ai.agents_overview import overview
 from app.ai.sessions import sessions, timeline
 from app.ingest.writer import LakeWriter
-from tests.integration.test_ai_usage import lab, usage  # noqa: F401  # the fixture
+from tests.integration.test_ai_usage import lab  # noqa: F401  # the fixture
 from tests.integration.test_m365_consents import _row
 from tests.integration.test_schedules import NOW
 
@@ -37,7 +36,6 @@ def test_claude_code_bookkeeping_is_not_a_tool(lab: dict[str, Any]) -> None:  # 
             _hook("claude_hooks.post_tool_use_failure", "SubagentHandback", 27),
         ]
     )
-    a = lab["admin"]
     erin = next(
         x for x in agents(lab["app"].state.engine, None, NOW + timedelta(hours=1))
         if x.agent == "cc|erin@example.com"
@@ -47,11 +45,6 @@ def test_claude_code_bookkeeping_is_not_a_tool(lab: dict[str, Any]) -> None:  # 
     engine, later = lab["app"].state.engine, NOW + timedelta(hours=1)
     session = next(x for x in sessions(engine, None, later, 7) if x.session_id == "h-9")
     assert session.tools == ["Bash"] and session.tool_calls == 1 and session.failed == 0
-    over = overview(engine, lab["app"].state.ai_catalog, ["claude"], later, 7)
-    tools = {t.tool for t in over.tools}
-    assert "Bash" in tools and "SubagentHandback" not in tools
-    person = next(p for p in usage(a)["people"] if p["person"] == "erin@example.com")
-    assert (person["tool_calls"], person["errors"]) == (2, 0)  # Read and Bash
     # Still in the session's timeline: the records are kept.
     steps = timeline(engine, None, "h-9", later, 7).steps
     assert any(x.tool == "SubagentHandback" for x in steps)

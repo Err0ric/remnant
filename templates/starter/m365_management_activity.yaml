@@ -1,19 +1,26 @@
 schema_version: 1
 id: m365_management_activity
 name: Microsoft 365 audit (Management Activity API)
-version: 1.2.0
+version: 1.4.0
 author: starter-pack
 description: >-
   Unified audit records from the Office 365 Management Activity API, pulled by the
   Microsoft 365 connector (ADR-0002): Audit.AzureActiveDirectory, Audit.Exchange,
   Audit.SharePoint, Audit.General (includes Copilot interactions, RecordType 261), and
-  DLP.All (DlpRuleMatch). Each line is Microsoft's JSON, unchanged. The operation is the
-  message; Workload, RecordType, ObjectId, and the Copilot and DLP details stay in unmapped.
+  DLP.All (DlpRuleMatch). Each line is Microsoft's JSON, unchanged, except a Copilot
+  interaction from the connector, which keeps an allowlist of metadata fields and no text
+  (D284). The operation is the message; Workload, RecordType, ObjectId, and the Copilot and
+  DLP details stay in unmapped.
   Status comes from the operation for logons (UserLoginFailed is a failure even though
   Microsoft writes ResultStatus "Success" on it), otherwise from ResultStatus. Entra
   records (Audit.AzureActiveDirectory) also fill the resource (the app's name and
   application id), the failure reason, the permissions asked for, and the correlation id
   (InterSystemsId) that the Graph directory audit of the same operation shares (D121, F66).
+  Copilot interactions (Operation CopilotInteraction) also fill the app Copilot ran in, the
+  conversation thread, Microsoft's jailbreak and cross-prompt injection marks, and how many
+  resources it read (D284). Metadata only: no prompt or answer text is read. Copilot
+  interactions parse only from the connector: a Copilot export read from a file is not
+  parsed by this template (`match.connector_only`).
 category: identity
 vendor: microsoft
 classification_default: local_only
@@ -24,6 +31,9 @@ envelope:
 match:
   regex: '^\{(?=.*"CreationTime":")(?=.*"RecordType":\d)(?=.*"Workload":")'
   min_confidence: 0.95
+  # Copilot interactions are read through the Microsoft 365 connector only, which keeps
+  # metadata and drops any text (D284): a Copilot export read from a file is not parsed.
+  connector_only: { field: Operation, values: [CopilotInteraction] }
 
 payload:
   format: json
@@ -51,6 +61,32 @@ transforms:
   - { field: ModifiedProperties, op: find, args: { key: Name, equals: ConsentAction.Permissions, value: NewValue, into: consent_permissions } }
   - { field: consent_permissions, op: regex_extract, args: { pattern: 'Scope:\s*([^,\]]+?)\s*(?:,|\])', into: permissions, optional: true } }
   - { field: consent_permissions, op: regex_extract, args: { pattern: 'ResourceId:\s*([0-9A-Fa-f-]{36})', into: permission_resource, optional: true } }
+  # Copilot interactions only (D284): the app, the thread, Microsoft's jailbreak mark on any
+  # message, its cross-prompt injection (XPIA) mark on any resource read, and how many
+  # resources it read. `pick` by Operation keeps other records' columns empty; the marks
+  # read false and the count 0 when Microsoft lists none.
+  - { field: Operation, op: map, args: { into: copilot_jailbreak, values: { CopilotInteraction: false }, optional: true } }
+  - { field: Operation, op: map, args: { into: copilot_xpia, values: { CopilotInteraction: false }, optional: true } }
+  - { field: Operation, op: map, args: { into: copilot_resources, values: { CopilotInteraction: 0 }, optional: true } }
+  - { field: CopilotEventData.Messages, op: find, args: { key: JailbreakDetected, equals: "True", value: JailbreakDetected, into: jailbreak_seen } }
+  - { field: CopilotEventData.AccessedResources, op: find, args: { key: XPIADetected, equals: "True", value: XPIADetected, into: xpia_seen } }
+  - { field: CopilotEventData.AccessedResources, op: count, args: { into: resources_seen } }
+  # Ids only, for the AI detections (ADR-0055 rules 3 and 4): the sensitivity labels of
+  # what Copilot read, and the plugins or agents it used. An agent is a custom one built in
+  # Copilot Studio, its AppIdentity under Copilot.Studio.; other AppIdentity values name
+  # Microsoft's own Copilot apps and are not kept here.
+  - { field: CopilotEventData.AccessedResources, op: collect, args: { key: SensitivityLabelId, into: labels_seen } }
+  - { field: CopilotEventData.AISystemPlugin, op: collect, args: { key: Id, into: plugins_seen } }
+  - { field: CopilotEventData.AppIdentity, op: regex_extract, args: { pattern: '^(Copilot\.Studio\.[^,]+)$', into: agent_seen, optional: true } }
+  - { field: agent_seen, op: join, args: { with: [plugins_seen], into: ids_seen, sep: "," } }
+  - { field: Operation, op: pick, args: { from: { CopilotInteraction: labels_seen }, into: copilot_labels } }
+  - { field: Operation, op: pick, args: { from: { CopilotInteraction: plugins_seen }, into: copilot_plugins } }
+  - { field: Operation, op: pick, args: { from: { CopilotInteraction: ids_seen }, into: copilot_plugins } }
+  - { field: Operation, op: pick, args: { from: { CopilotInteraction: jailbreak_seen }, into: copilot_jailbreak } }
+  - { field: Operation, op: pick, args: { from: { CopilotInteraction: xpia_seen }, into: copilot_xpia } }
+  - { field: Operation, op: pick, args: { from: { CopilotInteraction: resources_seen }, into: copilot_resources } }
+  - { field: Operation, op: pick, args: { from: { CopilotInteraction: CopilotEventData.AppHost }, into: copilot_app } }
+  - { field: Operation, op: pick, args: { from: { CopilotInteraction: CopilotEventData.ThreadId }, into: copilot_thread } }
   - { field: ClientIP, op: regex_extract, args: { pattern: '^(?|\[([0-9A-Fa-f:.]+)\](?::\d+)?|(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?|([0-9A-Fa-f:]*:[0-9A-Fa-f:.]*))$', into: client_ip, optional: true } }
 
 mapping:
@@ -67,6 +103,13 @@ mapping:
     status_detail: { from: [result_reason, LogonError] }
     privileges: { from: permissions }
     metadata_correlation_uid: { from: InterSystemsId }
+    ai_app_host: { from: copilot_app }
+    ai_thread_id: { from: copilot_thread }
+    ai_jailbreak: { from: copilot_jailbreak }
+    ai_xpia: { from: copilot_xpia }
+    ai_resource_count: { from: copilot_resources }
+    ai_label_ids: { from: copilot_labels }
+    ai_plugin_ids: { from: copilot_plugins }
   severity:
     from: Operation
     map: { DlpRuleMatch: 3, DLPRuleMatch: 3, AlertTriggered: 3, Add member to role.: 3, Add service principal credentials.: 3 }
@@ -83,7 +126,32 @@ tests:
     expect:
       parse_status: ok
       class_uid: 6003
-      fields: { actor_user_name: bob@example.com, src_endpoint_ip: 198.51.100.7, message: CopilotInteraction }
+      fields: { actor_user_name: bob@example.com, src_endpoint_ip: 198.51.100.7, message: CopilotInteraction, ai_app_host: Word, ai_jailbreak: false, ai_xpia: false, ai_resource_count: 0 }
+  - name: Copilot interaction marked a jailbreak, in Teams
+    input: '{"CreationTime":"2026-10-14T17:03:40","Id":"6b2f3a10-0000-4000-8000-000000000008","Operation":"CopilotInteraction","RecordType":261,"UserType":0,"Version":1,"Workload":"Copilot","UserId":"carol@example.com","ClientIP":"203.0.113.21","CopilotEventData":{"AppHost":"Teams","ThreadId":"19:thread-0001","Messages":[{"Id":"m-1","isPrompt":true,"JailbreakDetected":true},{"Id":"m-2","isPrompt":false,"JailbreakDetected":false}],"AccessedResources":[{"Id":"r-1","Name":"plan.docx","Type":"docx","Action":"Read","SiteUrl":"https://contoso.example/sites/ops","XPIADetected":false},{"Id":"r-2","Name":"notes.docx","Type":"docx","Action":"Read","SiteUrl":"https://contoso.example/sites/ops"}]}}'
+    expect:
+      parse_status: ok
+      fields: { actor_user_name: carol@example.com, ai_app_host: Teams, ai_thread_id: "19:thread-0001", ai_jailbreak: true, ai_xpia: false, ai_resource_count: 2 }
+  - name: Copilot interaction that read a resource marked cross-prompt injection
+    input: '{"CreationTime":"2026-10-14T17:04:10","Id":"6b2f3a10-0000-4000-8000-000000000009","Operation":"CopilotInteraction","RecordType":261,"UserType":0,"Version":1,"Workload":"Copilot","UserId":"dave@example.com","CopilotEventData":{"AppHost":"Outlook","ThreadId":"thread-0002","Messages":[{"Id":"m-3","isPrompt":true}],"AccessedResources":[{"Id":"r-3","Name":"Invoice","Type":"email","Action":"Read","XPIADetected":true,"SensitivityLabelId":"6f1a2b3c-0000-4000-8000-00000000c0f1"},{"Id":"r-4","Type":"docx","SensitivityLabelId":"6f1a2b3c-0000-4000-8000-00000000c0f1"}],"AISystemPlugin":[{"Id":"BingWebSearch","Name":"Web search"},{"Id":"plugin-0042","Name":"Ticket lookup"}]}}'
+    expect:
+      parse_status: ok
+      fields: { ai_app_host: Outlook, ai_thread_id: thread-0002, ai_jailbreak: false, ai_xpia: true, ai_resource_count: 2, ai_label_ids: 6f1a2b3c-0000-4000-8000-00000000c0f1, ai_plugin_ids: "BingWebSearch,plugin-0042" }
+  - name: Copilot interaction with a custom agent built in Copilot Studio
+    input: '{"CreationTime":"2026-10-14T17:04:20","Id":"6b2f3a10-0000-4000-8000-00000000000b","Operation":"CopilotInteraction","RecordType":261,"UserType":0,"Version":1,"Workload":"Copilot","UserId":"grace@example.com","CopilotEventData":{"AppHost":"Teams","AppIdentity":"Copilot.Studio.agent-0001","ThreadId":"thread-0004","Messages":[{"Id":"m-5","isPrompt":true}]}}'
+    expect:
+      parse_status: ok
+      fields: { ai_app_host: Teams, ai_plugin_ids: Copilot.Studio.agent-0001, ai_label_ids: null }
+  - name: Microsoft's own Copilot app keeps no agent id
+    input: '{"CreationTime":"2026-10-14T17:04:25","Id":"6b2f3a10-0000-4000-8000-00000000000c","Operation":"CopilotInteraction","RecordType":261,"UserType":0,"Version":1,"Workload":"Copilot","UserId":"heidi@example.com","CopilotEventData":{"AppHost":"Word","AppIdentity":"Copilot.MicrosoftCopilot.Word","ThreadId":"thread-0005"}}'
+    expect:
+      parse_status: ok
+      fields: { ai_app_host: Word, ai_plugin_ids: null }
+  - name: another record with Copilot-like data fills no Copilot column
+    input: '{"CreationTime":"2026-10-14T17:04:30","Id":"6b2f3a10-0000-4000-8000-00000000000a","Operation":"AIAppInteraction","RecordType":380,"UserType":0,"Version":1,"Workload":"Copilot","UserId":"erin@example.com","CopilotEventData":{"AppHost":"Bing","ThreadId":"thread-0003","Messages":[{"Id":"m-4","JailbreakDetected":true}]}}'
+    expect:
+      parse_status: ok
+      fields: { message: AIAppInteraction, ai_app_host: null, ai_thread_id: null, ai_jailbreak: null, ai_resource_count: null, ai_label_ids: null, ai_plugin_ids: null }
   - name: DLP rule match
     input: '{"CreationTime":"2026-10-14T17:05:00","Id":"6b2f3a10-0000-4000-8000-000000000003","Operation":"DlpRuleMatch","RecordType":13,"UserType":0,"Version":1,"Workload":"Exchange","UserId":"carol@example.com","PolicyDetails":[{"PolicyName":"PII","Rules":[{"RuleName":"SSN","Severity":"High"}]}]}'
     expect:
@@ -121,6 +189,18 @@ tests:
 # What this version changes for events already stored (F66): none of the existing columns
 # changes meaning, so no saved search needs updating; earlier events keep the old mapping.
 changes:
+  - version: 1.4.0
+    note: "Copilot interactions fill ai_label_ids (the sensitivity label ids of what Copilot read) and ai_plugin_ids (the plugin ids it used, and a Copilot Studio agent's AppIdentity), ids only, for the AI detections (ADR-0055). Other records leave them empty, and so do earlier events."
+    summary: "Microsoft 365 Copilot records now keep the sensitivity labels of what Copilot read and the plugins or agents it used, as ids, for the AI detections. Earlier events do not have these details."
+    fields: []
+  - version: 1.3.1
+    note: "Copilot interactions parse only from the Microsoft 365 connector (match.connector_only): a CopilotInteraction line read from a file or listener goes to the generic parser. Records already stored keep their columns."
+    summary: "Copilot records are read through the Microsoft 365 connector only; a Copilot record from a file no longer shows as Copilot use."
+    fields: []
+  - version: 1.3.0
+    note: "Copilot interactions fill ai_app_host (the app), ai_thread_id (the conversation), ai_jailbreak and ai_xpia (Microsoft's jailbreak and cross-prompt injection marks), and ai_resource_count (resources read). Other records leave them empty, and so do earlier events."
+    summary: "Microsoft 365 Copilot records now show the app, the conversation, Microsoft's jailbreak and injection warnings, and how many files Copilot read. Earlier events do not have these details."
+    fields: []
   - version: 1.2.0
     note: "Entra records fill resource_name and resource_uid (the app and its application id), resource_type, status_detail (why a result failed), privileges (permissions asked for), and metadata_correlation_uid (shared with the Graph record of the same operation). Earlier events have these empty."
     summary: "Microsoft Entra audit records now show the app involved, why an action failed, and the permissions an app asked for. Earlier events do not have these details."

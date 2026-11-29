@@ -1,4 +1,5 @@
 import { Card } from "@/components/Card";
+import { RECALCULATING } from "@/components/Recalculating";
 import { FilterBar } from "@/components/FilterBar";
 import { Skeleton } from "@/components/Skeleton";
 import { localStamp } from "@/lib/localTime";
@@ -56,6 +57,8 @@ interface Row {
   word?: string;
   /** Hover text for the detail line (a UTC time). */
   detailTitle?: string;
+  /** A muted line under the detail: a state that is not a fault. */
+  notice?: string;
   /** The reason is only the quiet sentence, left out under a gap's own sentence (D255). */
   quietNote?: boolean;
   /** A neutral line: files another source reads (`sharedFileText`). */
@@ -121,6 +124,7 @@ const KIND_LABEL: Record<string, string> = {
   m365: "Microsoft 365",
   anthropic: "Anthropic admin API",
   syslog: "Syslog listener",
+  browser: "Browser extension",
 };
 
 /** "daily", "every 6 hours": a feed's own update interval. */
@@ -405,7 +409,11 @@ export function HealthPage({ isAdmin, scope = "health" }: HealthPageProps) {
       sub: ru.name,
       detail: [
         `${ru.days_built.toLocaleString()} days built`,
-        ru.pending === null ? "still to build: not checked yet" : `${ru.pending} still to build`,
+        ru.recalculating
+          ? `${ru.recalculating[0].toLocaleString()} days to recalculate, ${ru.recalculating[1].toLocaleString()} done`
+          : ru.pending === null
+            ? "still to build: not checked yet"
+            : `${ru.pending} still to build`,
         ru.last_built ? `last day built ${since(ru.last_built, now)}` : "no day built yet",
         ru.today_cutoff ? `today up to ${localStamp(ru.today_cutoff)}` : "",
       ]
@@ -414,6 +422,8 @@ export function HealthPage({ isAdmin, scope = "health" }: HealthPageProps) {
       last: ru.today_built,
       level: ru.state === "unknown" ? "attention" : (ru.state as Level),
       reason: ru.reason,
+      // A routine recalculation after an update (D294): muted, the row stays as it is.
+      notice: ru.recalculating ? RECALCULATING : undefined,
     })),
     speed: [], // its own table (SpeedTable), not status rows
   };
@@ -734,6 +744,9 @@ export function HealthPage({ isAdmin, scope = "health" }: HealthPageProps) {
                               <div className="text-xs text-text-muted" title={r.detailTitle}>
                                 {r.detail}
                               </div>
+                            ) : null}
+                            {r.notice ? (
+                              <div className="text-xs text-text-muted">{r.notice}</div>
                             ) : null}
                             {r.reason ? (
                               <div

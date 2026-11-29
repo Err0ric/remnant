@@ -58,3 +58,6 @@ def new_id() -> str:
 
 # Reserved parser id: a source with this template_id picks a template per line (ADR-0012).
 AUTO_PARSER = "auto"
+# The browser extension's template (ADR-0056): its records are kept apart from network use.
+BROWSER_TEMPLATE = "browser_ai"
+BROWSER_PREFIX = "/browser/v1/"  # its receiver's own path, apart from /api and the CRX

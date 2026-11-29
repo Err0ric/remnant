@@ -2,7 +2,7 @@
 AI services the network saw, sessions newest first with a one-line summary, rollups, and
 flags. Metadata only."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from app.ai.accounts import accounts
@@ -27,14 +27,27 @@ def _h(event: str, session: str, minutes: int, **attr: Any) -> dict[str, Any]:
     return _row("claude_hooks", HOOK, "claude", time=when, event=event, attr=a)
 
 
-def _activity(lab: dict[str, Any], person: str) -> Any:  # noqa: F811
+class _Index:
+    """A rollup that has no closed days, only a first-seen index (D283)."""
+
+    def __init__(self, first: dict[str, datetime]) -> None:
+        self.first = first
+
+    def plan(self, scope: Any) -> tuple[list[str], list[str], None]:
+        return [], [], None
+
+    def first_seen(self, sources: Any) -> dict[str, datetime]:
+        return self.first
+
+
+def _activity(lab: dict[str, Any], person: str, rollup: Any = None) -> Any:  # noqa: F811
     app = lab["app"]
     ident = app.state.identities.load()
     accts = accounts(app.state.engine, None, ["claude"], [], ident.domains, NOW, 30)
     cat = app.state.ai_catalog
     return activity(
         app.state.engine, None, ident, cat.domain_table(),
-        {s.id: s.name for s in cat.services()}, accts.rows, person, NOW, 7,
+        {s.id: s.name for s in cat.services()}, accts.rows, person, NOW, 7, rollup,
     )  # fmt: skip
 
 
@@ -74,6 +87,10 @@ def test_one_persons_ai_activity(lab: dict[str, Any]) -> None:  # noqa: F811
     assert flags["outside_folder"].examples == ["/etc/hosts"]
     assert flags["shell"].count == 2
     assert flags["new_mcp"].examples == ["notes"]
+    # One rule with AI Watch (D283): a server the rollup's index saw before the range is
+    # not new, though no event before the range is read.
+    old = _activity(lab, "erin@example.net", _Index({"mcp:notes": NOW - timedelta(days=60)}))
+    assert "new_mcp" not in {f.kind for f in old.flags}
     assert [x.email for x in a.accounts] == ["erin@example.net"]
     if a.accounts[0].tier == "personal":
         assert "personal_account" in flags

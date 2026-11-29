@@ -8,14 +8,13 @@ The goal is that people can search their logs without writing queries. Today the
 
 Analysts also arrive with habits from other tools:
 
-| Tool | Language | Shape |
+| Kind of tool | Language | Shape |
 |---|---|---|
-| Kibana, Elastic, Wazuh | KQL (Kibana Query Language), Lucene | `field:value`, free text, `AND`/`OR`/`NOT` |
-| Graylog | Lucene-style | `field:value`, free text |
-| Microsoft Sentinel, Defender, Azure Data Explorer | KQL (Kusto Query Language) | `Table \| where ... \| summarize ... by ...` pipes |
-| Splunk | SPL | free text plus `\| stats ... by ...` pipes |
+| Search bars of common log and SIEM tools | Lucene-style syntax (one variant is also called KQL) | `field:value`, free text, `AND`/`OR`/`NOT` |
+| Pipe-style analytics tools | KQL (Kusto Query Language) | `Table \| where ... \| summarize ... by ...` pipes |
+| Pipe-style analytics tools | SPL | free text plus `\| stats ... by ...` pipes |
 
-Two languages share the name KQL. The filter style (Kibana, Lucene, Graylog) is small and nearly the same everywhere. The pipe style (Kusto, SPL) is a full analytics language with hundreds of functions and different semantics per product.
+Two languages share the name KQL. The filter style (Lucene-style) is small and nearly the same everywhere. The pipe style (Kusto, SPL) is a full analytics language with hundreds of functions and different semantics per product.
 
 A lot of searching is also just "find lines with this text", including on lines that only got an envelope parse (`parse_status=envelope_only`), where the useful part is in `message` and `raw`.
 
@@ -24,7 +23,7 @@ A lot of searching is also just "find lines with this text", including on lines 
 | Question | Recommendation | Why | Alternative |
 |---|---|---|---|
 | 1. A no-SQL, no-AI search | A third Search tab, **Simple**, with one search box. The server compiles what is typed into SQL deterministically (no LLM), shows it under "Show SQL", and runs it on Enter. "Edit as SQL" copies it to the SQL tab | Searching works on every install with zero providers, and the SQL view teaches the schema as people go | Filter chips only (point and click, no box) |
-| 2. Syntax | The common filter style from Kibana, Lucene, and Graylog. Bare words and `"quoted phrases"` match `message` or `raw`, case-insensitive. `field:value`, `field:"a b"`, `field:adm*` (wildcards), `field:>=400` (numbers and times), `-field:value` or `NOT`, `AND`, `OR`, parentheses; words next to each other mean AND. Example: `sshd "failed password" -user:root src_ip:203.0.113.*` | Most analysts already type this; it is small enough to implement and test fully | Invent our own syntax |
+| 2. Syntax | The common Lucene-style filter syntax. Bare words and `"quoted phrases"` match `message` or `raw`, case-insensitive. `field:value`, `field:"a b"`, `field:adm*` (wildcards), `field:>=400` (numbers and times), `-field:value` or `NOT`, `AND`, `OR`, parentheses; words next to each other mean AND. Example: `sshd "failed password" -user:root src_ip:203.0.113.*` | Most analysts already type this; it is small enough to implement and test fully | Invent our own syntax |
 | 3. Field names | Every column in `core/schema.py` by its full name, plus short aliases for the common ones (`user`, `src_ip`, `dst_ip`, `src_port`, `dst_port`, `host`, `process`, `source`, `severity`), listed in one table next to the schema. A name that is not a column is looked up in `unmapped`, as Sigma does (D32), with a hint shown | Short to type, one source of truth, and fields a template did not map are still searchable | Full column names only |
 | 4. Point and click | In an expanded event, each field value gets **Filter for**, **Filter out**, and **Top values**. The first two add `field:"value"` or `-field:"value"` to the box; Top values runs a count by that field over the current search | Most searches start from an event already on screen; no typing at all | |
 | 5. Pipe languages (Kusto KQL, SPL) | Not supported as languages. The Ask tab accepts them: paste a Kusto or SPL query and Ask writes the SQL, shown for review and run on click, as with any Ask question. Ask's prompt gains a few translation examples | A partial Kusto or SPL parser would silently return different answers from the real thing, which is worse than a clear "use Ask to translate"; the full grammars are large and product-specific | Build a Kusto subset (`where`, `project`, `summarize count() by`) later, if users ask |
@@ -35,7 +34,7 @@ A lot of searching is also just "find lines with this text", including on lines 
 
 ## Questions for the owner
 
-1. **Simple tab (rows 1 and 2):** add Simple search with the Kibana/Lucene-style syntax (recommended)?
+1. **Simple tab (rows 1 and 2):** add Simple search with the Lucene-style syntax (recommended)?
 2. **Kusto KQL and SPL (row 5):** translate them through Ask (recommended), or plan a Kusto subset parser?
 3. **Pipes for counts (row 6):** Top values by click only in v1 (recommended), or add `| count by` and `| top` to Simple?
 4. **Default tab (row 9):** Simple first (recommended), or SQL?
@@ -56,7 +55,7 @@ Simple search is not AI-facing. The threat is SQL injection through typed text o
 
 | Question | Answer |
 |---|---|
-| 1. Simple tab | Yes, with the Kibana/Lucene-style syntax |
+| 1. Simple tab | Yes, with the Lucene-style syntax |
 | 2. Kusto KQL and SPL | Translated through Ask; no parser |
 | 3. Pipes for counts | Top values by click only in v1 |
 | 4. Default tab | Simple the first time, then the last used |

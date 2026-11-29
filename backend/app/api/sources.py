@@ -368,10 +368,12 @@ def claude_source(source: SourceConfig, sender: str | None) -> bool:
 
 
 def quiet_off_by_default(source: SourceConfig, sender: str | None) -> bool:
-    """Claude Code telemetry and hooks sources, and the Proxmox inventory, start with no
-    source-level quiet alert."""
+    """Claude Code telemetry and hooks sources, browser extension sources, and the Proxmox
+    inventory start with no source-level quiet alert."""
     if source.kind == "proxmox":
         return True  # writes only on a change, plus one heartbeat a day (ADR-0045 A3b)
+    if source.kind == "browser":
+        return True  # sends only while people use AI websites (ADR-0056)
     return claude_source(source, sender)
 
 

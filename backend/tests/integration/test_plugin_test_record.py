@@ -15,6 +15,12 @@ def _token(lab: dict[str, Any], name: str) -> str:  # noqa: F811
     return str(made.json()["token_id"])
 
 
+def _agents(client: Any) -> list[dict[str, Any]]:
+    """The Inventory's agents and Claude accounts."""
+    items = client.get("/api/ai/inventory").json()["items"]
+    return [i for i in items if i["type"] in ("agent", "claude_account")]
+
+
 def test_a_live_token_is_accepted_and_the_record_lands(lab: dict[str, Any]) -> None:  # noqa: F811
     admin, h = lab["admin"], lab["h"]
     tid = _token(lab, "laptops")
@@ -25,7 +31,7 @@ def test_a_live_token_is_accepted_and_the_record_lands(lab: dict[str, Any]) -> N
     lab["app"].state.ingest.run_once()
     # A test record is not use (owner, 2026-11-04): no session, no agent, no device.
     assert admin.get("/api/ai/sessions?days=1").json() == []
-    assert admin.get("/api/ai/agents").json() == []  # the lab has no other Claude use
+    assert _agents(admin) == []  # the lab has no other Claude use
     laptops = next(t for t in admin.get("/api/plugins").json()["tokens"] if t["name"] == "laptops")
     assert laptops["devices"] == 0 and laptops["last_used_at"]
     log = admin.get("/api/audit/events", params={"action": "source.otlp_token"}).json()
@@ -65,8 +71,8 @@ def _doctor(now_s: int) -> dict[str, Any]:
 
 def test_test_records_add_nothing_to_any_count(lab: dict[str, Any]) -> None:  # noqa: F811
     """Owner, 2026-11-04: a doctor run and Send a test record were counted as a person with
-    a blank name. Neither adds to Sessions, Agents, accounts, the Agents overview, AI usage,
-    or AI watch."""
+    a blank name. Neither adds to sessions, agents, accounts, AI usage Activity, the
+    Inventory, or AI watch."""
     import time
 
     admin, h = lab["admin"], lab["h"]
@@ -80,11 +86,8 @@ def test_test_records_add_nothing_to_any_count(lab: dict[str, Any]) -> None:  # 
     assert sent.status_code == 200, sent.text
     lab["app"].state.ingest.run_once()
     assert admin.get("/api/ai/sessions?days=1").json() == []
-    assert admin.get("/api/ai/agents").json() == []
+    assert _agents(admin) == []
     accounts = admin.get("/api/agents/accounts").json()
     assert accounts["rows"] == [] and not any(accounts["counts"].values()), accounts
-    o = admin.get("/api/agents/overview").json()
-    for k in ("sessions", "people", "calls", "failed"):
-        assert o[k] is None or o[k]["value"] == 0, (k, o[k])
-    usage = admin.get("/api/ai/usage").json()
-    assert usage["people"] == [], usage["people"]
+    activity = admin.get("/api/ai/activity", params={"days": 1}).json()
+    assert activity["rows"] == [], activity["rows"]

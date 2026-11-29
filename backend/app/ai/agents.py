@@ -21,6 +21,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.ai import flags
 from app.ai.internal_tools import counted
 from app.ai.people_view import tie
 from app.ai.test_records import NOT_TEST
@@ -30,8 +31,6 @@ from app.search.entities import CLIENT_NAMES
 
 BASELINE_DAYS = 30
 RECENT = timedelta(hours=24)
-SPIKE_FACTOR = 3.0
-SPIKE_MIN_USUAL = 5
 TIMEOUT_S = 20.0
 
 _CLIENT = (
@@ -190,13 +189,7 @@ def agents(engine: QueryEngine, allowed: list[str] | None, now: datetime) -> lis
         old = {(str(k), str(v)) for k, v in (old_items or [])}
         fresh = [] if is_new else sorted({(str(k), str(v)) for k, v in (all_items or [])} - old)
         usual, peak = hourly.get(str(agent), (None, None))
-        spike = (
-            not is_new
-            and usual is not None
-            and peak is not None
-            and usual >= SPIKE_MIN_USUAL
-            and peak > SPIKE_FACTOR * usual
-        )
+        spike = not is_new and flags.busy_hour(usual, peak)
         state = "new" if is_new else "changed" if fresh or spike else "usual"
         out.append(
             AgentStatus(

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.ai import flags
 from app.ai.internal_tools import counted, is_counted
 from app.ai.test_records import NOT_TEST
 from app.core.errors import NotFoundError, ParamInvalidError
@@ -82,7 +83,10 @@ def one_copy(name: str = "hooks", where: str | None = None) -> str:
 
 _ONE_COPY = one_copy()
 
-SESSIONS_SQL = f"""
+
+def sessions_sql(limit: int = MAX_SESSIONS) -> str:
+    """The newest `limit` sessions of the window, one row each (D188)."""
+    return f"""
 WITH {_ONE_COPY},
 -- Tool calls per session and tool, for the top three (D188).
 tc AS (
@@ -95,7 +99,8 @@ tc AS (
 ),
 top AS (SELECT sid, list(tool ORDER BY n DESC, tool)[1:3] AS top FROM tc GROUP BY 1),
 -- When each MCP server was first used anywhere in the range: a session that used one
--- for the first time has a new MCP server.
+-- for the first time has a new MCP server, unless the rollup's index saw it earlier
+-- (`flags.first_ever`, applied in `sessions`).
 mfirst AS (
   SELECT {_a("mcp_server_name")} AS mcp, min(coalesce(time, time_observed)) AS first
   FROM hooks WHERE {_a("mcp_server_name")} IS NOT NULL GROUP BY 1
@@ -144,7 +149,10 @@ SELECT s.session_id, s.person, s.machine, s.started, s.last, s.prompts, s.tool_c
        sum(CASE WHEN s.tool_calls > 0 OR s.prompts > 0 THEN 1 ELSE 0 END) OVER () AS with_steps
 FROM s LEFT JOIN top ON top.sid = s.session_id
 ORDER BY s.last DESC
-LIMIT {MAX_SESSIONS}"""  # noqa: S608  # fixed SQL text
+LIMIT {int(limit)}"""  # noqa: S608  # fixed SQL text
+
+
+SESSIONS_SQL = sessions_sql()
 
 STEPS_SQL = f"""
 WITH {_ONE_COPY}
@@ -249,12 +257,15 @@ def sessions(
     idle_minutes: int = 120,
     start: datetime | None = None,
     end: datetime | None = None,
+    index: dict[str, datetime] | None = None,
+    limit: int = MAX_SESSIONS,
 ) -> list[Session]:
-    """`days` back from `now`, or exactly `start` to `end` (or now): the page's time."""
+    """`days` back from `now`, or exactly `start` to `end` (or now): the page's time.
+    `index` is the AI rollup's first-seen index, for New MCP server (D283)."""
     scope = QueryScope(
         allowed, start if start is not None else now - timedelta(days=days), end or now
     )
-    rows = engine.run(SESSIONS_SQL, scope, timeout_s=TIMEOUT_S, page=True).rows
+    rows = engine.run(sessions_sql(limit), scope, timeout_s=TIMEOUT_S, page=True).rows
     return [
         Session(
             str(sid),
@@ -272,7 +283,7 @@ def sessions(
             [str(t) for t in (top or [])],
             int(files or 0),
             int(unanswered or 0),
-            [str(m) for m in (new_mcp or [])],
+            first_used(new_mcp, started, index or {}),
             str(account) if account else None,
             int(total or 0),
             int(with_steps or 0),
@@ -282,6 +293,18 @@ def sessions(
             top, files, unanswered, new_mcp, account, total, with_steps,
         ) in rows
     ]  # fmt: skip
+
+
+def first_used(names: Any, started: Any, index: dict[str, datetime]) -> list[str]:
+    """New MCP server for one session (D283): of the servers its query found first used in
+    it, those the rollup's first-seen index did not see earlier (`flags.first_ever`). The
+    session list and the session summary both call this."""
+    at = flags.moment(started)
+    return [
+        str(m)
+        for m in (names or [])
+        if at is None or flags.is_new(flags.first_ever(index, f"mcp:{m}", at), at)
+    ]
 
 
 def timeline(

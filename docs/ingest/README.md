@@ -8,6 +8,8 @@ Remnant reads files from folders, or receives syslog itself. A collector (rsyslo
 | syslog-ng | [syslog-ng.md](syslog-ng.md) | 4.3.1, 2026-10-10 |
 | Vector | [vector.md](vector.md) | 0.59.0, 2026-10-17 (CI VM) |
 
+What each kind of source needs on the device, on the collector, and in Remnant (Palo Alto firewalls, Windows events, DNS, Linux sign-ins): [Getting more data in](../sources/README.md).
+
 No collector yet? Use rsyslog on the Remnant VM itself: it is already installed on most Linux systems.
 
 Logs already in Grafana Loki? Remnant can read them from Loki directly, with no collector: see [loki.md](loki.md) (tested against a fake Loki in the test suite; first run against a real Loki pending).
