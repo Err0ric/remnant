@@ -34,6 +34,7 @@ import pyarrow.parquet as pq
 import structlog
 
 from app.core import clock, lake_files
+from app.core.times import aware, start_day
 from app.engine import admin_changes
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.search.auth_facts import BUILD_SQL as AUTH_BUILD_SQL
@@ -79,33 +80,9 @@ class RollupReport:
     skipped: int = 0  # days too large for the rollup; read live
 
 
-def _ts(v: Any) -> datetime | None:
-    if v is None:
-        return None
-    d = v if isinstance(v, datetime) else datetime.fromisoformat(str(v))
-    return d if d.tzinfo else d.replace(tzinfo=UTC)
-
-
 def _day_scope(source: str, day: str) -> QueryScope:
     start = datetime.combine(date.fromisoformat(day), time(0), UTC)
     return QueryScope([source], start, start + timedelta(days=1) - timedelta(microseconds=1))
-
-
-def on_the_hour(t: datetime | None) -> bool:
-    """Facts are per hour, so a range read from them must start on an hour. A start inside
-    an hour (a half-hour zone's midnight, a range that is not a page window) reads that
-    day from events instead: the hour would otherwise count events from before the start
-    (a 20-hour AI usage range counted one more use than events did; 2026-11-01). The hour is
-    the UTC hour the facts are kept by: 17:00 at +05:30 is inside one."""
-    if t is None:
-        return True
-    u = t.astimezone(UTC)
-    return u == u.replace(minute=0, second=0, microsecond=0)
-
-
-def _start_day(t: datetime | None) -> str | None:
-    """The UTC day a range's start falls in when it is not on the hour, else None."""
-    return None if on_the_hour(t) or t is None else t.astimezone(UTC).date().isoformat()
 
 
 class FactRollup:
@@ -255,7 +232,7 @@ class FactRollup:
         arrays = []
         for f, values in zip(list(schema)[:width], cols, strict=True):
             if pa.types.is_timestamp(f.type):
-                arrays.append(pa.array([_ts(v) for v in values], type=f.type))
+                arrays.append(pa.array([aware(v) for v in values], type=f.type))
             elif pa.types.is_integer(f.type):
                 arrays.append(pa.array([None if v is None else int(v) for v in values], f.type))
             elif pa.types.is_boolean(f.type):
@@ -336,7 +313,7 @@ class FactRollup:
             return None
         if mark.get("day") != now.date().isoformat() or mark.get("version") != self.version:
             return None
-        if _start_day(scope.start) == now.date().isoformat():
+        if start_day(scope.start) == now.date().isoformat():
             return None
         if scope.end is not None and scope.end < datetime.fromisoformat(mark["cutoff"]):
             return None
@@ -357,7 +334,7 @@ class FactRollup:
         events. Ranges start on the hour (page windows), so hours split exactly."""
         if scope.start is None or scope.end is None:
             return []
-        partial = _start_day(scope.start)
+        partial = start_day(scope.start)
         out = []
         for d in self._engine.rollup_dirs(scope, table=self.TABLE):
             source = d.name.removeprefix("source=")

@@ -24,7 +24,7 @@ from typing import Any, BinaryIO
 
 from evtx import PyEvtxParser
 
-from app.ingest.records import Frame
+from app.ingest.records import MAX_LINE, Frame
 
 MAX_RECORDS_PER_PASS = 5_000
 MAX_CHUNKS_PER_PASS = 256  # 16 MiB of chunk data handed to the parser per pass
@@ -71,7 +71,7 @@ class EvtxReader:
     def __init__(
         self,
         max_records: int = MAX_RECORDS_PER_PASS,
-        max_len: int = 65_536,
+        max_len: int = MAX_LINE,
         max_chunks: int = MAX_CHUNKS_PER_PASS,
     ) -> None:
         self._max_records = max_records

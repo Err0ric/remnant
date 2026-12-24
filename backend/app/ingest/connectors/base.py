@@ -16,13 +16,13 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from app.alerts.net import check_url, egress
+from app.core.egress import check_url, egress
 from app.core.errors import ParamInvalidError
 
 TIMEOUT = httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
@@ -136,6 +136,10 @@ class Https:
             message = f"{host} asked to slow down (HTTP {reply.status})"
             raise RetryLaterError(message, min(seconds, 3600))
         return reply
+
+
+def iso(t: datetime) -> str:
+    return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def backoff(failures: int, poll_every: timedelta, retry_after: float | None = None) -> timedelta:

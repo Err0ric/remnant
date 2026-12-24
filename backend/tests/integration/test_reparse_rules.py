@@ -17,7 +17,7 @@ from app.detect import runner as runner_module
 from app.ingest import reparse as reparse_module
 from app.ingest.writer import LakeWriter
 from tests.integration.test_reparse import missing_rows
-from tests.integration.test_schedules import NOW, make_lab
+from tests.integration.test_schedules import NOW, make_lab, queries_named
 
 RULE_ID = "44444444-4444-4444-8444-444444444444"
 # `method` comes only from linux_sshd's regex (kept in `unmapped`): a row stored without the
@@ -141,7 +141,7 @@ def last(lab: dict[str, Any], client: Any, source: str = SOURCE) -> Any:
 
 
 def test_the_re_run_finds_what_the_window_missed_once_and_only_on_that_source(
-    lab: dict[str, Any],
+    lab: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     admin, h = lab["admin"], lab["h"]
     # During the window the rule cannot see lin_auth's rows (its template is missing).
@@ -161,6 +161,7 @@ def test_the_re_run_finds_what_the_window_missed_once_and_only_on_that_source(
     assert shown["time_max"].startswith("2026-10-10T09:01:00")
     before = len(matches(lab))
 
+    asked = queries_named(lab["app"], monkeypatch, "reparse_rules.about")
     res = run_rules(lab, job_id)
     assert res.status_code == 202, res.text
     assert res.json()["rules_state"] == "running"
@@ -179,6 +180,20 @@ def test_the_re_run_finds_what_the_window_missed_once_and_only_on_that_source(
     assert item["ref_id"] == f"reparse:{job_id}:{RULE_ID}"
     assert (item["entity"], item["rule"]) == (RULE_ID, "rule")
     assert json.loads(item["people"]) == ["mallory"]
+    # Who it is about is read from the matched events, on the job's source and in the rule
+    # run's range only (ADR-0038 row 28).
+    ((args, options),) = asked
+    scope, params = args[1], args[2]
+    with db(lab) as con:
+        ran = con.execute(
+            "SELECT range_start, range_end FROM rule_runs WHERE rule_id = ?"
+            " ORDER BY started_at DESC LIMIT 1",
+            (RULE_ID,),
+        ).fetchone()
+    assert scope.sources == [SOURCE]
+    assert [scope.start, scope.end] == [datetime.fromisoformat(at) for at in ran]
+    assert sorted(params["ids"]) == sorted(m["event_id"] for m in found)
+    assert options == {"timeout_s": 20, "intel": False, "name": "reparse_rules.about"}
 
     # Twice for the same job: refused, nothing added.
     again = run_rules(lab, job_id)

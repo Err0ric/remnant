@@ -100,10 +100,10 @@ def test_a_scope_keeps_a_time_with_a_zone_as_that_instant() -> None:
 
 
 def test_the_rollup_day_choice_reads_a_naive_start_as_utc(zone: str) -> None:
-    from app.search.m365_rollup import _start_day
+    from app.core.times import start_day
 
     s = bare(MIDNIGHT - timedelta(minutes=30), MIDNIGHT + timedelta(hours=5))
-    assert _start_day(s.start) == "2026-11-13"
+    assert start_day(s.start) == "2026-11-13"
 
 
 def test_the_api_time_type_reads_a_naive_time_as_utc(zone: str) -> None:

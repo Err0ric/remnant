@@ -9,7 +9,7 @@ export function OfflineBanner() {
   return (
     <div
       role="alert"
-      className="sticky top-12 z-20 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-warn bg-surface px-5 py-1.5 text-sm"
+      className="sticky top-12 z-20 flex print:hidden flex-wrap items-center gap-x-3 gap-y-1 border-b border-warn bg-surface px-5 py-1.5 text-sm"
     >
       <span className="font-semibold text-warn">Can't reach the server</span>
       <span className="text-text-secondary">

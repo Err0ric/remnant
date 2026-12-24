@@ -18,47 +18,12 @@ import json
 import sqlite3
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
-from typing import Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import datetime, timedelta
 
-from app.alerts.person_refs import PersonRefs
-from app.auth.users import User
-from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ParamInvalidError
-from app.meta.audit import AuditLog
-from app.meta.db import MetaDB
+from app.alerts.item_decisions import LABELS, ItemDecisions, label
+from app.alerts.item_records import AlertItem, Kind, agent_rule, changes_of, item_of
 
-Kind = Literal["schedule", "rule", "ai_watch", "gap"]
-Reason = Literal["expected", "approved", "false_positive", "resolved"]
-# The reasons a person picks (ADR-0043 row 16), in the order shown.
-REASONS: dict[str, str] = {
-    "expected": "Expected",
-    "approved": "Approved",
-    "false_positive": "False positive",
-    "resolved": "Resolved",
-}
-# How stored reasons from before read now (ADR-0043 answer 4), and the system's own.
-LABELS: dict[str, str] = {
-    **REASONS,
-    "true_positive": "Resolved",
-    "benign": "Expected",
-    "follow_up": "Resolved",
-    "muted": "Muted",
-    "merged": "Merged",
-    "superseded": "Superseded by rule change",
-}
-SUPERSEDED_NOTE = "Superseded by rule change"  # D213: closed by the server on upgrade
-NOTE_REQUIRED = frozenset({"false_positive"})
-MUTE_DAYS = (7, 30)  # ADR-0043 row 18
-
-
-def label(reason: str | None) -> str | None:
-    return LABELS.get(reason, reason) if reason else None
-
-
-MAX_NOTE = 2_000
-MAX_MUTE_DAYS = max(MUTE_DAYS)
+MAX_DETAIL = 1_000  # characters of an item's detail: the one limit, for a raise and a note
 MAX_CHANGES = 20  # lines kept on a grouped item, newest first (ADR-0043 row 2)
 RANK = {None: 0, "info": 0, "low": 1, "medium": 2, "high": 3}
 # The one severity a source gap carries (ADR-0043 row 15: as set on the source, today
@@ -66,122 +31,8 @@ RANK = {None: 0, "info": 0, "low": 1, "medium": 2, "high": 3}
 GAP_SEVERITY = "medium"
 
 
-@dataclass(slots=True)
-class ItemEvent:
-    at: str
-    user_id: str | None
-    action: str  # close | reopen
-    reason: str | None
-    note: str | None
-
-
-@dataclass(slots=True)
-class AlertItem:
-    item_id: str
-    kind: str
-    subject: str
-    ref_id: str | None
-    title: str
-    detail: str
-    why: str | None
-    count: int | None
-    sources: list[str]
-    owner_id: str | None
-    shared: bool
-    range_start: str | None
-    range_end: str | None
-    created_at: str
-    state: str  # open | closed
-    closed_at: str | None
-    closed_by: str | None
-    close_reason: str | None
-    note: str | None
-    resolved: str | None  # the condition ended (a quiet source sending again)
-    schedule_id: str | None = None  # the schedule whose run fired, for its rows
-    severity: str | None = None  # high | medium, as stored; None for schedules and rules
-    # Who and which devices the item is about, from the rows that fired (ADR-0038 row 28).
-    people: list[str] = field(default_factory=list)
-    devices: list[str] = field(default_factory=list)
-    # How many devices and addresses the raise named, when it said (more than `devices`
-    # when the list was cut at MAX_NAMES); None for items that never said.
-    devices_total: int | None = None
-    # What an AI detection matched, when its drill needs it (ADR-0055): the paste sites of
-    # a paste-site item (rule 7), or the sensitivity label ids or plugin and agent ids a
-    # Copilot item matched (rules 3 and 4); empty for every other item.
-    hosts: list[str] = field(default_factory=list)
-    # An AI detection's AI usage service, the UTC hour of its hit ("YYYY-MM-DDTHH"), and the
-    # Activity rows it is about (ADR-0055 row 4): sessions (rules 5 and 6) or Copilot threads,
-    # for its chip, and a Copilot rule's drill. None and empty for every other item.
-    service: str | None = None
-    hit_hour: str | None = None
-    row_keys: list[str] = field(default_factory=list)
-    history: list[ItemEvent] = field(default_factory=list)
-    # The group (ADR-0043 row 1): one open item per entity, rule, and day; repeats add to
-    # `count` and `changes` and move `last_seen`.
-    entity: str | None = None
-    rule: str | None = None
-    day: str | None = None
-    last_seen: str | None = None
-    changes: list[str] = field(default_factory=list)
-    more: int = 0  # changes beyond MAX_CHANGES
-    follows: str | None = None  # the closed item this one follows (ADR-0049 3.1)
-    # Raised or grown by a rule re-run over reparsed events (D241): late, with the range of
-    # those events' times.
-    late: bool = False
-    late_start: str | None = None
-    late_end: str | None = None
-    # What this raise did: created the item, or raised its severity. Only these notify
-    # (row 4); a repeat that only adds to the count does not.
-    fresh: bool = False
-    rose: bool = False
-
-
-@dataclass(slots=True)
-class Mute:
-    mute_id: str
-    kind: str
-    subject: str
-    title: str
-    until: str
-    created_by: str | None
-    created_at: str
-    # When it stopped silencing alerts: ended by hand, or ran out; None while in force.
-    ended_at: str | None = None
-
-
-class AlertItems:
-    def __init__(
-        self,
-        meta: MetaDB,
-        audit: AuditLog,
-        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
-        tz: str = "UTC",
-        gap_min_back: timedelta = timedelta(minutes=15),
-        gap_max_notify: int = 3,
-        install_key: Callable[[], bytes] | None = None,
-    ) -> None:
-        # AI Watch items store references, not names (D242): see app.alerts.person_refs.
-        self.refs = PersonRefs(install_key)
-        # Flap guard for gaps (owner, 2026-11-03): see SourcesConfig.
-        self._gap_min_back = gap_min_back
-        self._gap_max_notify = gap_max_notify
-        self._meta = meta
-        self._audit = audit
-        self._clock = clock
-        try:  # the install's time zone draws the day boundary (ADR-0043 answer 1)
-            self._tz = ZoneInfo(tz)
-        except (ZoneInfoNotFoundError, ValueError):
-            self._tz = ZoneInfo("UTC")
-
-    def _now(self) -> str:
-        return self._clock().astimezone(UTC).isoformat()
-
-    def day_of(self, at: datetime | str) -> str:
-        """The install-time-zone day of an instant, YYYY-MM-DD."""
-        when = datetime.fromisoformat(at) if isinstance(at, str) else at
-        if when.tzinfo is None:
-            when = when.replace(tzinfo=UTC)
-        return when.astimezone(self._tz).date().isoformat()
+class AlertItems(ItemDecisions):
+    """The queue itself: raising, grouping, and the fixes run once at start."""
 
     # --- raising ------------------------------------------------------------------------
 
@@ -263,7 +114,7 @@ class AlertItems:
                         " WHERE item_id = ? AND state = 'open'",
                         (
                             title[:300],
-                            detail[:1_000],
+                            detail[:MAX_DETAIL],
                             (why or "")[:500] or None,
                             count,
                             json.dumps(sorted(set(sources or []))),
@@ -332,7 +183,7 @@ class AlertItems:
                     subject,
                     ref_id,
                     title[:300],
-                    detail[:1_000],
+                    detail[:MAX_DETAIL],
                     (why or "")[:500] or None,
                     count,
                     json.dumps(sorted(set(sources or []))),
@@ -369,13 +220,7 @@ class AlertItems:
             if also is not None:
                 also(con)
         if mute:
-            self._audit.write(
-                "alert.close",
-                "success",
-                None,
-                None,
-                {"item_id": item_id, "kind": kind, "subject": subject, "reason": "muted"},
-            )
+            self._audit_close(item_id, kind, subject, "muted")
         with self._meta.connect() as con:
             out = self._load(con, item_id)
         out.fresh = True
@@ -403,7 +248,7 @@ class AlertItems:
         ).fetchone()
         if r is None:
             return None
-        log = _changes(r["changes"])
+        log = changes_of(r["changes"])
         lines, more = log
         if line not in lines:
             lines.insert(0, line)
@@ -447,7 +292,9 @@ class AlertItems:
 
     def note(self, kind: Kind, entity: str, rule: str, at: tuple[str, str], text: str) -> bool:
         """Add `text` to the detail of the open item of this group raised or grown between
-        `at` (UTC ISO times), once (ADR-0055 rule 5 on the burst alert). False: none."""
+        `at` (UTC ISO times), once (ADR-0055 rule 5 on the burst alert). False: there is no
+        such item, or its detail has no room for the whole text (MAX_DETAIL): nothing is
+        written, never a part of it, and the caller raises what it has to say itself."""
         with self._meta.connect() as con:
             r = con.execute(
                 "SELECT item_id, detail FROM alert_items WHERE kind = ? AND entity = ?"
@@ -457,27 +304,13 @@ class AlertItems:
             ).fetchone()
             if r is None:
                 return False
-            if text not in r["detail"]:
-                con.execute(
-                    "UPDATE alert_items SET detail = ? WHERE item_id = ?",
-                    (f"{r['detail']} {text}".strip()[:1_000], r["item_id"]),
-                )
+            detail = r["detail"] if text in r["detail"] else f"{r['detail']} {text}".strip()
+            if len(detail) > MAX_DETAIL:
+                return False
+            con.execute(
+                "UPDATE alert_items SET detail = ? WHERE item_id = ?", (detail, r["item_id"])
+            )
         return True
-
-    def marks(self, start: datetime, end: datetime) -> list[AlertItem]:
-        """AI detection items whose hit falls in [start, end), for their chips on AI usage
-        Activity (ADR-0055 row 4): open or closed, except closed as a false positive. The
-        caller keeps those whose sources the viewer may read."""
-        lo = start.astimezone(UTC).strftime("%Y-%m-%dT%H")
-        hi = end.astimezone(UTC).strftime("%Y-%m-%dT%H")
-        with self._meta.connect() as con:
-            rows = con.execute(
-                "SELECT a.*, NULL AS run_schedule FROM alert_items a WHERE a.kind = 'ai_watch'"
-                " AND a.service IS NOT NULL AND a.hit_hour BETWEEN ? AND ?"
-                " AND coalesce(a.close_reason, '') <> 'false_positive' LIMIT 20000",
-                (lo, hi),
-            ).fetchall()
-        return [self.render(_item(r)) for r in rows]
 
     def merge_open_duplicates(self) -> int:
         """Once at start (ADR-0043 row 5): give open items raised before grouping their
@@ -509,7 +342,7 @@ class AlertItems:
                          json.dumps({"lines": [line], "more": 0}), r["item_id"]),
                     )  # fmt: skip
                     continue
-                lines, more = _changes(into["changes"])
+                lines, more = changes_of(into["changes"])
                 line = (r["why"] or r["title"])[:300]
                 if line not in lines:
                     lines.append(line)
@@ -543,19 +376,6 @@ class AlertItems:
             )
             return cur.rowcount
 
-    def open_gaps(self) -> dict[str, tuple[str, str]]:
-        """Each source's open, unresolved source gap alert: source id to (item id, when it
-        last fired). What the Dashboard footer and Health count as a gap, so they agree with
-        the Alerts page (review item 3, 2026-11-06). Gaps of one machine's queue
-        (`source/machine`) are not a source's gap."""
-        with self._meta.connect() as con:
-            rows = con.execute(
-                "SELECT subject, item_id, coalesce(last_seen, created_at) AS at"
-                " FROM alert_items WHERE kind = 'gap' AND state = 'open' AND resolved IS NULL"
-                " AND instr(subject, '/') = 0 ORDER BY created_at"
-            ).fetchall()
-        return {r["subject"]: (r["item_id"], r["at"]) for r in rows}
-
     def close_superseded(
         self, why_superseded: Callable[[AlertItem], str | None], fix_id: str
     ) -> list[str]:
@@ -576,11 +396,11 @@ class AlertItems:
             ).fetchall()
             now = self._now()
             for r in rows:
-                item = _item(r)
+                item = item_of(r)
                 why = why_superseded(item)
                 if why is None:
                     continue
-                note = f"{SUPERSEDED_NOTE}: {why}"
+                note = f"{LABELS['superseded']}: {why}"
                 self._set_closed(con, item.item_id, None, "superseded", note, now)
                 closed.append((item, note))
             con.execute(
@@ -588,19 +408,8 @@ class AlertItems:
                 (fix_id, now, len(closed)),
             )
         for item, note in closed:
-            self._audit.write(
-                "alert.close",
-                "success",
-                None,
-                None,
-                {
-                    "item_id": item.item_id,
-                    "kind": item.kind,
-                    "subject": item.subject,
-                    "reason": "superseded",
-                    "note": note,
-                    "fix": fix_id,
-                },
+            self._audit_close(
+                item.item_id, item.kind, item.subject, "superseded", note=note, fix=fix_id
             )
         return [i.item_id for i, _ in closed]
 
@@ -617,442 +426,6 @@ class AlertItems:
                 " WHERE kind = ? AND (ref_id = ? OR (entity = ? AND rule = ? AND state = 'open'))",
                 (text[:300], now, kind, ref_id, *(group or (None, None))),
             )
-
-    # --- reading ------------------------------------------------------------------------
-
-    def sees(self, item: AlertItem, user: User) -> bool:
-        """May the viewer know the item exists (before the Restricted check)?"""
-        return can_see(item.owner_id, item.shared, user)
-
-    def items(
-        self,
-        user: User,
-        state: str = "open",
-        limit: int = 200,
-        closed_from: datetime | None = None,
-        closed_to: datetime | None = None,
-    ) -> list[AlertItem]:
-        """The viewer's items in a state, newest first; closed ones as `closed` lists them."""
-        if state == "closed":
-            return self.closed(user, limit, closed_from, closed_to)[0]
-        base = (
-            "SELECT a.*, r.schedule_id AS run_schedule FROM alert_items a"
-            " LEFT JOIN schedule_runs r ON r.run_id = a.ref_id"
-        )
-        with self._meta.connect() as con:
-            if state == "all":
-                rows = con.execute(
-                    base + " ORDER BY a.created_at DESC LIMIT ?", (limit,)
-                ).fetchall()
-            else:
-                rows = con.execute(
-                    base + " WHERE a.state = ? ORDER BY a.created_at DESC LIMIT ?",
-                    (state, limit),
-                ).fetchall()
-        return [self.render(i) for i in (_item(r) for r in rows) if self.sees(i, user)]
-
-    def closed(
-        self,
-        user: User,
-        limit: int = 200,
-        closed_from: datetime | None = None,
-        closed_to: datetime | None = None,
-    ) -> tuple[list[AlertItem], bool]:
-        """The viewer's closed items, newest closed first, and whether more exist than
-        `limit`. `closed_from` and `closed_to` keep those closed in that window (the Time
-        filter of Alerts > Closed). The cap counts only items the viewer may know of, so
-        another person's private items never push the viewer's own out of the list."""
-        # Close times are stored as UTC ISO text, so they compare as text. An open side
-        # is an empty lower bound, or an upper bound above any time.
-        lower = closed_from.astimezone(UTC).isoformat() if closed_from else ""
-        upper = closed_to.astimezone(UTC).isoformat() if closed_to else "9999"
-        out: list[AlertItem] = []
-        with self._meta.connect() as con:
-            cur = con.execute(
-                "SELECT a.*, r.schedule_id AS run_schedule FROM alert_items a"
-                " LEFT JOIN schedule_runs r ON r.run_id = a.ref_id"
-                # An item closed before close times were kept counts by when it was raised.
-                " WHERE a.state = 'closed' AND COALESCE(a.closed_at, a.created_at) >= ?"
-                " AND COALESCE(a.closed_at, a.created_at) <= ?"
-                " ORDER BY COALESCE(a.closed_at, a.created_at) DESC, a.created_at DESC",
-                (lower, upper),
-            )
-            for r in cur:
-                item = _item(r)
-                if not self.sees(item, user):
-                    continue
-                if len(out) == limit:
-                    return [self.render(i) for i in out], True
-                out.append(item)
-        return [self.render(i) for i in out], False
-
-    def get(self, item_id: str, user: User) -> AlertItem:
-        return self.render(self._stored(item_id, user))
-
-    def _stored(self, item_id: str, user: User) -> AlertItem:
-        with self._meta.connect() as con:
-            item = self._load(con, item_id)
-        if not self.sees(item, user):
-            raise NotFoundError("No such alert")
-        return item
-
-    def render(self, item: AlertItem) -> AlertItem:
-        """An AI Watch item as read: each person reference back as the name in its people
-        (D242). What a viewer without View people in AI usage sees is masked after this."""
-        if item.kind != "ai_watch":
-            return item
-        known = self.refs.known(item.people)
-        r = self.refs.render
-        item.subject = r(item.subject, known) or ""
-        item.title = r(item.title, known) or ""
-        item.detail = r(item.detail, known) or ""
-        item.ref_id, item.why = r(item.ref_id, known), r(item.why, known)
-        item.entity = r(item.entity, known)
-        item.changes = [r(c, known) or "" for c in item.changes]
-        return item
-
-    def subject_of(self, item_id: str) -> str:
-        """The subject as stored: what dedup, groups, and mutes match (D242)."""
-        with self._meta.connect() as con:
-            row = con.execute(
-                "SELECT subject FROM alert_items WHERE item_id = ?", (item_id,)
-            ).fetchone()
-        if row is None:
-            raise NotFoundError("No such alert")
-        return str(row["subject"])
-
-    def _load(self, con: sqlite3.Connection, item_id: str) -> AlertItem:
-        r = con.execute(
-            "SELECT a.*, r.schedule_id AS run_schedule FROM alert_items a"
-            " LEFT JOIN schedule_runs r ON r.run_id = a.ref_id WHERE a.item_id = ?",
-            (item_id,),
-        ).fetchone()
-        if r is None:
-            raise NotFoundError("No such alert")
-        item = _item(r)
-        item.history = [
-            ItemEvent(h["at"], h["user_id"], h["action"], h["reason"], h["note"])
-            for h in con.execute(
-                "SELECT * FROM alert_item_history WHERE item_id = ? ORDER BY at, rowid",
-                (item_id,),
-            )
-        ]
-        return item
-
-    # --- deciding -----------------------------------------------------------------------
-
-    def close(
-        self,
-        item_id: str,
-        user: User,
-        reason: str,
-        note: str | None,
-        ip: str | None,
-        bulk: bool = False,
-    ) -> AlertItem:
-        if reason not in REASONS:
-            raise ParamInvalidError("Choose a reason")
-        note = (note or "").strip() or None
-        if reason in NOTE_REQUIRED and not note:
-            raise ParamInvalidError(f"Add a note for {REASONS[reason]}")
-        if note and len(note) > MAX_NOTE:
-            raise ParamInvalidError(f"Notes are at most {MAX_NOTE:,} characters")
-        item = self.get(item_id, user)
-        if item.state == "closed":
-            raise ConflictError("This alert is already closed")
-        with self._meta.connect() as con:
-            self._set_closed(con, item_id, user.user_id, reason, note, self._now())
-            item = self._load(con, item_id)  # as stored: the audit row names no one
-        self._audit.write(
-            "alert.close",
-            "success",
-            user.user_id,
-            ip,
-            {
-                "item_id": item_id,
-                "kind": item.kind,
-                "subject": item.subject,
-                "reason": reason,
-                "note": note,
-                **({"bulk": True} if bulk else {}),
-            },
-        )
-        return self.render(item)
-
-    def _set_closed(
-        self,
-        con: sqlite3.Connection,
-        item_id: str,
-        user_id: str | None,
-        reason: str,
-        note: str | None,
-        now: str,
-    ) -> None:
-        con.execute(
-            "UPDATE alert_items SET state = 'closed', closed_at = ?, closed_by = ?,"
-            " close_reason = ?, note = ? WHERE item_id = ?",
-            (now, user_id, reason, note, item_id),
-        )
-        con.execute(
-            "INSERT INTO alert_item_history (item_id, at, user_id, action, reason, note)"
-            " VALUES (?, ?, ?, 'close', ?, ?)",
-            (item_id, now, user_id, reason, note),
-        )
-
-    def open_subjects(self, kind: Kind, prefix: str) -> set[str]:
-        """Subjects of open items of one kind starting with `prefix` ("mcp:")."""
-        with self._meta.connect() as con:
-            rows = con.execute(
-                "SELECT DISTINCT subject FROM alert_items WHERE kind = ? AND state = 'open'"
-                " AND substr(subject, 1, ?) = ?",
-                (kind, len(prefix), prefix),
-            ).fetchall()
-        return {r["subject"] for r in rows}
-
-    def close_subject(
-        self, kind: Kind, subject: str, user: User, reason: str, note: str, ip: str | None
-    ) -> int:
-        """Close every open item about one subject, for a decision made elsewhere: marking
-        an AI service or MCP server approved or not approved answers its review items
-        (ADR-0035 row 11). Each close is audited like one made on Alerts."""
-        with self._meta.connect() as con:
-            ids = [
-                r["item_id"]
-                for r in con.execute(
-                    "SELECT item_id FROM alert_items WHERE kind = ? AND subject = ?"
-                    " AND state = 'open'",
-                    (kind, subject),
-                )
-            ]
-            now = self._now()
-            for item_id in ids:
-                self._set_closed(con, item_id, user.user_id, reason, note, now)
-        for item_id in ids:
-            self._audit.write(
-                "alert.close",
-                "success",
-                user.user_id,
-                ip,
-                {
-                    "item_id": item_id,
-                    "kind": kind,
-                    "subject": subject,
-                    "reason": reason,
-                    "note": note,
-                },
-            )
-        return len(ids)
-
-    def close_resolved(self, kind: Kind, subject: str, note: str) -> int:
-        """The server closes every open item about one subject as Resolved, because the
-        condition it raised for ended (a backup succeeded). No user; audited as
-        `alert.close` like any close."""
-        with self._meta.connect() as con:
-            ids = [
-                r["item_id"]
-                for r in con.execute(
-                    "SELECT item_id FROM alert_items WHERE kind = ? AND subject = ?"
-                    " AND state = 'open'",
-                    (kind, subject),
-                )
-            ]
-            now = self._now()
-            for item_id in ids:
-                self._set_closed(con, item_id, None, "resolved", note, now)
-        for item_id in ids:
-            self._audit.write(
-                "alert.close",
-                "success",
-                None,
-                None,
-                {"item_id": item_id, "kind": kind, "subject": subject, "reason": "resolved"},
-            )
-        return len(ids)
-
-    def reopen(self, item_id: str, user: User, ip: str | None) -> AlertItem:
-        item = self.get(item_id, user)
-        if item.state == "open":
-            raise ConflictError("This alert is already open")
-        now = self._now()
-        with self._meta.connect() as con:
-            con.execute(
-                "UPDATE alert_items SET state = 'open', closed_at = NULL, closed_by = NULL,"
-                " close_reason = NULL, note = NULL WHERE item_id = ?",
-                (item_id,),
-            )
-            con.execute(
-                "INSERT INTO alert_item_history (item_id, at, user_id, action)"
-                " VALUES (?, ?, ?, 'reopen')",
-                (item_id, now, user.user_id),
-            )
-            item = self._load(con, item_id)
-        self._audit.write(
-            "alert.reopen",
-            "success",
-            user.user_id,
-            ip,
-            {"item_id": item_id, "kind": item.kind, "subject": item.subject},
-        )
-        return self.render(item)
-
-    # --- muting (admins only; checked here as well as on the route) ---------------------
-
-    def mutes(
-        self,
-        since: datetime | None = None,
-        before: datetime | None = None,
-        ended: bool = False,
-    ) -> list[Mute]:
-        """Active mutes as read: an AI Watch mute's names are those of the newest item
-        about its subject (D242). With `ended`, also the mutes that were in force at some
-        point in the window (`since`, `before`; either or both may be open) and have
-        ended, after the active ones: a mute in force now is listed whatever the window."""
-        out: list[Mute] = []
-        now = self._now()
-        with self._meta.connect() as con:
-            rows = con.execute(
-                "SELECT *, NULL AS stopped FROM alert_mutes"
-                " WHERE ended_at IS NULL AND until > ? ORDER BY until",
-                (now,),
-            ).fetchall()
-            if ended:
-                # Ended by hand at `ended_at`, or ran out at `until`: whichever came first.
-                rows += con.execute(
-                    "SELECT * FROM (SELECT *, MIN(COALESCE(ended_at, until), until) AS stopped"
-                    " FROM alert_mutes WHERE NOT (ended_at IS NULL AND until > ?))"
-                    " WHERE stopped >= ? AND created_at <= ? ORDER BY stopped DESC LIMIT 200",
-                    (
-                        now,
-                        since.astimezone(UTC).isoformat() if since else "",
-                        before.astimezone(UTC).isoformat() if before else now,
-                    ),
-                ).fetchall()
-            for r in rows:
-                subject, title = r["subject"], r["title"]
-                if r["kind"] == "ai_watch" and "{p:" in subject + title:
-                    had = con.execute(
-                        "SELECT people FROM alert_items WHERE kind = ? AND subject = ?"
-                        " ORDER BY created_at DESC LIMIT 1",
-                        (r["kind"], subject),
-                    ).fetchone()
-                    known = self.refs.known(json.loads(had["people"] or "[]") if had else [])
-                    subject = self.refs.render(subject, known) or ""
-                    title = self.refs.render(title, known) or ""
-                out.append(
-                    Mute(r["mute_id"], r["kind"], subject, title, r["until"],
-                         r["created_by"], r["created_at"], r["stopped"])
-                )  # fmt: skip
-        return out
-
-    def mute(self, item_id: str, days: int, user: User, ip: str | None) -> Mute:
-        """Mute new items like this one (same kind and subject) for `days`."""
-        if user.role != "admin":
-            raise ForbiddenError("Only administrators can mute alerts")
-        if days not in MUTE_DAYS:
-            raise ParamInvalidError("Mute for 7 or 30 days")
-        item = self._stored(item_id, user)  # its subject as stored matches new items
-        now = self._clock().astimezone(UTC)
-        until = (now + timedelta(days=days)).isoformat()
-        mute_id = str(uuid.uuid4())
-        with self._meta.connect() as con:
-            # One mute per subject: a new one replaces the old.
-            con.execute(
-                "UPDATE alert_mutes SET ended_at = ?, ended_by = ?"
-                " WHERE kind = ? AND subject = ? AND ended_at IS NULL",
-                (now.isoformat(), user.user_id, item.kind, item.subject),
-            )
-            con.execute(
-                "INSERT INTO alert_mutes (mute_id, kind, subject, title, until, created_by,"
-                " created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    mute_id,
-                    item.kind,
-                    item.subject,
-                    item.title,
-                    until,
-                    user.user_id,
-                    now.isoformat(),
-                ),
-            )
-        self._audit.write(
-            "alert.mute",
-            "success",
-            user.user_id,
-            ip,
-            {"kind": item.kind, "subject": item.subject, "days": days, "until": until},
-        )
-        return next(m for m in self.mutes() if m.mute_id == mute_id)
-
-    def unmute(self, mute_id: str, user: User, ip: str | None) -> None:
-        if user.role != "admin":
-            raise ForbiddenError("Only administrators can mute alerts")
-        with self._meta.connect() as con:
-            r = con.execute(
-                "SELECT kind, subject FROM alert_mutes WHERE mute_id = ? AND ended_at IS NULL",
-                (mute_id,),
-            ).fetchone()
-            if r is None:
-                raise NotFoundError("No such mute")
-            con.execute(
-                "UPDATE alert_mutes SET ended_at = ?, ended_by = ? WHERE mute_id = ?",
-                (self._now(), user.user_id, mute_id),
-            )
-        self._audit.write(
-            "alert.unmute",
-            "success",
-            user.user_id,
-            ip,
-            {"kind": r["kind"], "subject": r["subject"]},
-        )
-
-
-def can_see(owner_id: str | None, shared: bool, user: User) -> bool:
-    """Items the system raised, shared ones, the viewer's own, and every one for an admin."""
-    return owner_id is None or shared or user.role == "admin" or owner_id == user.user_id
-
-
-def _item(r: sqlite3.Row) -> AlertItem:
-    return AlertItem(
-        item_id=r["item_id"],
-        kind=r["kind"],
-        subject=r["subject"],
-        ref_id=r["ref_id"],
-        title=r["title"],
-        detail=r["detail"],
-        why=r["why"],
-        count=r["count"],
-        sources=json.loads(r["sources"] or "[]"),
-        owner_id=r["owner_id"],
-        shared=bool(r["shared"]),
-        range_start=r["range_start"],
-        range_end=r["range_end"],
-        created_at=r["created_at"],
-        state=r["state"],
-        closed_at=r["closed_at"],
-        closed_by=r["closed_by"],
-        close_reason=r["close_reason"],
-        note=r["note"],
-        resolved=r["resolved"],
-        schedule_id=r["run_schedule"],
-        severity=r["severity"],
-        people=json.loads(r["people"] or "[]"),
-        devices=json.loads(r["devices"] or "[]"),
-        devices_total=r["devices_total"],
-        hosts=json.loads(r["hosts"] or "[]"),
-        service=r["service"],
-        hit_hour=r["hit_hour"],
-        row_keys=json.loads(r["row_keys"] or "[]"),
-        entity=r["entity"],
-        rule=r["rule"],
-        day=r["day"],
-        last_seen=r["last_seen"],
-        changes=_changes(r["changes"])[0],
-        more=_changes(r["changes"])[1],
-        follows=r["follows"],
-        late=bool(r["late"]),
-        late_start=r["late_start"],
-        late_end=r["late_end"],
-    )
 
 
 def _mark_late(con: sqlite3.Connection, item_id: str, late: tuple[str, str] | None) -> None:
@@ -1083,26 +456,14 @@ def _since(at: str | None, now: str) -> timedelta | None:
     return datetime.fromisoformat(now) - datetime.fromisoformat(at)
 
 
-def _changes(raw: str | None) -> tuple[list[str], int]:
-    try:
-        v = json.loads(raw or "{}")
-    except ValueError:
-        return [], 0
-    return [str(x) for x in v.get("lines", [])], int(v.get("more", 0))
-
-
 def backfill_group(kind: str, subject: str, ref_id: str | None) -> tuple[str, str] | None:
     """The group of an item raised before grouping (ADR-0043 row 5), from how each raiser
     named it; None for standing review items, which stay one per subject."""
     if kind == "ai_watch":
-        if subject.startswith("agent:") and ref_id and ref_id.startswith(subject + ":"):
-            what = ref_id[len(subject) + 1 :]
-            if what == "agent":
-                return None
-            return subject, "agent_busy" if what.startswith("busy:") else "agent_change"
         if subject.startswith("sensitive:"):
             return subject, "sensitive"
-        return None
+        rule = agent_rule(subject, ref_id)
+        return (subject, rule) if rule else None
     if kind == "gap":
         return subject, "queue" if "/" in subject else "gap"
     if kind == "rule" and subject.startswith("refusals:"):

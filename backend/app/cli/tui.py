@@ -191,8 +191,10 @@ class Tui(App[None]):
         try:
             if first:
                 data = cursor.latest(TAIL_LINES)
-                if data["rows"]:
+                if data["rows"] and cursor is self._cursor:  # else another source was picked
                     self.call_from_thread(self.write_tail, data["rows"])
+            if gen != self._gen or self.tail_paused:  # it would take the current one's place
+                return
             since, after = cursor.cursor()
             for event, body in self.api.live(
                 cursor.follow_sql(), "tui", since, after,

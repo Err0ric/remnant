@@ -1,7 +1,7 @@
 import type { SessionStep } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { zoneIfRepeated } from "@/lib/localTime";
-import { stamp } from "@/features/overview/time";
+import { stamp } from "@/lib/time";
 import { groupTurns, ledTo, type ToolCall, type Turn } from "./sessionTurns";
 
 /** "3 h", "2 d": how late a queued step arrived. */

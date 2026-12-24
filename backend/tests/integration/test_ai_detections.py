@@ -14,6 +14,8 @@ import pytest
 
 from app.ai import detections
 from app.ai.alert_codes import codes_on
+from app.ai.watch_base import ON_BURST
+from app.alerts.items import MAX_DETAIL
 from app.ingest.records import DecodedLine
 from app.ingest.writer import LakeWriter
 from app.templates.loader import parse_template
@@ -375,3 +377,25 @@ def test_session_chips_only_on_the_session_that_fired(lab: dict[str, Any]) -> No
         for r in rows
         if r["kind"] == "hourly"
     )
+
+
+def test_a_full_burst_item_leaves_the_mcp_failure_its_own_alert(
+    lab: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The burst item's detail has no room for the sentence: nothing is cut into it, the
+    hit is not recorded as carried, and the MCP failure alert is raised as its own item."""
+    watch, items = lab["app"].state.ai_watch, lab["app"].state.alert_items
+    monkeypatch.setattr(watch, "_blocked_burst", 3)
+    monkeypatch.setattr(items, "_clock", lambda: AT + timedelta(minutes=30))
+    watch._account_and_blocked(AT + timedelta(minutes=30))
+    full = "x" * MAX_DETAIL
+    with lab["app"].state.meta.connect() as con:
+        con.execute("UPDATE alert_items SET detail = ? WHERE rule = 'blocked_calls'", (full,))
+    monkeypatch.setattr(items, "_clock", lambda: CHECK)
+    found = _check(lab["app"])
+    assert "MCP server wiki" in found[("mcp_failures", ALICE)]["why"]
+    with lab["app"].state.meta.connect() as con:
+        details = con.execute("SELECT detail FROM alert_items WHERE rule = 'blocked_calls'")
+        assert {r["detail"] for r in details} == {full}
+        carried = "SELECT count(*) FROM ai_agent_items WHERE item_kind = ?"
+        assert con.execute(carried, (ON_BURST,)).fetchone()[0] == 0

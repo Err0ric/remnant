@@ -16,9 +16,8 @@ from app.ingest.writer import LakeWriter
 from app.main import create_app
 from app.search.ask_drill import drill_sql
 from app.search.ask_summary import TEMPLATE, sample
-from app.search.identity import identity_values
 from app.search.library import LIBRARY_DIR, Pack, load, load_dir
-from app.search.params import bind, compile_sql
+from app.search.params import bind, compile_sql, identity_values
 from app.templates.loader import parse_template
 from app.templates.runtime import TemplateNormalizer
 

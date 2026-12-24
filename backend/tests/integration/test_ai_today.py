@@ -66,24 +66,25 @@ def test_prefilter_keeps_every_form_of_a_name(tmp_path: Path) -> None:
     """The substring test before normalizing never drops a form the key matches."""
     import duckdb
 
-    from app.search.identity import IdentityMap
-    from app.search.timeline import _mine
+    from app.ai.identity import IdentityMap, person_match
 
     ident = IdentityMap(domains=["example.com"])
     keys = ident.keys_for("jordan.doe")
+    cond, bound = person_match(ident, keys)
     names = ["jordan.doe", "JORDAN.DOE@example.com", "CORP\\Jordan.Doe", " jordan.doe ",
              "jordan.doe@other.example", "jordan", "doe", None]  # fmt: skip
+    cond, bound = person_match(ident, keys)
     con = duckdb.connect()
     con.execute("CREATE TABLE events (actor_user_name VARCHAR)")
     con.executemany("INSERT INTO events VALUES (?)", [(n,) for n in names])
     got = {
         r[0]
-        for r in con.execute(
-            f"SELECT actor_user_name FROM events WHERE {_mine(ident, keys)}"
-        ).fetchall()
+        for r in con.execute(f"SELECT actor_user_name FROM events WHERE {cond}", bound).fetchall()
     }
-    full = _mine(ident, keys).split(" AND ", 1)[1][:-1]
+    full = cond.split(" AND ", 1)[1][:-1]
+    plain = {"keys": bound["keys"], "id_org": bound["id_org"]}
     want = {
-        r[0] for r in con.execute(f"SELECT actor_user_name FROM events WHERE {full}").fetchall()
+        r[0]
+        for r in con.execute(f"SELECT actor_user_name FROM events WHERE {full}", plain).fetchall()
     }
     assert got == want and "CORP\\Jordan.Doe" in got and "jordan" not in got

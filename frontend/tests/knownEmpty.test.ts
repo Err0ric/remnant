@@ -36,18 +36,36 @@ describe("what the Dashboard knows is empty before its sections answer (item 27)
     expect(knownEmpty("7d", [], undefined, NOW).detections).toBe(false);
   });
 
-  it("calls Attacks and access empty when every source it counts went quiet before the window", () => {
+  it("calls Attacks and access empty when every source it counts went quiet before the window before", () => {
     const quiet = overview(
       {},
-      { lin_auth: "2026-11-15T16:15:00Z", dns: null, m365_signin: NOW.toISOString() },
+      { lin_auth: "2026-11-14T16:15:00Z", dns: null, m365_signin: NOW.toISOString() },
     );
     const sources = [file("lin_auth"), file("dns"), m365];
     // The Microsoft 365 source is not one Attacks and access counts.
     expect(knownEmpty("24h", sources, quiet, NOW).attacks).toBe(true);
     expect(knownEmpty("7d", sources, quiet, NOW).attacks).toBe(false);
+    // Quiet since inside the window before: the server's section counts that window too
+    // (its failures, compared), so the section loads, as Detections does (no jump from the
+    // empty card to the full section when its answer comes).
+    const lately = overview({}, { lin_auth: "2026-11-15T16:15:00Z", dns: null });
+    expect(knownEmpty("24h", sources, lately, NOW).attacks).toBe(false);
     const fresh = overview({}, { lin_auth: "2026-11-17T05:00:00Z", dns: null });
     expect(knownEmpty("24h", sources, fresh, NOW).attacks).toBe(false);
     // A source the Overview does not list is not known to be quiet.
     expect(knownEmpty("24h", [file("lin_auth"), file("vpn")], quiet, NOW).attacks).toBe(false);
+  });
+
+  it("leaves out sources that cannot hold a sign-in, however fresh (the CI lab's AI DNS log)", () => {
+    // The lab's sign-in sources went quiet weeks ago; its DNS log has events from today.
+    const lab = overview({}, { lin_auth: "2026-10-09T20:01:06Z", ai_dns: "2026-11-17T06:00:00Z" });
+    const dns = { ...file("ai_dns"), sign_ins: false };
+    expect(knownEmpty("7d", [file("lin_auth"), dns], lab, NOW).attacks).toBe(true);
+    // Not said (an older server): counted, as before.
+    expect(knownEmpty("7d", [file("lin_auth"), file("ai_dns")], lab, NOW).attacks).toBe(false);
+    // Only sources that cannot hold one: nothing but the server's own events could fill it.
+    expect(knownEmpty("7d", [dns], lab, NOW).attacks).toBe(true);
+    // No source listed (the sources read failed): nothing is known.
+    expect(knownEmpty("7d", undefined, lab, NOW).attacks).toBe(false);
   });
 });

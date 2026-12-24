@@ -11,6 +11,7 @@ from datetime import datetime
 from time import monotonic
 from typing import Literal
 
+from app.ai.identity import IdentityMap
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.llm.ask_router import Route, route
 from app.llm.gate import LLMGate
@@ -28,7 +29,6 @@ from app.search.ask_route import (
     rank,
     taken,
 )
-from app.search.identity import IdentityMap
 from app.search.library import Library
 from app.search.params import IDENTITY_PARAMS, compile_sql, placeholders, uses_identities
 

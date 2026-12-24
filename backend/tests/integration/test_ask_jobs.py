@@ -69,17 +69,21 @@ def _slow(lab: dict[str, Any], sql_s: float = 0.0, summary_s: float = 0.0) -> No
     lab["app"].state.gate._factory = factory
 
 
-def _timed(call: Callable[[], Any]) -> Any:
+def _timed(call: Callable[[], Any], timed: bool = True) -> Any:
+    """`timed` is False only where the model answers at once: no request can block on it
+    there, and a 1 s wall-clock bound measures only the runner's load."""
     t0 = time.monotonic()
     res = call()
-    assert time.monotonic() - t0 < FAST_S, "a request blocked on the model"
+    assert not timed or time.monotonic() - t0 < FAST_S, "a request blocked on the model"
     return res
 
 
-def _until(c: Any, job_id: str, done: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
+def _until(
+    c: Any, job_id: str, done: Callable[[dict[str, Any]], bool], timed: bool = True
+) -> dict[str, Any]:
     end = time.monotonic() + 10
     while time.monotonic() < end:
-        res = _timed(lambda: c.get(f"/api/ask/jobs/{job_id}"))
+        res = _timed(lambda: c.get(f"/api/ask/jobs/{job_id}"), timed)
         assert res.status_code == 200, res.text  # never a 5xx, failed or not
         body: dict[str, Any] = res.json()
         if done(body):
@@ -88,8 +92,10 @@ def _until(c: Any, job_id: str, done: Callable[[dict[str, Any]], bool]) -> dict[
     raise AssertionError("the job did not get there in time")
 
 
-def _submit(c: Any, **body: object) -> dict[str, Any]:
-    res = _timed(lambda: c.post("/api/ask/jobs", json={"question": "events by host", **body}))
+def _submit(c: Any, timed: bool = True, **body: object) -> dict[str, Any]:
+    res = _timed(
+        lambda: c.post("/api/ask/jobs", json={"question": "events by host", **body}), timed
+    )
     assert res.status_code == 202, res.text
     out: dict[str, Any] = res.json()
     return out
@@ -144,8 +150,10 @@ def test_a_slow_query_call_times_out_cleanly(lab: dict[str, Any]) -> None:  # no
     lab["app"].state.gate.model_timeout_s = 0.5
     _slow(lab, sql_s=200)
     ana = login(lab, "ana")
-    job = _submit(ana)
-    end = _until(ana, job["job_id"], lambda b: b["state"] != "running")
+    # The model stops at 0.5 s, under FAST_S, so the bound could not catch a blocked
+    # request here (the 1.5 s tests do) and would measure only the runner's load.
+    job = _submit(ana, timed=False)
+    end = _until(ana, job["job_id"], lambda b: b["state"] != "running", timed=False)
     assert end["state"] == "failed" and end["result"] is None
     assert end["error"] == {"code": "model_timeout", "message": SQL_TIMED_OUT}
     assert [(s["name"], s["state"]) for s in end["steps"]] == [("sql", "timed_out")]
@@ -153,7 +161,7 @@ def test_a_slow_query_call_times_out_cleanly(lab: dict[str, Any]) -> None:  # no
     (req,) = [(o, d) for a, o, d in _audit(lab) if a == "ask.request"]
     assert req[0] == "failure" and req[1]["error"] == "ModelTimeoutError"
     # The person may ask again at once: the job gave back their turn.
-    _until(ana, _submit(ana)["job_id"], lambda b: b["state"] != "running")
+    _until(ana, _submit(ana, timed=False)["job_id"], lambda b: b["state"] != "running", False)
 
 
 def test_a_slow_summary_times_out_and_the_rows_stay(lab: dict[str, Any]) -> None:  # noqa: F811
@@ -161,7 +169,8 @@ def test_a_slow_summary_times_out_and_the_rows_stay(lab: dict[str, Any]) -> None
     _slow(lab, summary_s=200)
     lab["script"].replies = [answer(SQL)]
     ana = login(lab, "ana")
-    end = _until(ana, _submit(ana)["job_id"], lambda b: b["state"] != "running")
+    job = _submit(ana, timed=False)  # 0.5 s limit: see the test above
+    end = _until(ana, job["job_id"], lambda b: b["state"] != "running", timed=False)
     assert end["state"] == "done" and end["error"] is None
     assert end["result"]["row_count"] == 8 and end["ask"]["sql"] == SQL
     assert end["steps"][-1]["name"] == "summary" and end["steps"][-1]["state"] == "timed_out"
@@ -234,8 +243,8 @@ def test_once_a_job_shows_finished_the_person_may_ask_again_at_once(lab: dict[st
     counts = "SELECT source_id, count(*) AS n FROM events GROUP BY 1"  # no summary step
     lab["script"].replies = [answer(counts) for _ in range(15)]
     ana = login(lab, "ana")
-    job_id = _submit(ana)["job_id"]
+    job_id = _submit(ana, timed=False)["job_id"]  # the model answers at once here
     for _ in range(14):
-        _until(ana, job_id, lambda b: b["state"] != "running")
-        job_id = _submit(ana)["job_id"]  # a 429 here fails: the turn came back first
-    _until(ana, job_id, lambda b: b["state"] != "running")
+        _until(ana, job_id, lambda b: b["state"] != "running", timed=False)
+        job_id = _submit(ana, timed=False)["job_id"]  # a 429 here fails: the turn came back first
+    _until(ana, job_id, lambda b: b["state"] != "running", timed=False)

@@ -2,6 +2,10 @@
 
 Status: **Accepted** 2026-11-12 by the owner (decisions D246, D247, D248). Written 2026-11-11 by the design chat and checked by the owner against main 8dad512; mockups approved 2026-11-11. With the acceptance the owner set panel titles to 14px at 600, as the type scale in 3.10 says (the draft's 3.8 said 13px).
 
+Amended by ADR-0058 (accepted 2026-12-05, D295): sections 3.2 and 3.6 (the place of Reports; the report document is a second exception beside Ask AI).
+
+Amended by ADR-0059 (accepted 2026-12-23, D301): section 3.2 and the acceptance checks, the rail holds at most 11 entries, with Live under Monitor after Alerts.
+
 Supersedes: the Dashboard Health banner in D243 (owner decision 2026-11-11), see 3.9. The D243 restricted note stays.
 
 Amends: ADR-0038 edit 10 (rail lists sub-pages), D199 (tree guide lines), D70 (rail order), DESIGN.md sections 2, 3, 4, 5, 6.2a, 6.2b, 6.2e, 6.3, 7, 8, 11, and CLAUDE.md section 3 (which still says "tokens.css from DESIGN.md section 9"; it becomes "sections 2 and 11").
@@ -41,12 +45,13 @@ The Dashboard's Needs you list includes AI Watch items (owner, 2026-11-11).
 | One work queue per kind | Alerts is the only alert queue. AI usage > Inventory is the only governance queue |
 | Role scoping | Rail entries, tabs, and Settings sections a role cannot use are not shown |
 
-### 3.2 Rail (10 entries)
+### 3.2 Rail (11 entries; 10 before ADR-0059)
 
 | Group | Page | Tabs |
 |---|---|---|
 | Monitor | Dashboard | none (dashboard picker in the header) |
 | Monitor | Alerts (open count) | Queue, Rules, Schedules |
+| Monitor | Live (ADR-0059) | none |
 | Investigate | Logs | Search, Saved searches |
 | Investigate | Ask AI | none |
 | Investigate | People & devices | People, Devices, Saved investigations |
@@ -348,7 +353,7 @@ The Builder ports the check to `scripts/check-contrast.py` so CI fails when a to
 
 ## 6. Acceptance checks
 
-- Rail shows at most 10 entries for an admin, fewer for other roles; no entry has children.
+- Rail shows at most 11 entries for an admin, fewer for other roles; no entry has children.
 - No page has more than 5 tabs; the CI layout check counts them.
 - Every page renders through `PageHeader`; at most one filled button per page.
 - Every address in section 3.3 redirects and keeps its filters.

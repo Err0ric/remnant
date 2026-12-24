@@ -1,7 +1,7 @@
 """The scoped Identities set is computed once and reused for a minute (T70, D219), never
-across viewers, grants, or Identities changes, and never for a wider range than the one
-it was computed for: a reused set is the same or smaller than a fresh one, so it never
-binds an alias the caller's scope does not show."""
+across viewers, grants, or Identities changes, and only for the range it was computed
+for: a wider range may show a link it did not read (a search then counted fewer people
+than the page, owner rule 4), a narrower one may not show a link it holds (D219)."""
 
 import threading
 import time
@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.ai.identity import IdentityMap, ScopedIdentities
 from app.engine.duckdb import QueryScope
-from app.search.identity import IdentityMap, ScopedIdentities
 
 T0 = datetime(2026, 11, 1, tzinfo=UTC)
 # Accounts each source shows, as keys (what the scan returns).
@@ -109,21 +109,17 @@ def test_an_identities_change_is_a_new_scan() -> None:
     assert len(eng.calls) == 4
 
 
-def test_only_a_range_the_request_contains_is_reused() -> None:
-    """A set for a range inside the requested one is a subset of the fresh answer (fewer
-    events, fewer accounts): reused. A wider, earlier, or later range is not."""
+def test_only_the_same_range_is_reused() -> None:
+    """A set kept for 7 days answers 7 days again, never 8 days, an open end, or 6 days."""
     eng, cache = FakeEngine(), ScopedIdentities()
     m = _map(dana2="dana")
-    cache.get(m, eng, _scope("claude", days=7, end=T0), ["actor_user_name"], "u1")
-    for wider in (_scope("claude", days=8, end=T0), _scope("claude", days=7)):
-        cache.get(m, eng, wider, ["actor_user_name"], "u1")
+    for _ in range(2):
+        cache.get(m, eng, _scope("claude", days=7, end=T0), ["actor_user_name"], "u1")
     assert len(eng.calls) == 1
-    narrower = _scope("claude", days=6, end=T0)
-    later = _scope("claude", days=7, end=T0 + timedelta(seconds=1))
-    later = QueryScope(later.sources, T0 - timedelta(days=7) + timedelta(seconds=1), later.end)
-    for scope in (later, narrower):  # neither holds a kept range
+    others = (_scope("claude", days=8, end=T0), _scope("claude", days=7))
+    for scope in (*others, _scope("claude", days=6, end=T0)):
         cache.get(m, eng, scope, ["actor_user_name"], "u1")
-    assert len(eng.calls) == 3
+    assert len(eng.calls) == 4
     # A set kept for an open range is not used for a bounded one.
     eng2, cache2 = FakeEngine(), ScopedIdentities()
     cache2.get(m, eng2, QueryScope(["claude"]), ["actor_user_name"], "u1")
@@ -211,3 +207,17 @@ def test_seen_in_keeps_only_what_the_names_show() -> None:
     assert got.domains == ["example.net"] and got.aliases == {"dana2": "dana"}
     assert got.display("frank", True) == "frank@example.net"
     assert IdentityMap(domains=["example.com"]).seen_in(["dana"]).display("dana", False) == "dana"
+
+
+def test_a_search_scans_its_range_as_asked() -> None:
+    """A search (`exact`) reads its rows from its own start, seconds included, so its scan
+    does too: an account seen only in its first partial minute is linked as the pages link
+    it. A page's scan of the whole minutes inside the same range never answers for it."""
+    eng, cache = FakeEngine(), ScopedIdentities()
+    m = _map(dana2="dana")
+    asked = QueryScope(["claude"], T0 + timedelta(seconds=30), T0 + timedelta(days=1, seconds=10))
+    cache.get(m, eng, asked, ["actor_user_name"], "u1")  # a page: the whole minutes inside
+    assert eng.calls[-1].start == T0 + timedelta(minutes=1)
+    for _ in range(2):
+        cache.get(m, eng, asked, ["actor_user_name"], "u1", exact=True)
+    assert len(eng.calls) == 2 and eng.calls[-1] == asked

@@ -1,4 +1,12 @@
-import type { TimePreset } from "@/components/FilterBar";
+/** The five time presets every page with a time control offers (DESIGN.md 6.0). */
+export const TIME_PRESETS = [
+  { id: "1h", label: "1 hour" },
+  { id: "24h", label: "24 hours" },
+  { id: "7d", label: "7 days" },
+  { id: "30d", label: "30 days" },
+  { id: "custom", label: "Custom" },
+] as const;
+export type TimePreset = (typeof TIME_PRESETS)[number]["id"];
 
 /** A page's time filter: one of the four fixed windows ending now, or Custom with a start
  * and an end the person picked. Custom values are local date-times as a `datetime-local`
@@ -17,7 +25,7 @@ const SPAN_MS: Record<Exclude<TimePreset, "custom">, number> = {
   "30d": 30 * 86_400_000,
 };
 
-export const TIME_IDS: readonly TimePreset[] = ["1h", "24h", "7d", "30d", "custom"];
+export const TIME_IDS: readonly TimePreset[] = TIME_PRESETS.map((p) => p.id);
 
 const LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
 

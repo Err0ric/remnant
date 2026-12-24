@@ -8,21 +8,25 @@ like any other, so people see only sources they may read.
 from __future__ import annotations
 
 import ipaddress
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.ai import flags
+from app.ai.addresses import ORG, PERSON, address_ctes, address_sql, join_addr, match_scope
 from app.ai.catalog import DOMAIN, NON_USAGE, Catalog, Service, Status
+from app.ai.drill import EVENT_COLUMNS, columns
+from app.ai.identity import IdentityMap
 from app.ai.test_records import HOOKS
 from app.core import clock
 from app.core.ids import BROWSER_TEMPLATE
-from app.engine.ai_hosts import ANS, JSON_HOST, NOT_ONWARD, ONE_KIND, counted_row
+from app.engine.ai_hosts import ANS, JSON_HOST, JSON_KEYS, NOT_ONWARD, ONE_KIND, counted_row
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.persons import person_sql
-from app.search.addresses import address_ctes, address_sql, join_addr
+from app.templates.validator import Template
 
 TIMEOUT_S = 20.0
 NO_MCP_NAMES = ("", "custom", "mcp_tool", "third-party")
@@ -127,6 +131,36 @@ _NAMES_HOST = (
     " OR (" + _NOT_IAM + " AND " + _JSON_HOST + " IS NOT NULL))"
 )
 _ANY_HOST = f"({USE_ROW} AND {_NAMES_HOST})"
+_KEYED = ("json", "kv", "cef", "leef")  # payloads whose keys pass to `unmapped` as they come
+_GROUP = re.compile(r"\(\?P<([A-Za-z_][A-Za-z0-9_]*)>")
+
+
+def names_a_host(t: Template) -> bool:
+    """`_NAMES_HOST` read from a template, not its rows: whether its rows can name a host
+    AI usage reads. It maps `dst_endpoint_hostname`; it can write DNS Activity (the
+    question name); or it can write a row that is not a sign-in (class 3xxx; `class_by`
+    and `lookup` classes included) and leave one of `json_host`'s keys in `unmapped`: any
+    key of a keyed feed (CEF, LEEF, JSON, key=value), whose keys the template does not
+    list, or a regex group, CSV column, or XML field of that name."""
+    m = t.mapping
+    if "dst_endpoint_hostname" in m.fields or m.can_write(4003):
+        return True
+    classes = {m.class_uid, *(m.class_by.values.values() if m.class_by else ())}
+    if m.lookup is None and all(3000 <= c < 4000 for c in classes):
+        return False  # sign-ins only: `_NAMES_HOST` never reads their `unmapped`
+    p = t.payload
+    if p.format in _KEYED:
+        return True
+    names: set[str] = set()
+    if p.regex is not None:
+        names = {g for pattern in p.regex.patterns for g in _GROUP.findall(pattern)}
+    elif p.csv is not None:
+        names = set(p.csv.columns)
+    elif p.xml is not None:
+        names = set(p.xml.fields)
+    return bool(names & set(JSON_KEYS))
+
+
 # The distinct hosts to match to the catalog: every query that joins them reads its rows
 # by `_ANY_HOST` again, so the list leaves `USE_ROW` out (shorter SQL, the same answer).
 _HOST_ROW = f"({NOT_BROWSER} AND {_NAMES_HOST})"
@@ -200,12 +234,21 @@ GROUP BY 1
 LIMIT 5000"""  # noqa: S608  # fixed SQL text; domains checked against DOMAIN in _values
 
 
+def use_from(lo: str) -> str:
+    """Rows from the range's start, `lo` (fixed text: the bound `$start`, or `{{start}}` in
+    Search): a query that matches addresses to people reads `LOOK_BACK` before its range
+    for who had an address (`addresses.match_scope`) and counts use only in the range."""
+    return f" AND coalesce(time, time_observed) >= {lo}"
+
+
 def _use_ctes(
     pairs: list[tuple[str, str]],
     rollup: bool,
     only: str = "",
     org: str = "$id_org",
     whole_day: bool = False,
+    detail: bool = False,
+    lo: str = "$start",
 ) -> str:
     """Events reduced to service, person, machine, address, and hour, with rows that name
     only an address given the person and machine that had it at the time, from logon and
@@ -213,6 +256,14 @@ def _use_ctes(
     and hour. A machine, service, or built-in account is no person (`person_sql`, D292):
     its row is read as one with no name, so it is the person's who had its address at the
     time, or counts for its machine.
+
+    The person behind an address is named only when one person held it from the row's
+    first event to its last (ADR-0048 C1, T5; `address_ctes`). `rm` is `r` with how each
+    row's person was found: `level` (attributed, possible, none), `how` (row: the row's
+    own user; else the kind of the match), and the match's columns as `addr_w` has them.
+    A possible row has no `who`, so nothing counts it as a person (C6, D115); its machine
+    counts as a device. With `detail`, `rm` also has the match's source and end (`msrc`,
+    `mstop`: `address_ctes`), for AI usage Activity only.
 
     Shaped for memory (install finding F46): hosts are matched to the catalog once per
     distinct host, events are reduced to one row per service, person, machine, address,
@@ -223,7 +274,8 @@ def _use_ctes(
     AI rollup and only the rest is read from events (ADR-0035 rows 3 and 8). The engine
     leaves those days' files out of `events` altogether (`skip_days`), so closed days are
     never scanned again, not even to be filtered out (F63). `org`: the organization
-    domains a machine's sign-ins are keyed with (`address_ctes`)."""
+    domains a machine's sign-ins are keyed with (`address_ctes`). `lo`: where use rows
+    start (`use_from`; empty: wherever the scope starts)."""
     from_rollup = (
         """
   UNION ALL
@@ -238,7 +290,8 @@ def _use_ctes(
         else ""
     )
     # One address's rows hold part of its source's day: the line kind is the whole day's.
-    day = f" AND {counted_row()}" if whole_day else ""
+    day = f" AND {counted_row(lo or None)}" if whole_day else ""
+    only = (use_from(lo) if lo else "") + only
     return f"""{_match_ctes(pairs, only)},
 hj AS (
   SELECT hm.service_id, source_id, {_HOUR_ROWS}
@@ -258,21 +311,24 @@ hp AS (
                     {address_sql("ip")} AS ip)  -- a loopback address is no address (D293)
   FROM hj
 ),
-{address_ctes("hp", "who0 IS NULL OR shost IS NULL", kept=rollup, org=org)},
-r AS (
-  SELECT service_id, hp.source_id, n, first_t, last_t, hp.t, coalesce(who0, addr.rwho) AS who,
-         coalesce(shost, addr.rhost, hp.ip, dev) AS machine, hp.ip AS ip
+{
+        address_ctes(
+            "hp", "who0 IS NULL OR shost IS NULL", kept=rollup, org=org, own="who0", detail=detail
+        )
+    },
+rm AS (
+  SELECT service_id, hp.source_id, n, first_t, last_t, hp.t, coalesce(who0, addr_w.who) AS who,
+         coalesce(shost, addr.rhost, hp.ip, dev) AS machine, hp.ip AS ip,
+         CASE WHEN who0 IS NULL THEN coalesce(level, 'none') ELSE 'attributed' END AS level,
+         CASE WHEN who0 IS NULL THEN how ELSE 'row' END AS how,
+         mat, mcapped, mnames, mcount, mwhy, mdev{", msrc, mstop" if detail else ""}
   FROM hp {join_addr("hp")}
-)"""  # noqa: S608  # fixed SQL text; domains checked against DOMAIN in _values
+),
+r AS (SELECT service_id, source_id, n, first_t, last_t, t, who, machine, ip FROM rm)"""  # noqa: S608  # fixed SQL text; domains checked against DOMAIN in _values
 
 
 # The page fills these with the window's bounds (ADR-0039); AI use is counted by hour.
 _DRILL_BOUNDS = "t >= TIMESTAMPTZ '{from}' AND t < TIMESTAMPTZ '{to}'"
-# A use row's person, as the pages count people (`identity.people`): bound from Identities
-# when the query runs (D205), in the caller's scope (T70).
-PERSON = "{{person:who}}"
-# The organization domains in Search SQL, bound the same way (`address_ctes`).
-ORG = "{{org_domains}}"
 _DRILL_SELECT = {
     # One row per service: what the services card and a chart day count.
     "services": (
@@ -313,17 +369,18 @@ def drill_sql(table: list[tuple[str, str]], ids: set[str], kind: str) -> str:
     select = _DRILL_SELECT[kind].replace("{bounds}", bounds)
     # `u`: the use rows the numbers count (`Usage.days`), Copilot's conversations included.
     more = f" UNION ALL {COPILOT_USE}" if COPILOT in ids else ""
-    use = _use_ctes(drill_pairs(table, ids), False, org=ORG).strip()
+    use = _use_ctes(drill_pairs(table, ids), False, org=ORG, lo="").strip()
     return f"WITH {use},\nu AS (SELECT * FROM r{more})\n{select}"  # noqa: S608  # fixed SQL text
 
 
-def events_sql(table: list[tuple[str, str]], service_id: str, ip: str) -> str:
+def events_sql(table: list[tuple[str, str]], service_id: str, ip: str, named: bool = True) -> str:
     """Logs SQL for the events one address counted toward one AI service (the address
     page, P4): the rows `answer_sql(from_ip=True)` counts for it, one per event (for DNS,
     the records of the line kind it counts, `LINK_ROW`: two in one second are one lookup). Logs
     takes SQL text, so the address is written in as a quoted literal, as every entity
     handoff to Logs is: only a parsed address without a scope id, quotes doubled anyway;
-    `service_id` only as a plain catalog id. The guard still checks the result."""
+    `service_id` only as a plain catalog id. The guard still checks the result. Not
+    `named`, the rows show no person column (`drill.columns`)."""
     if "%" in ip:
         raise ValueError("an address with a scope id")
     lit = "'" + str(ipaddress.ip_address(ip)).replace("'", "''") + "'"
@@ -331,7 +388,7 @@ def events_sql(table: list[tuple[str, str]], service_id: str, ip: str) -> str:
         raise ValueError("not a catalog service id")
     only = f" AND src_endpoint_ip = {lit}"
     return f"""WITH {_match_ctes(drill_pairs(table, {service_id}), only)}
-SELECT time, source_id, device_hostname, actor_user_name, src_endpoint_ip, message, event_id
+SELECT {columns(EVENT_COLUMNS, named)}
 FROM events JOIN hm ON {HOST_EXPR} = hm.host
 WHERE {_ANY_HOST}{only} AND hm.service_id = '{service_id}'
   AND {LINK_ROW}
@@ -375,7 +432,7 @@ def answer_sql(services: Sequence[Any], from_ip: bool = False) -> str:
         if s.kind != NON_USAGE and s.id.replace("_", "").isalnum()
     )
     only = f" AND {FROM_IP}" if from_ip else ""
-    return f"""WITH {_use_ctes(pairs, False, only, ORG, from_ip).strip()},
+    return f"""WITH {_use_ctes(pairs, False, only, ORG, from_ip, lo="{{start}}").strip()},
 names(service_id, service) AS (VALUES {names or "('none', 'none')"})
 SELECT any_value(names.service) AS service, sum(n)::BIGINT AS events,
        count(DISTINCT {PERSON}) AS people, count(DISTINCT machine) AS machines,
@@ -609,12 +666,15 @@ class Usage:
         engine: QueryEngine,
         catalog: Catalog,
         rollup: Any = None,
-        domains: Callable[[], list[str]] = list,
+        identities: Callable[[], IdentityMap] = IdentityMap,
     ) -> None:
         self._engine = engine
         self._catalog = catalog
-        # The organization domains in force (`IdentityStore.load`), bound as `$id_org`.
-        self._domains = domains
+        # Identities in force (`IdentityStore.load`): the organization domains and the alias
+        # lists, bound as `$id_org`, `$id_from`, `$id_to` for the same-person test only
+        # (`address_ctes`, D299). Applied to the names on the caller's own rows, the whole
+        # map gives what `page_map` gives on them, so one answer serves every caller.
+        self._identities = identities
         # The daily AI rollup (ADR-0035 row 8): ranges of 2 days or more read closed days
         # from it. `Any` to avoid an import cycle (app.ai.rollup imports this module).
         self._rollup = rollup
@@ -695,9 +755,13 @@ class Usage:
         too, from the next whole hour, where the rollup has it fresh with its identities
         (`AiRollup.head`); only the rest of the start's own hour, and its identities, come
         from events. The rollup keeps use and identities by the hour (the identities by
-        each hour's first and last time), so the answer is the one events give."""
+        each hour's first and last time), so the answer is the one events give.
+
+        Who had an address is read from `LOOK_BACK` before the range (`match_scope`): from
+        the rollup's identity file of the day before when the range reads the rollup."""
         upto = scope.end or clock.now()
-        bound = {"id_org": self._domains() or [""], **(params or {})}
+        wide, lo = match_scope(scope)
+        bound = {**self._identities().sql_values(), **lo, **(params or {})}
         covered: list[str] = []
         keys: list[str] = []
         first: list[str] = []
@@ -711,6 +775,9 @@ class Usage:
             part = self._rollup.today(replace(scope, end=upto))
             keys = covered + first + (part[0] if part else [])
             after = (part[1], part[2]) if part else None
+            if keys:
+                prior = self._rollup.before(scope)
+                covered, keys = covered + prior, keys + prior
         if keys:
             hours = fact_range(scope, upto)
             cut = None
@@ -719,7 +786,7 @@ class Usage:
                 cut = (first, hours["fact_lo"])
             return self._engine.run(
                 build(self._catalog.domain_table(), rollup=True),
-                scope,
+                wide,
                 {"covered": keys, **hours, **bound},
                 timeout_s=TIMEOUT_S,
                 rollup=True,
@@ -730,7 +797,7 @@ class Usage:
                 head=cut,
             )
         return self._engine.run(
-            build(self._catalog.domain_table()), scope, bound, timeout_s=TIMEOUT_S,
+            build(self._catalog.domain_table()), wide, bound, timeout_s=TIMEOUT_S,
             name=name, page=True,
         )  # fmt: skip
 
@@ -745,10 +812,15 @@ class Usage:
         return len(pending), len({c.split("|")[1] for c in covered})
 
     def first_seen(self, sources: list[str] | None) -> dict[str, datetime]:
-        """When each service, MCP server, and agent was first seen in the closed days the
-        rollup has indexed ("service:<id>", "mcp:<name>", "agent:<key>"); empty without
-        the rollup (F63)."""
+        """When each service, MCP server, and agent was first seen in the first-seen record
+        and the closed days the rollup has indexed ("service:<id>", "mcp:<name>",
+        "agent:<key>"); empty without the rollup (F63, ADR-0058 decision row 3)."""
         return {} if self._rollup is None else dict(self._rollup.first_seen(sources))
+
+    def record_began(self) -> date | None:
+        """The first day the first-seen record holds, for the monthly report's note."""
+        began: date | None = None if self._rollup is None else self._rollup.record_began()
+        return began
 
     def review(self, scope: QueryScope) -> list[list[Any]]:
         """(service id, sources, people, devices without a person, devices with one,

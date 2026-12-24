@@ -1,7 +1,8 @@
 """Ask as a background job (D269): a submit returns at once with a job id, the work runs
 on, and the asker polls for what is done so far. Jobs live in memory only, like the
 answers in `ask_runs` (none survives a restart), bounded in count and age, and each is
-readable only by the person who submitted it."""
+readable only by the person who submitted it, while they may still read every source they
+could when they asked."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.core.errors import NotFoundError, RateLimitedError
+from app.engine.views import covers
 
 KEEP_FOR = timedelta(minutes=30)  # after the job finishes (ask_runs.KEEP_FOR)
 KEEP_AT_MOST = 200  # finished jobs kept; the oldest go first
@@ -39,6 +41,7 @@ class AskJob:
     job_id: str
     user_id: str
     at: datetime
+    held: list[str] | None  # the sources the asker could read at submit (None: every one)
     state: Literal["running", "done", "failed"] = "running"
     finished_at: datetime | None = None
     steps: list[JobStep] = field(default_factory=list)
@@ -54,8 +57,8 @@ class AskJobs:
         self.lock = threading.Lock()
         self._jobs: OrderedDict[str, AskJob] = OrderedDict()
 
-    def start(self, user_id: str, now: datetime) -> AskJob:
-        job = AskJob(str(uuid.uuid4()), user_id, now)
+    def start(self, user_id: str, now: datetime, held: list[str] | None) -> AskJob:
+        job = AskJob(str(uuid.uuid4()), user_id, now, held)
         with self.lock:
             self._prune(now)
             if sum(1 for j in self._jobs.values() if j.state == "running") >= RUNNING_AT_MOST:
@@ -63,12 +66,14 @@ class AskJobs:
             self._jobs[job.job_id] = job
         return job
 
-    def get(self, job_id: str, user_id: str, now: datetime) -> AskJob:
-        """The job, only for the person who submitted it and only while it is kept."""
+    def get(self, job_id: str, user_id: str, now: datetime, allowed: list[str] | None) -> AskJob:
+        """The job, only for the person who submitted it, only while it is kept, and only
+        when `allowed`, the sources they may read now, cover those they could at submit."""
         with self.lock:
             job = self._jobs.get(job_id)
-        if job is None or job.user_id != user_id or _expired(job, now):
-            raise NotFoundError("That question has expired. Ask again.")
+        mine = job is not None and job.user_id == user_id and covers(allowed, job.held)
+        if job is None or not mine or _expired(job, now):
+            raise NotFoundError("That question has expired or your access changed. Ask again.")
         return job
 
     def begin(self, job: AskJob, name: StepName) -> JobStep:

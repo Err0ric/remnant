@@ -127,6 +127,20 @@ def run_now(
     return client.post(f"/api/schedules/{sid}/run", headers=h or {})
 
 
+def queries_named(app: Any, monkeypatch: pytest.MonkeyPatch, name: str) -> list[Any]:
+    """Every engine query run under `name` from here on, as (arguments, options)."""
+    seen: list[Any] = []
+    run = app.state.engine.run
+
+    def spy(*args: Any, **kw: Any) -> Any:
+        if kw.get("name") == name:
+            seen.append((args, kw))
+        return run(*args, **kw)
+
+    monkeypatch.setattr(app.state.engine, "run", spy)
+    return seen
+
+
 def test_a_due_schedule_runs_as_its_owner_inside_the_owners_sources(lab: dict[str, Any]) -> None:
     res = schedule(lab["ana"], shared=True, lookback_minutes=4320)
     assert res.status_code == 201, res.text
@@ -486,3 +500,26 @@ def test_rules_scheduled_in_bulk_skip_the_dashboard_panel_and_are_each_audited(
     with sqlite3.connect(lab["db"]) as db:
         actions = [a for (a, d) in db.execute("SELECT action, detail FROM audit_log") if sid in d]
     assert actions == ["schedule.create"]  # audited as one schedule, no panel row
+
+
+def test_a_new_schedule_and_a_change_refuse_the_same_parameters(lab: dict[str, Any]) -> None:
+    # One check (`ScheduleDefinitions._check_params`): the answers are the same both ways.
+    sid = schedule(lab["ana"]).json()["schedule_id"]
+    rule = schedule(lab["admin"], lab["h"], kind="rule", target_id=WIN_ID).json()["schedule_id"]
+    made = schedule(lab["ana"], params={"unknown": 1})
+    changed = lab["ana"].patch(f"/api/schedules/{sid}", json={"params": {"unknown": 1}})
+    assert made.status_code == changed.status_code == 400
+    assert made.json() == changed.json()
+    made = schedule(lab["admin"], lab["h"], kind="rule", target_id=WIN_ID, params={"x": 1})
+    changed = lab["admin"].patch(
+        f"/api/schedules/{rule}", json={"params": {"x": 1}}, headers=lab["h"]
+    )
+    assert made.status_code == changed.status_code == 400
+    assert made.json() == changed.json()
+    assert "Rules take no parameters" in made.text
+    # Pointing a search's schedule at a rule drops the old parameters unless given.
+    to_rule = {"kind": "rule", "target_id": WIN_ID}
+    assert (
+        lab["admin"].patch(f"/api/schedules/{sid}", json=to_rule, headers=lab["h"]).json()["params"]
+        == {}
+    )

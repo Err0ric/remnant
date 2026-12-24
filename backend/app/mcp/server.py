@@ -19,18 +19,18 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.ai.identity import IdentityStore
 from app.auth.users import User
 from app.core import clock
 from app.core.branding import PRODUCT_NAME
 from app.core.errors import AppError
 from app.core.schema import COLUMNS
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.engine.views import not_cloud_allowed, permitted_sources
+from app.engine.views import not_cloud_allowed, permitted_sources, scope_sources
 from app.mcp.settings import McpSettings
 from app.meta.audit import AuditLog
 from app.meta.db import MetaDB
-from app.search.identity import IdentityStore, identity_values
-from app.search.params import compile_sql, placeholders, uses_identities
+from app.search.params import compile_sql, identity_values, placeholders, uses_identities
 
 # Newest first. A client asking for one of these gets it back; anything else gets the first.
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -134,6 +134,7 @@ class McpServer:
         message: Any,
         user: User,
         settings: McpSettings,
+        held: list[str] | None,
         session_id: str | None,
         ip: str | None,
     ) -> Reply:
@@ -142,17 +143,18 @@ class McpServer:
                 return Reply(_error(None, -32600, "Empty batch"))
             if len(message) > MAX_BATCH:
                 return Reply(_error(None, -32600, f"At most {MAX_BATCH} messages per batch"))
-            replies = [self._one(m, user, settings, session_id, ip) for m in message]
+            replies = [self._one(m, user, settings, held, session_id, ip) for m in message]
             bodies = [r.body for r in replies if r.body is not None]
             sid = next((r.session_id for r in replies if r.session_id), None)
             return Reply(bodies or None, sid)
-        return self._one(message, user, settings, session_id, ip)
+        return self._one(message, user, settings, held, session_id, ip)
 
     def _one(
         self,
         msg: Any,
         user: User,
         settings: McpSettings,
+        held: list[str] | None,
         session_id: str | None,
         ip: str | None,
     ) -> Reply:
@@ -176,7 +178,7 @@ class McpServer:
                 return Reply(_result(mid, {"tools": TOOLS}))
             if method == "tools/call":
                 client = self._client(session_id, user)
-                return Reply(_result(mid, self._call(params, user, settings, client, ip)))
+                return Reply(_result(mid, self._call(params, user, settings, held, client, ip)))
             raise RpcError(-32601, f"Method not found: {str(method)[:80]}")
         except RpcError as exc:
             return Reply(_error(mid, exc.code, str(exc)))
@@ -222,6 +224,7 @@ class McpServer:
         params: dict[str, Any],
         user: User,
         settings: McpSettings,
+        held: list[str] | None,
         client: str,
         ip: str | None,
     ) -> dict[str, Any]:
@@ -230,16 +233,17 @@ class McpServer:
         if not isinstance(args, dict):
             raise RpcError(-32602, "arguments must be an object")
         if name == "get_schema":
-            return self._schema(user, settings, client, ip)
+            return self._schema(user, settings, held, client, ip)
         if name == "run_query":
-            return self._query(args, user, settings, client, ip)
+            return self._query(args, user, settings, held, client, ip)
         raise RpcError(-32602, f"Unknown tool: {str(name)[:80]}")
 
     def _scope(
-        self, user: User, settings: McpSettings, start: datetime | None
+        self, user: User, settings: McpSettings, held: list[str] | None, start: datetime | None
     ) -> tuple[QueryScope, list[str]]:
-        """The caller's own sources, minus local-only ones unless the endpoint is local."""
-        allowed = permitted_sources(self._meta, user)
+        """The caller's own sources, minus local-only ones unless the endpoint is local.
+        None gained since the request began (`held`): its answer is checked against those."""
+        allowed = scope_sources(permitted_sources(self._meta, user), held)
         scope = QueryScope(sources=allowed, start=start)
         if settings.endpoint_local:
             return scope, []
@@ -249,9 +253,14 @@ class McpServer:
         return QueryScope(sources=keep, start=start), withheld
 
     def _schema(
-        self, user: User, settings: McpSettings, client: str, ip: str | None
+        self,
+        user: User,
+        settings: McpSettings,
+        held: list[str] | None,
+        client: str,
+        ip: str | None,
     ) -> dict[str, Any]:
-        scope, withheld = self._scope(user, settings, None)
+        scope, withheld = self._scope(user, settings, held, None)
         readable = self._engine.sources_in(scope)
         payload = {
             "notice": NOTICE,
@@ -284,6 +293,7 @@ class McpServer:
         args: dict[str, Any],
         user: User,
         settings: McpSettings,
+        held: list[str] | None,
         client: str,
         ip: str | None,
     ) -> dict[str, Any]:
@@ -304,7 +314,7 @@ class McpServer:
             ):
                 raise RpcError(-32602, "since_hours must be a number of hours")
             start = self._clock() - timedelta(hours=min(float(since), 24 * 3650))
-        scope, withheld = self._scope(user, settings, start)
+        scope, withheld = self._scope(user, settings, held, start)
         detail: dict[str, Any] = {
             "tool": "run_query",
             "client": client,

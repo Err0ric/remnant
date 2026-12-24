@@ -21,7 +21,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Literal
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from app.alerts.quiet import Watch
 
 Condition = Literal["healthy", "quiet", "gap", "attention", "error", "paused", "shared"]
 # A source problem as every page draws it: unhealthy (drawn in --danger on Health: an error,
@@ -151,3 +155,55 @@ def assess(sources: list[SourceInput]) -> tuple[dict[str, Condition], SourceSumm
         shared=shared,
     )
     return conditions, summary
+
+
+def summarize(
+    data: dict[str, Any], watches: Iterable[Watch], gaps: dict[str, tuple[str, str]]
+) -> SourceSummary:
+    """The Overview as sent (`data`, its `asdict`), each source given in place its quiet
+    watch, open gap alert, condition, and problem; and the "N of M healthy" summary. One
+    assembly for GET /api/overview, the rail's Health count, and the monthly report."""
+    quiet = {w.source_id: w.quiet_since for w in watches if w.state == "quiet"}
+    for s in data["sources"]:
+        s["quiet_since"] = quiet.get(s["source_id"])
+        gap = gaps.get(s["source_id"])
+        last = s.get("last_event_at")
+        if gap is not None and (last is None or _instant(last) <= _instant(gap[1])):
+            s["gap_alert"] = gap[0]
+    volume = {v["source_id"]: v for v in data["volume"]}
+    inputs = {s["source_id"]: _input(s, volume.get(s["source_id"])) for s in data["sources"]}
+    conditions, summary = assess(list(inputs.values()))
+    for s in data["sources"]:
+        s["condition"] = conditions[s["source_id"]]
+        s["idle"] = idle(inputs[s["source_id"]], s["condition"])
+        i = inputs[s["source_id"]]
+        # Gap hours as Health draws them: none for a source inside "Quiet is normal".
+        s["problem"] = problem(s["condition"], bool(i.quiet_since), bool(i.gaps) and not i.quiet_ok)
+        s.pop("reading_issue", None)
+    return summary
+
+
+def _input(s: dict[str, Any], v: dict[str, Any] | None) -> SourceInput:
+    gaps = (v or {}).get("gaps") or []
+    return SourceInput(
+        source_id=s["source_id"],
+        state=s["state"],
+        last_event_at=s.get("last_event_at"),
+        newest_event_at=s.get("newest_event_at"),
+        total_24h=int((v or {}).get("total") or 0),
+        gaps=len(gaps),
+        ongoing_gap=any(g.get("ongoing") for g in gaps),
+        quiet_since=s.get("quiet_since"),
+        gap_alert=s.get("gap_alert"),
+        quiet_expected=bool(s.get("quiet_expected")),
+        quiet_ok=bool(s.get("quiet_ok")),
+        reading_issue=bool(s.get("reading_issue")),
+        records_skipped=int(s.get("records_skipped") or 0),
+        files_waiting=int(s.get("files_waiting") or 0),
+        read_by=s.get("read_by"),
+    )
+
+
+def _instant(iso: str) -> datetime:
+    when = datetime.fromisoformat(iso)
+    return when if when.tzinfo else when.replace(tzinfo=UTC)

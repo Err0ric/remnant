@@ -174,7 +174,7 @@ def test_overview_shows_quiet_sources_to_readers_of_them(lab: dict[str, Any]) ->
 def test_new_sources_start_with_alert_if_quiet_on_by_kind(lab: dict[str, Any]) -> None:
     """ADR-0037 owner answer 3: on by default, 60 min, 3 h for API connectors, no targets,
     audited, editable."""
-    from app.ingest.quiet import default_quiet_s
+    from app.alerts.quiet import default_quiet_s
 
     assert (default_quiet_s("file"), default_quiet_s("syslog"), default_quiet_s("loki")) == (
         3600,

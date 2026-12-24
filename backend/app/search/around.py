@@ -14,10 +14,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.ai import drill
+from app.ai.addresses import spans
 from app.core.errors import NotFoundError
+from app.core.times import utc_of
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search import drill
-from app.search.addresses import spans
+from app.engine.sqltext import inline
 
 SPAN = timedelta(minutes=5)
 FIND = timedelta(hours=1)  # how far from the given time the event itself is looked for
@@ -75,21 +77,17 @@ class Around:
     sources: list[str] = field(default_factory=list)
 
 
-def _utc(v: Any) -> datetime:
-    t = v if isinstance(v, datetime) else datetime.fromisoformat(str(v))
-    return (t if t.tzinfo else t.replace(tzinfo=UTC)).astimezone(UTC)
-
-
-def _where(people: list[str], devices: list[str], ips: list[str]) -> str:
-    parts = []
+def _match(people: list[str], devices: list[str], ips: list[str]) -> tuple[str, dict[str, Any]]:
+    """Rows by the event's person, devices, or addresses, every value bound (T104); the
+    Logs link writes the same condition's values in (`inline`)."""
+    parts, bound = [], {"people": people, "devices": devices, "ips": ips}
     if people:
-        parts.append(f"lower(actor_user_name) IN ({', '.join(drill.lit(p) for p in people)})")
+        parts.append("list_contains($people, lower(actor_user_name))")
     if devices:
-        parts.append(f"lower(device_hostname) IN ({', '.join(drill.lit(d) for d in devices)})")
+        parts.append("list_contains($devices, lower(device_hostname))")
     if ips:
-        ip_list = ", ".join(drill.lit(i) for i in ips)
-        parts.append(f"src_endpoint_ip IN ({ip_list}) OR device_ip IN ({ip_list})")
-    return " OR ".join(parts)
+        parts.append("list_contains($ips, src_endpoint_ip) OR list_contains($ips, device_ip)")
+    return " OR ".join(parts), {k: v for k, v in bound.items() if v}
 
 
 def around(engine: QueryEngine, allowed: list[str] | None, event_id: str, at: datetime) -> Around:
@@ -101,7 +99,7 @@ def around(engine: QueryEngine, allowed: list[str] | None, event_id: str, at: da
     if not found.rows:
         raise NotFoundError("That event is not in the sources you can read")
     t, source, who, host, ip = found.rows[0]
-    t = _utc(t)
+    t = utc_of(t)
     people = [str(who).lower()] if who else []
     devices = [str(host).lower()] if host else []
     ips = [str(ip)] if ip else []
@@ -117,62 +115,68 @@ def around(engine: QueryEngine, allowed: list[str] | None, event_id: str, at: da
         event_id=event_id, at=t.isoformat(), person=people, devices=devices, addresses=ips,
         joined_by_address=joined, start=(t - SPAN).isoformat(), end=(t + SPAN).isoformat(),
     )  # fmt: skip
-    cond = _where(people, devices, ips)
+    cond, bound = _match(people, devices, ips)
     if not cond:  # nothing to join on: the event alone
-        cond = f"event_id = {drill.lit(event_id)}"
-    out.sql = drill.events(f"({cond})", COLUMNS)
+        cond, bound = "event_id = $event", {"event": event_id}
+    out.sql = drill.events(f"({inline(cond, bound)})", COLUMNS)
     body = (
-        f"SELECT {COLUMNS} FROM events WHERE ({cond})"  # noqa: S608  # escaped literals only
+        f"SELECT {COLUMNS} FROM events WHERE ({cond})"  # noqa: S608  # values bound
         f" ORDER BY abs(epoch({_TS}) - epoch($at)), event_id LIMIT {MAX_ROWS}"
     )
     res = engine.run(
-        body, QueryScope(allowed, t - SPAN, t + SPAN), {"at": t}, timeout_s=TIMEOUT_S,
+        body, QueryScope(allowed, t - SPAN, t + SPAN), {**bound, "at": t}, timeout_s=TIMEOUT_S,
         name="around.rows",
     )  # fmt: skip
     cols = [c.strip() for c in COLUMNS.split(",")]
     ti, ei = cols.index("time"), cols.index("event_id")
-    rows = sorted(res.rows, key=lambda r: (_utc(r[ti]) if r[ti] else t, str(r[ei])))
+    rows = sorted(res.rows, key=lambda r: (utc_of(r[ti]) if r[ti] else t, str(r[ei])))
     out.columns, out.sources = cols, sorted(res.sources)
     out.more = len(res.rows) >= MAX_ROWS
     out.rows = [[v.isoformat() if isinstance(v, datetime) else v for v in r] for r in rows]
     cause = engine.run(
-        f"SELECT event_id FROM events WHERE ({cond}) AND source_id <> $src AND {FAILED}"  # noqa: S608  # escaped literals only
-        f" AND {_TS} < $at ORDER BY {_TS} DESC LIMIT 1",
-        QueryScope(allowed, t - SPAN, t), {"src": source, "at": t}, timeout_s=TIMEOUT_S,
+        f"SELECT event_id FROM events WHERE ({cond}) AND source_id <> $src AND {FAILED}"  # noqa: S608  # values bound
+        f" AND {_TS} < $at ORDER BY {_TS} DESC, event_id LIMIT 1",
+        QueryScope(allowed, t - SPAN, t), {**bound, "src": source, "at": t}, timeout_s=TIMEOUT_S,
         name="around.cause",
     ).rows  # fmt: skip
     shown = {str(r[ei]) for r in rows}
     if cause and str(cause[0][0]) in shown:
         out.likely_cause = str(cause[0][0])
         return out
-    first = _first_seen(engine, allowed, cond, event_id, t)
+    first = _first_seen(engine, allowed, cond, bound, event_id, t)
     if first and first in shown:
         out.likely_cause, out.likely_rule = first, FIRST_RULE
     return out
 
 
 def _first_seen(
-    engine: QueryEngine, allowed: list[str] | None, cond: str, event_id: str, t: datetime
+    engine: QueryEngine,
+    allowed: list[str] | None,
+    cond: str,
+    bound: dict[str, Any],
+    event_id: str,
+    t: datetime,
 ) -> str | None:
     """The nearest earlier row in the window whose destination is new for this person or
     device: not reached in the HISTORY before the window, by its name or, for a host, as
     the bare address a row without the name has. Two bounded queries."""
     near = engine.run(
-        f"SELECT event_id, {TARGET} AS v, {HOST_IP} AS ip FROM events"  # noqa: S608  # escaped literals only
+        f"SELECT event_id, {TARGET} AS v, {HOST_IP} AS ip FROM events"  # noqa: S608  # values bound
         f" WHERE ({cond}) AND event_id <> $id"
-        f" AND {_TS} < $at AND {TARGET} IS NOT NULL ORDER BY {_TS} DESC LIMIT {MAX_ROWS}",
-        QueryScope(allowed, t - SPAN, t), {"id": event_id, "at": t}, timeout_s=TIMEOUT_S,
+        f" AND {_TS} < $at AND {TARGET} IS NOT NULL ORDER BY {_TS} DESC, event_id LIMIT {MAX_ROWS}",
+        QueryScope(allowed, t - SPAN, t), {**bound, "id": event_id, "at": t},
+        timeout_s=TIMEOUT_S,
         name="around.first",
     ).rows  # fmt: skip
     if not near:
         return None
     values = sorted({str(x) for _, v, ip in near for x in (v, ip) if x})
     sql = (
-        f"SELECT DISTINCT {TARGET} FROM events WHERE ({cond})"  # noqa: S608  # escaped literals only
+        f"SELECT DISTINCT {TARGET} FROM events WHERE ({cond})"  # noqa: S608  # values bound
         f" AND list_contains($values, {TARGET})"
     )
     before = engine.run(
-        sql, QueryScope(allowed, t - SPAN - HISTORY, t - SPAN), {"values": values},
+        sql, QueryScope(allowed, t - SPAN - HISTORY, t - SPAN), {**bound, "values": values},
         timeout_s=TIMEOUT_S, name="around.history",
     ).rows  # fmt: skip
     seen = {str(r[0]) for r in before}

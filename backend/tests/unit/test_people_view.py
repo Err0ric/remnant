@@ -84,7 +84,7 @@ def test_audit_names_the_surface_range_and_sources(tmp_path: Path) -> None:
 
 
 def test_masked_personal_account_drops_the_domain_from_evidence() -> None:
-    from app.api.ai import AccountRowOut, _masked_account
+    from app.api.ai_agents import AccountRowOut, _masked_account
 
     def acc(email: str | None, tier: str, evidence: str) -> AccountRowOut:
         return AccountRowOut(email=email, tier=tier, account_from="claude_json",
@@ -101,3 +101,20 @@ def test_masked_personal_account_drops_the_domain_from_evidence() -> None:
     )  # fmt: skip
     none = _masked_account(acc(None, "not_checked", "No Claude account reported"), 1)
     assert (none.email, none.evidence) == (None, "No Claude account reported")
+
+
+def test_only_the_callers_sources_of_each_kind_are_read() -> None:
+    """Accounts, the Inventory, and a person's AI activity query the telemetry and the
+    Microsoft 365 sources by id: never one the caller may not read, never the other kind."""
+    from types import SimpleNamespace
+
+    from app.api.ai import _readable
+
+    rows = (("otel", "otlp", None), ("m", "m365", None), ("lin", "file", "linux_auth"))
+    srcs = [SimpleNamespace(source_id=i, kind=k, template_id=t) for i, k, t in rows]
+    state = SimpleNamespace(sources=SimpleNamespace(list=lambda: srcs))
+    request = SimpleNamespace(app=SimpleNamespace(state=state))
+    assert _readable(request, None) == (["otel"], ["m"])  # type: ignore[arg-type]  # a stub
+    assert _readable(request, ["m", "lin"]) == ([], ["m"])  # type: ignore[arg-type]  # a stub
+    assert _readable(request, ["otel", "lin"]) == (["otel"], [])  # type: ignore[arg-type]  # a stub
+    assert _readable(request, []) == ([], [])  # type: ignore[arg-type]  # a stub

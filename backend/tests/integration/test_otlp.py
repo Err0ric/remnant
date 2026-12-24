@@ -325,6 +325,16 @@ def test_agent_config_can_name_the_server_for_its_certificate(lab: dict[str, Any
     assert tls["server_name_override"] == "siem.example.internal"
     bad = "/api/sources/claude/agent-config?server_name=" + "a%22%0Ab: c"
     assert lab["admin"].get(bad).status_code == 422
+    with lab["app"].state.meta.connect() as con:
+        rows = con.execute(
+            "SELECT outcome, detail FROM audit_log WHERE action = 'source.agent_config'"
+        ).fetchall()
+    assert [(r[0], json.loads(r[1])) for r in rows] == [
+        (
+            "success",
+            {"source_id": "claude", "os": "windows", "server_name": "siem.example.internal"},
+        )
+    ]
 
 
 def test_sensitive_signals_are_searchable(lab: dict[str, Any]) -> None:

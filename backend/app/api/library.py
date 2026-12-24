@@ -3,15 +3,11 @@
 The library is SQL text for the editor and saved searches: nothing here runs a library
 query. Offering reads which templates the viewer's own sources produced (row 3)."""
 
-from typing import Annotated, Any
-
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Request, status
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.api.access import CurrentUser, client_ip, require_role
-from app.auth.service import AuthService
-from app.auth.users import User
+from app.api.access import AnalystUser, CurrentUser, audit
 from app.core.errors import NotFoundError, ParamInvalidError
 from app.engine.views import permitted_sources
 from app.search.dashboards import DashboardStore, can_edit
@@ -29,7 +25,6 @@ from app.search.saved import SavedSearch, SavedSearchStore
 from app.search.schedules import ScheduleService
 
 router = APIRouter(tags=["search"])
-Author = Annotated[User, Depends(require_role("admin", "analyst"))]
 
 
 class CopyOut(BaseModel):
@@ -79,11 +74,6 @@ class LibraryOut(BaseModel):
 def _lib(request: Request) -> Library:
     lib: Library = request.app.state.library
     return lib
-
-
-def _audit(request: Request, action: str, user: User, detail: dict[str, Any]) -> None:
-    auth: AuthService = request.app.state.auth
-    auth.audit.write(action, "success", user.user_id, client_ip(request), detail)
 
 
 def _source_names(request: Request, q: LibraryQuery) -> list[str]:
@@ -149,21 +139,24 @@ def _find(request: Request, pack_id: str, query_id: str) -> tuple[Pack, LibraryQ
 
 
 @router.post("/library/{pack_id}/{query_id}/copy", status_code=status.HTTP_201_CREATED)
-async def save_as_mine(pack_id: str, query_id: str, request: Request, user: Author) -> SavedSearch:
+async def save_as_mine(
+    pack_id: str, query_id: str, request: Request, user: AnalystUser
+) -> SavedSearch:
     """Save as my own (row 4): a private saved search the user owns. Audited
     search.create with the library entry."""
     pack, q = _find(request, pack_id, query_id)
     store: SavedSearchStore = request.app.state.searches
     created = await run_in_threadpool(copy, store, pack, q, user)
-    await run_in_threadpool(
-        _audit, request, "search.create", user,
-        {"search_id": created.id, "library": pack.origin(q)},
-    )  # fmt: skip
+    await audit(
+        request, user, "search.create", {"search_id": created.id, "library": pack.origin(q)}
+    )
     return created
 
 
 @router.post("/library/{pack_id}/{query_id}/replace")
-async def replace_mine(pack_id: str, query_id: str, request: Request, user: Author) -> SavedSearch:
+async def replace_mine(
+    pack_id: str, query_id: str, request: Request, user: AnalystUser
+) -> SavedSearch:
     """Replace my copy (row 7): the user's copy takes the pack's current SQL and version.
     Audited search.update; the user's schedules of it take the change as an edit does."""
     pack, q = _find(request, pack_id, query_id)
@@ -176,16 +169,20 @@ async def replace_mine(pack_id: str, query_id: str, request: Request, user: Auth
                 "visibility": mine.visibility, "sources": mine.sources}
     )  # fmt: skip
     updated = await run_in_threadpool(store.update, mine.id, spec, user)
-    await run_in_threadpool(
-        _audit, request, "search.update", user,
+    await audit(
+        request,
+        user,
+        "search.update",
         {"search_id": mine.id, "library": pack.origin(q), "replaced": True},
-    )  # fmt: skip
+    )
     schedules: ScheduleService = request.app.state.schedules
     for sid in await run_in_threadpool(schedules.accept_search_change, mine.id, user):
-        await run_in_threadpool(
-            _audit, request, "schedule.update", user,
+        await audit(
+            request,
+            user,
+            "schedule.update",
             {"schedule_id": sid, "definition_change": "library copy replaced"},
-        )  # fmt: skip
+        )
     return updated
 
 
@@ -207,7 +204,9 @@ class AddPackOut(BaseModel):
 
 
 @router.post("/library/{pack_id}/dashboard", status_code=status.HTTP_201_CREATED)
-async def add_pack(pack_id: str, body: AddPackIn, request: Request, user: Author) -> AddPackOut:
+async def add_pack(
+    pack_id: str, body: AddPackIn, request: Request, user: AnalystUser
+) -> AddPackOut:
     """Add a pack (ADR-0033 row 5): each ticked query becomes the user's private saved
     search (their copy if they have one), a private schedule with the query's suggested
     interval and flag, and a panel in a section named after the query's group. Every
@@ -255,10 +254,9 @@ async def add_pack(pack_id: str, body: AddPackIn, request: Request, user: Author
         search = mine.get(f"{pack.id}/{q.id}")
         if search is None:
             search = await run_in_threadpool(copy, store, pack, q, user)
-            await run_in_threadpool(
-                _audit, request, "search.create", user,
-                {"search_id": search.id, "library": pack.origin(q)},
-            )  # fmt: skip
+            await audit(
+                request, user, "search.create", {"search_id": search.id, "library": pack.origin(q)}
+            )
         if search.id in shown:  # already there: a second click makes nothing
             added.append(
                 AddedOut(
@@ -272,17 +270,26 @@ async def add_pack(pack_id: str, body: AddPackIn, request: Request, user: Author
             schedules.create, user, "search", search.id, q.name,
             q.suggested_schedule or "daily", 1440, {}, False, kind, value,
         )  # fmt: skip
-        await run_in_threadpool(
-            _audit, request, "schedule.create", user,
-            {"schedule_id": s.schedule_id, "kind": "search", "target_id": search.id,
-             "cron": s.cron, "library": pack.origin(q)},
-        )  # fmt: skip
+        await audit(
+            request,
+            user,
+            "schedule.create",
+            {
+                "schedule_id": s.schedule_id,
+                "kind": "search",
+                "target_id": search.id,
+                "cron": s.cron,
+                "library": pack.origin(q),
+            },
+        )
         await run_in_threadpool(
             dashboards.set_panel, target, user, s.schedule_id, q.group[:60], None, "third"
         )
-        await run_in_threadpool(
-            _audit, request, "dashboard.panel_add", user,
+        await audit(
+            request,
+            user,
+            "dashboard.panel_add",
             {"dashboard_id": target, "schedule_id": s.schedule_id, "section": q.group},
-        )  # fmt: skip
+        )
         added.append(AddedOut(query_id=q.id, search_id=search.id, schedule_id=s.schedule_id))
     return AddPackOut(dashboard_id=target, added=added)

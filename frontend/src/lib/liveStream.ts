@@ -1,14 +1,28 @@
-import { ApiError, type Cell } from "@/lib/api";
+import { ApiError, errorWords, type Cell, type LiveSummary } from "@/lib/api";
+import { newId } from "@/lib/api/core";
+import type { FlowSecond, Tag } from "@/lib/flow";
 
 /** One server-sent event from `/api/search/live` (ADR-0036). */
 export type LiveEvent =
-  | { type: "start"; stream_id: string; since: string; limit_s: number; poll_s: number }
+  | {
+      type: "start";
+      stream_id: string;
+      since: string;
+      limit_s: number;
+      poll_s: number;
+      /** The server's time, and how far behind it Flow plays (ADR-0059). */
+      now: string;
+      behind_s: number;
+    }
   | {
       type: "rows";
       columns: string[];
       rows: Cell[][];
       cursor: { t: string; ids: string[] };
+      /** With counts: what each row is counted under, in the rows' order. */
+      groups?: (Tag & { t: string })[];
     }
+  | { type: "counts"; seconds: FlowSecond[] }
   | {
       type: "lag";
       sources: {
@@ -29,6 +43,8 @@ export interface LiveOptions {
   after?: string[];
   /** A new stream starts this many minutes back (the table fills while sources catch up). */
   fillMinutes?: number;
+  /** Also exact counts per second, and a flood is counted instead of stopping (Flow). */
+  counts?: boolean;
   signal: AbortSignal;
   onEvent: (e: LiveEvent) => void;
 }
@@ -50,51 +66,95 @@ export function parseSse(chunk: string): { rest: string; events: [string, string
   return { rest, events };
 }
 
+/** This window, which has one live search at a time: another view, Resume, or another query
+ * takes the place of the one before, which the server may not have seen to be left yet. */
+const WINDOW = newId();
+
 /** Follow a row query. Resolves when the stream ends (an `end` event, a dropped
  * connection, or Pause/Stop aborting it); rejects with ApiError when it never starts
  * (a group query, or a third live search). Uses fetch so a refusal's reason is readable. */
 export async function followLive(o: LiveOptions): Promise<void> {
-  const q = new URLSearchParams({ q: o.sql, client: "browser" });
+  const q = new URLSearchParams({ q: o.sql, client: "browser", window: WINDOW });
   for (const s of o.sources ?? []) q.append("sources", s);
   if (o.since) q.set("since", o.since);
   else if (o.fillMinutes) q.set("fill_minutes", String(o.fillMinutes));
+  if (o.counts) q.set("counts", "true");
   for (const id of o.after ?? []) q.append("after", id);
-  const res = await fetch(`/api/search/live?${q.toString()}`, {
-    credentials: "same-origin",
-    headers: { Accept: "text/event-stream" },
-    signal: o.signal,
-  });
-  if (!res.ok || !res.body) {
-    let detail = `${res.status} ${res.statusText}`;
-    let code: string | undefined;
-    try {
-      const body = (await res.json()) as { detail?: unknown; code?: string };
-      if (typeof body.detail === "string") detail = body.detail;
-      code = body.code;
-    } catch {
-      // keep the status line
+  await follow(`/api/search/live?${q.toString()}`, o.signal, o.onEvent);
+}
+
+/** One server-sent event of the Live page, `/api/live/stream` (ADR-0059). */
+export type LiveTabEvent =
+  | { type: "start"; now: string; behind_s: number }
+  | { type: "counts"; seconds: FlowSecond[] }
+  | ({ type: "summary" } & LiveSummary)
+  | { type: "end"; reason: "access" | "error" | "restart"; message: string };
+
+/** The server says something at every check, 2 seconds apart. Silent for this long, the
+ * connection is dead or its checks fail: well before the picture, 75 seconds behind, has
+ * played what it holds. */
+export const SILENT_MS = 30_000;
+
+/** Follow the Live page's counts; resolves and rejects as `followLive`, and ends as a
+ * dropped connection does when nothing arrives for SILENT_MS. */
+export function followLiveTab(
+  signal: AbortSignal,
+  onEvent: (e: LiveTabEvent) => void,
+): Promise<void> {
+  return follow("/api/live/stream", signal, onEvent, SILENT_MS);
+}
+
+async function follow<E>(
+  url: string,
+  signal: AbortSignal,
+  onEvent: (e: E) => void,
+  silentMs?: number,
+) {
+  // Silence ends the request as a drop does, also before the server has answered at all.
+  const own = new AbortController();
+  const stop = () => own.abort();
+  let silent = 0;
+  const heard = () => {
+    window.clearTimeout(silent);
+    if (silentMs) silent = window.setTimeout(stop, silentMs);
+  };
+  if (signal.aborted) stop();
+  signal.addEventListener("abort", stop);
+  heard();
+  try {
+    const res = await fetch(url, {
+      credentials: "same-origin",
+      headers: { Accept: "text/event-stream" },
+      signal: own.signal,
+    });
+    if (!res.ok || !res.body) {
+      const { detail, code } = await errorWords(res);
+      throw new ApiError(res.status, detail, code);
     }
-    throw new ApiError(res.status, detail, code);
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    let chunk: ReadableStreamReadResult<Uint8Array>;
-    try {
-      chunk = await reader.read();
-    } catch {
-      return; // aborted or dropped: a stop (row 3)
-    }
-    if (chunk.done) return;
-    const parsed = parseSse(buffer + decoder.decode(chunk.value, { stream: true }));
-    buffer = parsed.rest;
-    for (const [name, data] of parsed.events) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
-        o.onEvent({ type: name, ...(JSON.parse(data) as object) } as LiveEvent);
+        chunk = await reader.read();
       } catch {
-        // a malformed event is skipped
+        return; // aborted or dropped: a stop (row 3)
+      }
+      if (chunk.done) return;
+      heard();
+      const parsed = parseSse(buffer + decoder.decode(chunk.value, { stream: true }));
+      buffer = parsed.rest;
+      for (const [name, data] of parsed.events) {
+        try {
+          onEvent({ type: name, ...(JSON.parse(data) as object) } as E);
+        } catch {
+          // a malformed event is skipped
+        }
       }
     }
+  } finally {
+    window.clearTimeout(silent);
+    signal.removeEventListener("abort", stop);
   }
 }

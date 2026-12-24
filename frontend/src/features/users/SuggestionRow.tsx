@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { FormError } from "@/features/auth/FormError";
+import { FormError } from "@/components/FormError";
 import { ApiError, api, type GroupSuggestion } from "@/lib/api";
 
 interface SuggestionRowProps {

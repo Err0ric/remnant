@@ -189,7 +189,11 @@ def test_nothing_of_the_text_or_the_files(web: dict[str, Any]) -> None:
 
 
 def test_the_row_cap_covers_browser_rows(web: dict[str, Any], monkeypatch: Any) -> None:
+    full = _get(web["admin"])
     monkeypatch.setattr("app.ai.activity.MAX_ROWS", 2)
+    web["app"].state.page_cache.clear()
     body = _get(web["admin"])
     # The newest two of every kind together: alice's 11:00 visit and the 11:00 DNS row.
     assert body["cut"] is True and sorted(r["kind"] for r in body["rows"]) == ["browser", "hourly"]
+    # The browser sessions past the list still count (owner, 2026-12-06).
+    assert body["total_rows"] == len(full["rows"]) and body["days"] == full["days"]

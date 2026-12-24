@@ -20,8 +20,8 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
+from app.ai import drill
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.entities import quote
 
 TEMPLATE = "proxmox_inventory"
 LOOKBACK = timedelta(days=1, hours=1)
@@ -95,7 +95,7 @@ def _holds(rec: dict[str, Any], kind: Kind, value: str) -> bool:
 def events_sql(source_id: str, vmid: int) -> str:
     return (
         "SELECT time, source_id, raw\nFROM events\n"
-        f"WHERE template_id = '{TEMPLATE}' AND source_id = {quote(source_id)}\n"
+        f"WHERE template_id = '{TEMPLATE}' AND source_id = {drill.lit(source_id)}\n"
         f"  AND json_extract_string(raw, '$.vmid') = '{int(vmid)}'\nORDER BY time DESC"
     )
 

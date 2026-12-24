@@ -54,7 +54,7 @@ from app.alerts.render import Alert
 from app.auth.users import User
 from app.core.branding import PRODUCT_NAME
 from app.core.errors import AppError, ConflictError, NotFoundError
-from app.detect.runner import MAX_RANGE, RuleRunner, RunRow
+from app.detect.runner import MAX_RANGE, RuleRunner, RunRow, about_events
 from app.detect.store import RuleRow, RuleStore
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.ingest.reparse import STOPPED, ReparseJob, ReparseJobs, RulesState
@@ -69,7 +69,6 @@ log = structlog.get_logger(__name__)
 INTERRUPTED = (
     "The server stopped while the rules ran. Start it again to run the rules that have not run yet."
 )
-ABOUT_IDS = 500  # event ids read back for who and which devices an item is about
 LISTED_RULES = 5  # rules named in one late-detection message; the rest are counted
 
 
@@ -496,26 +495,13 @@ class ReparseRules:
 
     def _about(self, source_id: str, user: User, run: RunRow) -> tuple[list[str], list[str]]:
         """Who and which devices the matched events are about (ADR-0038 row 28)."""
-        ids = [m.event_id for m in self._runner.matches(run.run_id, user)][:ABOUT_IDS]
+        ids = [m.event_id for m in self._runner.matches(run.run_id, user)]
         if not ids:
             return [], []
-        try:
-            rows = self._engine.run(
-                "SELECT DISTINCT actor_user_name, device_hostname FROM events"
-                " WHERE list_contains($ids, event_id) LIMIT 100",
-                QueryScope(
-                    [source_id],
-                    datetime.fromisoformat(run.range_start),
-                    datetime.fromisoformat(run.range_end),
-                ),
-                {"ids": ids},
-                timeout_s=20,
-                intel=False,
-                name="reparse_rules.about",
-            ).rows
-        except AppError:
-            return [], []  # the item is raised without them
-        return [str(p) for p, _ in rows if p], [str(d) for _, d in rows if d]
+        start, end = datetime.fromisoformat(run.range_start), datetime.fromisoformat(run.range_end)
+        return about_events(
+            self._engine, QueryScope([source_id], start, end), ids, "reparse_rules.about"
+        )
 
     def _end(
         self,

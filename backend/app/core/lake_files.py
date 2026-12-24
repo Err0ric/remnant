@@ -94,10 +94,6 @@ def visible(day_dir: Path) -> list[Path]:
     raise OSError(f"{day_dir.name}: files changing too fast to list")
 
 
-def has_visible(day_dir: Path) -> bool:
-    return bool(visible(day_dir)) if any(day_dir.glob(PART_GLOB)) else False
-
-
 def _write(day_dir: Path, entries: dict[str, dict[str, str]]) -> None:
     path = day_dir / RETIRED
     if not entries:

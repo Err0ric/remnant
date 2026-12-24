@@ -141,7 +141,7 @@ def test_automatic_sources_are_suggested_by_the_templates_that_read_them(
 
 
 def test_the_built_in_server_source_is_never_suggested() -> None:
-    from app.auth.suggestions import suggest
+    from app.api.group_suggestions import suggest
     from app.ingest.sources import SourceConfig
     from app.templates.registry import STARTER_DIR, TemplateRegistry
 

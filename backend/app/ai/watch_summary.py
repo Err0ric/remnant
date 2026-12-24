@@ -19,15 +19,17 @@ from typing import Any
 
 from app.ai import consents, flags
 from app.ai import usage as usage_mod
+from app.ai.accounts import _ts
 from app.ai.agents import agents
 from app.ai.agents import masked as masked_agents
 from app.ai.catalog import NON_USAGE, Catalog, Service
+from app.ai.identity import IdentityMap, page_map, people
 from app.ai.usage import Usage
-from app.alerts.items import AlertItem
+from app.alerts.item_records import AlertItem
+from app.core.clock import zone
 from app.core.timing import in_context
+from app.core.windows import Window, comparisons_start, history_of
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.dashboard import Window, _history, comparisons_start, zone
-from app.search.identity import IdentityMap, page_map, people
 
 CHART_DAYS = 30
 TOP = 10
@@ -371,7 +373,7 @@ def summary(
     # once the period before is covered; until then no card has an earlier value, and the
     # history says when comparisons start (fix list items 8 and 9).
     oldest = min(first_in_rows.values(), default=None)
-    history = _history({} if oldest is None else {"use": oldest}, ["use"], cur_start, prev_start)
+    history = history_of({} if oldest is None else {"use": oldest}, ["use"], cur_start, prev_start)
     compared = history.compared
     starts = None
     if not compared and oldest is not None:
@@ -402,13 +404,6 @@ def summary(
 NEW_WINDOW = timedelta(hours=24)
 ROLLING = timedelta(hours=24)
 HISTORY = timedelta(days=30)  # telemetry read for MCP servers and agents; older days: index
-
-
-def _ts(v: Any) -> datetime | None:
-    if v is None:
-        return None
-    d = v if isinstance(v, datetime) else datetime.fromisoformat(str(v).replace(" ", "T", 1))
-    return d if d.tzinfo else d.replace(tzinfo=UTC)
 
 
 def _firsts(

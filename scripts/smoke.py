@@ -45,20 +45,30 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "demo"))
 
 import ask_slow  # noqa: E402  # sibling script
 import bench_compare as bc  # noqa: E402  # sibling script, standard library only
 import dashboard_shift  # noqa: E402  # sibling script
 import devauth  # noqa: E402  # same
+import report  # noqa: E402  # scripts/demo/report.py: a stored Monthly report
 import runend  # noqa: E402  # same
 
 PASSWORD = "smoke-test-password-1"  # noqa: S105  # synthetic accounts on a throwaway install only
 ROLES = (("alice", "admin"), ("bob", "analyst"), ("carol", "auditor"))
 # Refusals a role is expected to get and the UI handles (it hides or explains the part).
 # (role, method, path prefix). Keep this short; anything else is a failure.
-EXPECTED: tuple[tuple[str, str, str], ...] = ()
+# A stored report is read only by an Admin or a reader of every source it read (ADR-0058
+# row 12): the smoke Analyst and Auditor read none of the demo report's, so they get 404 and
+# Page not found, and a 200 for them fails the run (`READ_RULE`).
+EXPECTED: tuple[tuple[str, str, str], ...] = (
+    ("analyst", "GET", "/api/reports/"),
+    ("auditor", "GET", "/api/reports/"),
+)
+READ_RULE = {f"/reports/{report.REPORT_ID}": ("analyst", "auditor")}
 # A person's page is the same route with a fragment, and one of the heaviest pages.
-EXTRA = ["/investigate/people#user=alice"]
+# A stored Monthly report is `/reports/<id>`: the one `report.seed` stores (ADR-0058 O8).
+EXTRA = ["/investigate/people#user=alice", f"/reports/{report.REPORT_ID}"]
 # Old addresses and an unknown one (owner, 2026-11-16): the address each must end at, by
 # role where a role's rule differs (an Auditor has no Ask AI: Logs), with no console error.
 # The full table is tested in frontend/tests/oldRoutes.test.tsx; these load the real app.
@@ -223,7 +233,11 @@ def check(
             seen: list[str] = []
             refused: set[str] = set()
 
-            def on_response(r, role: str = role, seen: list[str] = seen, refused: set[str] = refused) -> None:  # type: ignore[no-untyped-def]  # fmt: skip
+            reads: list[int] = []  # the answers to GET /api/reports/{id} on this page
+
+            def on_response(r, role: str = role, seen: list[str] = seen, refused: set[str] = refused, reads: list[int] = reads) -> None:  # type: ignore[no-untyped-def]  # fmt: skip
+                if "/api/reports/" in r.url:
+                    reads.append(r.status)
                 if r.status >= 400:
                     method = r.request.method
                     if expected(role, method, r.url):
@@ -241,6 +255,7 @@ def check(
             page.on("pageerror", lambda e, seen=seen: seen.append(f"page error: {str(e)[:200]}"))
             for path in pages:
                 seen.clear()
+                reads.clear()
                 page.goto(base + path)
                 try:
                     page.wait_for_load_state("networkidle", timeout=SETTLE_S * 1000)
@@ -258,6 +273,9 @@ def check(
                     seen.append(f"blank: still loading after {SETTLE_S} s")
                 seen += [f"blank: says '{b}'" for b in BROKEN if b in text]
                 seen += pager_works(page)
+                if role in READ_RULE.get(path, ()):
+                    if reads != [404] or NOT_FOUND not in text:
+                        seen.append(f"read rule: {reads} and no Page not found; must be 404")
                 problems += [f"{role} {path}: {s}" for s in dict.fromkeys(seen)]
             for old, new, by_role in REDIRECTS:
                 seen.clear()
@@ -341,6 +359,7 @@ def main() -> int:
                 print(f"FAIL {p}")
             return 0
         accounts(base, tmp / "data" if args.lake else args.data)
+        report.seed(tmp / "data" if args.lake else args.data)
         extra = ["--ask-only"] if args.ask_only else []
         if args.lake:  # the server's model time limit is set here, so Ask can be timed
             model_port = bc.free_port()

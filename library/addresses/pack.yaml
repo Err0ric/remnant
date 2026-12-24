@@ -1,7 +1,7 @@
 schema_version: 1
 id: addresses
 name: Addresses
-version: 1.0.2
+version: 1.0.3
 description: 'What one address did: the names it looked up in DNS, and its sign-ins and firewall
   traffic. The address page under People & devices shows these.'
 queries:
@@ -32,10 +32,12 @@ queries:
     WHERE class_uid = 4003
       AND dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) <> 'onward'
       AND (dns_line(activity_id, src_endpoint_ip, src_endpoint_hostname, dst_endpoint_ip) = 'query'
-        OR NOT EXISTS (SELECT 1 FROM events k WHERE k.class_uid = 4003 AND k.source_id = events.source_id
+        OR events.time IS NULL OR events.source_id IS NULL
+        OR (events.source_id || '|' || CAST(CAST(events.time AS DATE) AS VARCHAR)) NOT IN (
+          SELECT (k.source_id || '|' || CAST(CAST(k.time AS DATE) AS VARCHAR)) FROM events k
+          WHERE k.class_uid = 4003
           AND dns_line(k.activity_id, k.src_endpoint_ip, k.src_endpoint_hostname, k.dst_endpoint_ip) = 'query'
-          AND CAST(k.time AS DATE) = CAST(events.time AS DATE)
-          AND k.time BETWEEN {{start}} AND {{end}}))
+          AND k.time IS NOT NULL AND k.source_id IS NOT NULL AND k.time BETWEEN {{start}} AND {{end}}))
       AND src_endpoint_ip = {{ip}} AND time BETWEEN {{start}} AND {{end}}
     GROUP BY 1
     ORDER BY queries DESC, name

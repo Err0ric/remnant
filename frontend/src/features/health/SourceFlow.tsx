@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { When } from "@/components/When";
 import type { Overview, SourceGap } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { stamp } from "@/features/overview/time";
+import { stamp } from "@/lib/time";
 import { gapText, lag, localHour, shownGaps, zoneName } from "./flow";
 import { SourceStatusLabel } from "./SourceStatusLabel";
 import { greyedStatus } from "./sourceStatus";

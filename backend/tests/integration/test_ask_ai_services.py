@@ -9,10 +9,10 @@ from typing import Any
 
 import pytest
 
+from app.ai.identity import IdentityMap, people
 from app.core import clock
 from app.core.schema import COLUMN_NAMES
 from app.ingest.writer import LakeWriter
-from app.search.identity import IdentityMap, people
 from tests.integration.test_ai_usage import services_as
 from tests.integration.test_ask_routing import lab as lab  # the fixture
 

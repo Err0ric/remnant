@@ -4,7 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { ApiError, api, type EntityRisk, type GraphCard, type GraphKind } from "@/lib/api";
 import { navigate, useSection } from "@/lib/route";
-import { entitySection, parseEntity, parseEntityRange, parseEntityTab } from "@/lib/entity";
+import {
+  entitySection,
+  parseEntity,
+  parseEntityAt,
+  parseEntityRange,
+  parseEntityTab,
+} from "@/lib/entity";
 import { FilterBar } from "@/components/FilterBar";
 import { usePageTimeState } from "@/lib/timeChoice";
 import type { TimeChoice } from "@/lib/timeWindow";
@@ -12,6 +18,7 @@ import { seedSearch } from "@/lib/searchSeed";
 import { CardDetail } from "./CardDetail";
 import { LaneGraph } from "./LaneGraph";
 import { EntitySummary, topOf } from "./EntitySummary";
+import { AddressAt } from "./AddressAt";
 import { AddressSections } from "./AddressSections";
 import { PersonRecord } from "./PersonRecord";
 import { RiskTable } from "./RiskTable";
@@ -68,6 +75,8 @@ export function InvestigatePage() {
   // A link that names a window (Ask's direct answer) opens the page on it, even when the
   // page was already open on another (D276).
   const linkedRange = parseEntityRange(section);
+  // An AI usage match label opens an address at its row's hour (ADR-0048 B8).
+  const linkedAt = parseEntityAt(section);
   // Once per address: the setter is read from a ref, as it changes with every choice.
   const setTime = useRef(time.bar.onChange);
   setTime.current = time.bar.onChange;
@@ -447,7 +456,11 @@ export function InvestigatePage() {
                   range={range}
                   rangeWords={rangeWords}
                   onSearch={openSearch}
-                />
+                >
+                  {entity.kind === "ip" && linkedAt ? (
+                    <AddressAt ip={entity.value} at={linkedAt.at} since={linkedAt.since} />
+                  ) : null}
+                </EntitySummary>
                 {entity.kind === "ip" ? (
                   <AddressSections
                     ip={entity.value}

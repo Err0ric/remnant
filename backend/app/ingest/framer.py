@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterable, Iterator
 from typing import Literal
 
-from app.ingest.records import Frame
+from app.ingest.records import MAX_LINE, Frame
 
 FramingMode = Literal["auto", "newline", "octet"]
 
@@ -131,7 +131,7 @@ class StreamFramer:
     in one read cost linear time. The buffer never holds more than `max_len` plus one read.
     """
 
-    def __init__(self, max_len: int = 65_536) -> None:
+    def __init__(self, max_len: int = MAX_LINE) -> None:
         if max_len <= 0:
             raise ValueError("max_len must be positive")
         self._max_len = max_len

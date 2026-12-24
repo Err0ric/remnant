@@ -7,16 +7,17 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from app.ai.identity import IdentityMap
 from app.ai.people_view import audit_ai_view, can_view_people
-from app.api.access import CurrentUser, client_ip
+from app.api.access import CurrentUser, MasksAiPeople, client_ip
 from app.api.alert_items import _readable
 from app.api.identities import caller_identities
 from app.auth.service import AuthService
 from app.auth.users import User
 from app.core import clock
 from app.engine.duckdb import QueryScope
+from app.engine.sqltext import inline
 from app.engine.views import permitted_sources
-from app.search.identity import IdentityMap
 from app.search.person_hosts import person_hosts
 from app.search.person_record import M365_LISTS, m365_sql, person_record
 from app.search.timeline import Row, timeline, window
@@ -57,7 +58,7 @@ class PersonTimelineOut(BaseModel):
     maybe: list[MaybeOut] = []
 
 
-@router.get("/people/{person}/timeline")
+@router.get("/people/{person}/timeline", dependencies=[MasksAiPeople])
 async def person_timeline(
     person: str,
     request: Request,
@@ -75,10 +76,11 @@ async def person_timeline(
     # The person's other forms, as far as the caller's scope shows them (T70, D219, D223).
     ident = await caller_identities(request, user, QueryScope(allowed, start, end))
     named_ok = can_view_people(user)
+    aliases = await run_in_threadpool(request.app.state.identities.match_aliases)
     out = await run_in_threadpool(
         timeline, request.app.state.engine, allowed, ident,
         request.app.state.ai_catalog.domain_table(), person[:256], start, end,
-        request.app.state.ai_rollup, named_ok,
+        request.app.state.ai_rollup, named_ok, aliases=aliases,
     )  # fmt: skip
     out.rows = await run_in_threadpool(
         _with_alerts, request, user, out.rows, person[:256], start, end, ident, named_ok
@@ -177,7 +179,7 @@ class PersonRecordOut(BaseModel):
     sources: list[str]
 
 
-@router.get("/people/{person}/record")
+@router.get("/people/{person}/record", dependencies=[MasksAiPeople])
 async def person_record_route(
     person: str,
     request: Request,
@@ -216,7 +218,8 @@ async def person_record_route(
         start=start.isoformat(), end=end.isoformat(),
         days=[DayOut.model_validate(d, from_attributes=True) for d in out.days],
         m365=m365, sources=out.sources, sql=out.sql,
-        m365_sql={n: m365_sql(ident, person[:256], n) for n in M365_LISTS} if m365 else {},
+        m365_sql={n: inline(*m365_sql(ident, person[:256], n)) for n in M365_LISTS}
+        if m365 else {},
     )  # fmt: skip
 
 

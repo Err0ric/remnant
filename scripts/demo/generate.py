@@ -15,6 +15,10 @@ What a viewer should find in it:
   and hidden in RSS Feeds
 - an app consent from that address, blocked by policy
 - DNS lookups of AI services, one of them never reviewed (chat.deepseek.com)
+- today, the ways AI usage finds who was behind an address (ADR-0048): bob by User-ID,
+  carol on GlobalProtect from home, frank by the firewall's own user on a URL log, and a
+  hot desk that passes from dave to erin while it reaches Gemini, so that row names both
+  as possible
 Claude Code hook and telemetry records are not files: `load.py` sends them over OTLP.
 Copilot conversations go to m365_connector/copilot.jsonl, which `m365_fake.py` serves to
 the Microsoft 365 connector (`load.py --m365-connector`).
@@ -407,6 +411,54 @@ def dns(rng: random.Random, end: datetime) -> list[str]:
     return [line for _, line in out]
 
 
+HOT_DESK = "10.20.3.40"  # a desk two people use in turn
+TUNNEL = "10.30.0.5"  # carol's GlobalProtect address from home
+
+
+def matches(end: datetime) -> dict[str, list[str]]:
+    """Today on the company's clock, one of each way AI usage names the person behind an
+    address (ADR-0048 L1, L2, L4, L5), each reaching Gemini (not approved) so the rows sort
+    to the top of Activity. No random numbers: the other files stay as they were."""
+    day = (end + company_shift(end)).replace(hour=0, minute=0, second=0)
+
+    def at(h: int, m: int) -> datetime:
+        return day + timedelta(hours=h, minutes=m) - company_shift(end)
+
+    def pan(t: datetime, csv: str) -> str:
+        return f"<14>1 {t.strftime('%Y-%m-%dT%H:%M:%SZ')} pa-fw01 - - - - 1,{t:%Y/%m/%d %H:%M:%S},012345678901,{csv}"  # fmt: skip
+
+    def userid(t: datetime, ip: str, who: str) -> str:
+        return pan(t, f"USERID,login,2561,{t:%Y/%m/%d %H:%M:%S},vsys1,{ip},corp\\{who},dc01.corp.internal,0,1,0,0,0,ad-dc,syslog,7290000401,0x0,0,0,0,0,,pa-fw01")  # fmt: skip
+
+    def vpn(t: datetime, stage: str, event: str) -> str:
+        return pan(t, f"GLOBALPROTECT,0,2561,{t:%Y/%m/%d %H:%M:%S},vsys1,{event},{stage},LDAP,SSL,corp\\carol,US,LAPTOP-CAROL,{HOME['carol']},::,{TUNNEL},::,host-1,SN1,6.2.1,Microsoft Windows,10.0.22631,1,,,,success,,0,on-demand,0,gp-portal,7290000301,0x0,{iso(t)},,,,,,0,0,0,0,,pa-fw01")  # fmt: skip
+
+    def query(t: datetime, ip: str) -> str:
+        name = "gemini.google.com"
+        return rfc5424(t, 30, "ns1", "named", 800, f"client @0x7f2a1c0a0042 {ip}#53124 ({name}): query: {name} IN A +E(0)K (10.20.0.53)")  # fmt: skip
+
+    url = at(10, 20)
+    # The hot desk changes hands inside one UTC hour, the unit of an Activity by hour row.
+    desk = at(11, 0).replace(minute=0, second=0)
+
+    def on_desk(m: int) -> datetime:
+        return desk + timedelta(minutes=m)
+
+    # bob's address by User-ID at 09:58, no logout: assumed until its cap, and "older" after
+    # an hour; carol from home on GlobalProtect; frank's own user on the firewall's URL log.
+    users = [userid(at(9, 58), LAN["bob"], "bob"), userid(on_desk(5), HOT_DESK, "dave"), userid(on_desk(35), HOT_DESK, "erin")]  # fmt: skip
+    tunnel = [vpn(at(9, 30), "login", "gateway-auth"), vpn(at(12, 30), "logout", "gateway-logout")]  # fmt: skip
+    threat = pan(url, f"THREAT,url,2561,{url:%Y/%m/%d %H:%M:%S},{LAN['frank']},{SITES[2]},{OFFICE[0]},{SITES[2]},allow-web,corp\\frank,,ssl,vsys1,trust,untrust,ethernet1/2,ethernet1/1,default,,5013,1,51400,443,40140,443,0x2000,tcp,alert,gemini.google.com/app,(9999),artificial-intelligence,informational,client-to-server,7290000104,0x0,10.0.0.0-10.255.255.255,United States,,text/html,0,,,1,,,,,,,,0,0,0,0,0,,pa-fw01")  # fmt: skip
+    asked = [(at(10, 5), LAN["bob"]), (at(10, 12), LAN["bob"]), (at(13, 20), LAN["bob"]), (at(9, 40), TUNNEL), (at(9, 55), TUNNEL)]  # fmt: skip
+    asked += [(on_desk(m), HOT_DESK) for m in (10, 25, 45, 50)]
+    return {
+        "paloalto_userid": users,
+        "paloalto_globalprotect": tunnel,
+        "paloalto_threat": [threat],
+        "dns_bind": [query(t, ip) for t, ip in asked],
+    }
+
+
 def generate(folder: Path, end: datetime | None = None) -> dict[str, int]:
     rng = random.Random(SEED)
     end = (end or datetime.now(UTC)).replace(microsecond=0)
@@ -417,6 +469,8 @@ def generate(folder: Path, end: datetime | None = None) -> dict[str, int]:
     files["linux_sshd"] = sshd(rng, end, attack_at)
     files["paloalto_traffic"] = palo(rng, end, attack_at)
     files["dns_bind"] = dns(rng, end)
+    for tid, lines in matches(end).items():  # one line's time order is its text's
+        files[tid] = sorted(files.get(tid, []) + lines)
     counts = {}
     for tid, lines in files.items():
         d = folder / tid

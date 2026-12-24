@@ -375,16 +375,15 @@ class SourceStore:
             raise SourceRejectedError("Credentials cannot be stored on this server")
         secret_enc = self._box.encrypt(secret) if secret and self._box else None
         connector = source.connector_json()
+        # The insert decides whether the id is taken: a look first, then an insert, let two
+        # writers at one moment both pass the look.
         with self._meta.connect() as con:
-            if con.execute(
-                "SELECT 1 FROM sources WHERE source_id = ?", (source.source_id,)
-            ).fetchone():
-                raise SourceRejectedError(f"A source named {source.source_id} already exists")
-            con.execute(
+            added = con.execute(
                 "INSERT INTO sources (source_id, format, path, glob, timezone, classification,"
                 " retention_days, enabled, template_id, created_at, kind, connector,"
                 " connector_secret_enc, otlp_keep_content, quiet_ok_days)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (source_id) DO NOTHING",
                 (
                     source.source_id,
                     source.format,
@@ -402,7 +401,9 @@ class SourceStore:
                     int(source.otlp_keep_content),
                     source.quiet_ok_days,
                 ),
-            )
+            ).rowcount
+        if not added:
+            raise SourceRejectedError(f"A source named {source.source_id} already exists")
         return source
 
     def _check_port(self, source_id: str, settings: SyslogSettings) -> None:
@@ -450,6 +451,12 @@ class SourceStore:
             for r in rows
         ]
 
+    def get(self, source_id: str) -> SourceConfig:
+        for source in self.list():
+            if source.source_id == source_id:
+                return source
+        raise NotFoundError("No such source")
+
     def ids(self) -> set[str]:
         """Every source id, including kinds this version cannot load (see list())."""
         with self._meta.connect() as con:
@@ -489,33 +496,10 @@ class SourceStore:
             )
         return token
 
-    def otlp_source_for(self, token: str) -> SourceConfig | None:
-        """The enabled OTLP source this token writes to, or None."""
-        if not token.startswith("rmt_") or len(token) > 200:
-            return None
-        with self._meta.connect() as con:
-            row = con.execute(
-                "SELECT source_id FROM sources WHERE otlp_token_hash = ? AND kind = 'otlp'",
-                (hash_token(token),),
-            ).fetchone()
-        if row is None:
-            return None
-        found = [s for s in self.list() if s.source_id == row["source_id"]]
-        return found[0] if found and found[0].enabled else None
-
-    def has_otlp_token(self, source_id: str) -> bool:
-        with self._meta.connect() as con:
-            row = con.execute(
-                "SELECT otlp_token_hash FROM sources WHERE source_id = ?", (source_id,)
-            ).fetchone()
-        return bool(row and row["otlp_token_hash"])
-
     def set_keep_content(self, source_id: str, keep: bool) -> tuple[bool, SourceConfig]:
         """The previous choice and the source after the change (ADR-0015 row 4)."""
-        found = [s for s in self.list() if s.source_id == source_id]
-        if not found:
-            raise NotFoundError("No such source")
-        if found[0].kind != "otlp":
+        found = self.get(source_id)
+        if found.kind != "otlp":
             raise SourceRejectedError("Keeping content applies to OTLP sources only")
         with self._meta.connect() as con:
             con.execute(
@@ -523,45 +507,41 @@ class SourceStore:
                 (int(keep), source_id),
             )
         (source,) = [s for s in self.list() if s.source_id == source_id]
-        return found[0].otlp_keep_content, source
+        return found.otlp_keep_content, source
 
     def set_quiet_ok_days(
         self, source_id: str, days: QuietOkDays | None
     ) -> tuple[int | None, SourceConfig]:
         """The previous "Quiet is normal" days and the source after the change (D260)."""
-        found = [s for s in self.list() if s.source_id == source_id]
-        if not found:
-            raise NotFoundError("No such source")
-        if built_in(found[0]):
+        found = self.get(source_id)
+        if built_in(found):
             raise SourceRejectedError("This built-in source is always allowed to be quiet")
-        if found[0].kind not in SPOOL_SUFFIX:
+        if found.kind not in SPOOL_SUFFIX:
             raise SourceRejectedError(QUIET_PUSH_ONLY)
         with self._meta.connect() as con:
             con.execute(
                 "UPDATE sources SET quiet_ok_days = ? WHERE source_id = ?", (days, source_id)
             )
         (source,) = [s for s in self.list() if s.source_id == source_id]
-        return found[0].quiet_ok_days, source
+        return found.quiet_ok_days, source
 
     def set_loki_label_map(
         self, source_id: str, label_map: Mapping[str, Sequence[str]]
     ) -> tuple[dict[str, tuple[str, ...]], SourceConfig]:
         """The previous label map and the source after the change (install finding 10)."""
-        found = [s for s in self.list() if s.source_id == source_id]
-        if not found:
-            raise NotFoundError("No such source")
-        if found[0].loki is None:
+        found = self.get(source_id)
+        if found.loki is None:
             raise SourceRejectedError("Label maps apply to Loki sources only")
-        before = {str(k): tuple(v) for k, v in found[0].loki.label_map.items()}
+        before = {str(k): tuple(v) for k, v in found.loki.label_map.items()}
         try:
             loki = LokiSettings.model_validate(
-                {**found[0].loki.model_dump(), "label_map": {k: [*v] for k, v in label_map.items()}}
+                {**found.loki.model_dump(), "label_map": {k: [*v] for k, v in label_map.items()}}
             )
         except ValidationError as exc:
             raise SourceRejectedError(
                 "Label names: up to 10 per part, letters, digits, and _"
             ) from exc
-        updated = found[0].model_copy(update={"loki": loki})
+        updated = found.model_copy(update={"loki": loki})
         with self._meta.connect() as con:
             con.execute(
                 "UPDATE sources SET connector = ? WHERE source_id = ?",
@@ -573,16 +553,14 @@ class SourceStore:
     def set_retention(self, source_id: str, days: int) -> tuple[int, SourceConfig]:
         """The previous retention and the source after the change (install finding F44).
         The nightly retention job reads it on its next run; nothing is deleted now."""
-        found = [s for s in self.list() if s.source_id == source_id]
-        if not found:
-            raise NotFoundError("No such source")
-        SourceConfig.model_validate({**found[0].model_dump(), "retention_days": days})
+        found = self.get(source_id)
+        SourceConfig.model_validate({**found.model_dump(), "retention_days": days})
         with self._meta.connect() as con:
             con.execute(
                 "UPDATE sources SET retention_days = ? WHERE source_id = ?", (days, source_id)
             )
         (source,) = [s for s in self.list() if s.source_id == source_id]
-        return found[0].retention_days, source
+        return found.retention_days, source
 
     def set_connector_settings(
         self, source_id: str, changes: Mapping[str, Any]
@@ -590,10 +568,7 @@ class SourceStore:
         """Change the settings of an API or Loki source that do not depend on its stored
         credential (install finding F44): feeds, first-run history, the Loki query. Returns
         the old and new values of what changed, and the source. The credential is kept."""
-        found = [s for s in self.list() if s.source_id == source_id]
-        if not found:
-            raise NotFoundError("No such source")
-        src = found[0]
+        src = self.get(source_id)
         settings: BaseModel | None = src.m365 or src.anthropic or src.proxmox or src.loki
         if settings is None or src.kind not in EDITABLE_SETTINGS:
             raise SourceRejectedError("This source has no connector settings to change")
@@ -665,16 +640,14 @@ class SourceStore:
     def set_timezone(self, source_id: str, timezone: str) -> tuple[str, SourceConfig]:
         """The previous zone and the source after the change. Only lines read from now on
         use it: stored events keep the time they were read with (re-parsing is backlog)."""
-        found = [s for s in self.list() if s.source_id == source_id]
-        if not found:
-            raise NotFoundError("No such source")
+        found = self.get(source_id)
         SyslogEnvelopeConfig(timezone=timezone)  # refuses an unknown zone
         with self._meta.connect() as con:
             con.execute(
                 "UPDATE sources SET timezone = ? WHERE source_id = ?", (timezone, source_id)
             )
         (source,) = [s for s in self.list() if s.source_id == source_id]
-        return found[0].timezone, source
+        return found.timezone, source
 
     def set_parser(
         self, source_id: str, template_id: str | None
@@ -683,12 +656,10 @@ class SourceStore:
         from the saved position, so only lines read from now on use the new parser; stored
         events keep the one they were read with. Raises NotFoundError for an unknown source
         and SourceRejectedError when the parser does not suit the source's format."""
-        found = [s for s in self.list() if s.source_id == source_id]
-        if not found:
-            raise NotFoundError("No such source")
-        before = found[0].template_id
+        found = self.get(source_id)
+        before = found.template_id
         try:
-            SourceConfig.model_validate({**found[0].model_dump(), "template_id": template_id})
+            SourceConfig.model_validate({**found.model_dump(), "template_id": template_id})
         except ValidationError as exc:
             msg = str(exc.errors()[0]["msg"]).removeprefix("Value error, ")
             raise SourceRejectedError(msg) from exc
@@ -719,7 +690,7 @@ class SourceStore:
                     st = path.stat()
                 except OSError:
                     continue
-                here = (_signed(st.st_dev), _signed(st.st_ino))
+                here = (signed(st.st_dev), signed(st.st_ino))
                 listing.setdefault(here, []).append(other.source_id)
         with self._meta.connect() as con:
             for dev, ino in con.execute(
@@ -727,11 +698,11 @@ class SourceStore:
             ).fetchall():
                 for heir in listing.get((dev, ino), []):
                     con.execute(
-                        f"INSERT INTO file_positions (source_id, {_POSITION_COLUMNS})"  # noqa: S608  # fixed list
-                        f" SELECT ?, {_POSITION_COLUMNS} FROM file_positions"
+                        f"INSERT INTO file_positions (source_id, {POSITION_COLUMNS})"  # noqa: S608  # fixed list
+                        f" SELECT ?, {POSITION_COLUMNS} FROM file_positions"
                         " WHERE source_id = ? AND device = ? AND inode = ?"
                         " ON CONFLICT (source_id, device, inode) DO UPDATE SET "
-                        + ", ".join(f"{c} = excluded.{c}" for c in _POSITION_COLUMNS.split(", "))
+                        + ", ".join(f"{c} = excluded.{c}" for c in POSITION_COLUMNS.split(", "))
                         + " WHERE excluded.offset > file_positions.offset",
                         (heir, source_id, dev, ino),
                     )
@@ -740,15 +711,17 @@ class SourceStore:
             con.execute("DELETE FROM connector_checkpoints WHERE source_id = ?", (source_id,))
             # And reads its files afresh (ADR-0051: positions are keyed by the file).
             con.execute("DELETE FROM file_positions WHERE source_id = ?", (source_id,))
+            # Its first-seen times go with it (ADR-0058 decision row 3).
+            con.execute("DELETE FROM ai_first_seen WHERE source_id = ?", (source_id,))
             return cur.rowcount > 0
 
 
-_POSITION_COLUMNS = (
+POSITION_COLUMNS = (
     "device, inode, path, offset, size, mtime_ns, head, tail, csv_header, skip_to_newline,"
     " updated_at, seen_at"
 )
 
 
-def _signed(n: int) -> int:
+def signed(n: int) -> int:
     """As `file_positions` stores a device or inode number (SQLite integers are signed)."""
     return n - (1 << 64) if n >= 1 << 63 else n

@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 
-import app.alerts.net as net
+import app.core.egress as net
 from app.core.config import load_config
 from app.main import create_app
 from tests.fake_apis import CLIENT, TENANT, FakeApis
@@ -476,6 +476,11 @@ def test_management_api_errors_show_microsofts_code(lab: dict[str, Any]) -> None
     assert api_test(lab, graph=[])["Management Activity API"] == (
         "manage.office.com answered HTTP 400: <html> Bad request </html>"
     )
+    with sqlite3.connect(lab["db"]) as db:
+        outcomes = db.execute(
+            "SELECT outcome FROM audit_log WHERE action = 'source.api_test'"
+        ).fetchall()
+    assert outcomes == [("failure",)] * 3  # a feed that cannot be read is a failed test
 
 
 def test_connector_events_are_logged_with_the_source_id(lab: dict[str, Any]) -> None:

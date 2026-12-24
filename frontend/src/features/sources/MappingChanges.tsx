@@ -1,7 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type TemplateChange } from "@/lib/api";
-import { stamp } from "@/features/overview/time";
+import { stamp } from "@/lib/time";
 
 /** Changes this recent are announced on the Sources page. */
 const RECENT_DAYS = 30;

@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { OptionalSection } from "@/components/forms/OptionalSection";
-import { Field } from "@/features/auth/Field";
-import { FormError } from "@/features/auth/FormError";
+import { Field } from "@/components/Field";
+import { FormError } from "@/components/FormError";
 import { ApiError, api, type ProviderConfig, type ProviderInput } from "@/lib/api";
 import { SectionTitle } from "@/components/SectionTitle";
 import { Select } from "@/components/forms/Select";

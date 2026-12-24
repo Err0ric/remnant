@@ -5,7 +5,7 @@ or table scrolls sideways inside it. Only elements marked `data-scroll-x` (the s
 results grid, whose columns are the user's choice) may scroll.
 
 Every page also keeps the page pattern's limits (ADR-0052, DESIGN.md 6.0): one `h1`, at
-most 10 rail entries (pages, not the current page's tab rows, D268; the Recent and Pinned
+most 11 rail entries (pages, not the current page's tab rows, D268; the Recent and Pinned
 regions apart hold at most 5 links each, D258, D259), at most 5 tabs, and at most one filled button. Every card header
 drawn by the shared `Card` (`data-card-header`, D254) on a page has the same height and no
 fill of its own, and the pages on that anatomy have no card with a header drawn by hand.
@@ -26,6 +26,11 @@ import contextlib
 import re
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Page, Request
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -33,11 +38,15 @@ import devauth  # noqa: E402  # sibling script, standard library only
 
 SRC = ROOT / "frontend" / "src" / "lib"
 SKIP = {"account", "setup", "home"}  # sign-in links, first-run setup, and a redirect
+# A page whose stream stays open, so the network is never idle: the stream's address, and what
+# the page says once the first numbers are drawn. It is waited for, and every other request is
+# as on any page; a page that never gets there fails the check.
+STREAMS = {"/live": ("/api/live/stream", "behind, at the pace it happened")}
 
 
 # Record pages (an entity is named in the fragment): a person, an address, and a host.
 RECORDS = ("user=alice", "ip=203.0.113.9", "host=ws-0042")
-MAX_RAIL, MAX_TABS, MAX_FILLED = 10, 5, 1
+MAX_RAIL, MAX_TABS, MAX_FILLED = 11, 5, 1
 MAX_RECENT = 5  # the rail's Recent region, apart from its pages (D258)
 MAX_PINNED = 5  # the rail's Pinned region, apart from its pages (D259)
 
@@ -218,6 +227,39 @@ def limits(counts: dict[str, object], has_tabs: bool = False) -> list[str]:
     return out
 
 
+def open_stream_page(page: Page, url: str, stream: str, playing: str) -> None:
+    """Loads a page of `STREAMS` as `networkidle` does the others: until nothing but its
+    stream has been asked for in the last half second. Raises Playwright's TimeoutError."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+    waiting: set[Request] = set()
+
+    def asked(r: Request) -> None:
+        if urlsplit(r.url).path != stream:
+            waiting.add(r)
+
+    def answered(r: Request) -> None:
+        waiting.discard(r)
+
+    page.on("request", asked)
+    page.on("requestfinished", answered)
+    page.on("requestfailed", answered)
+    try:
+        page.goto(url, wait_until="load")
+        page.get_by_text(playing).wait_for()
+        quiet, left = 0, 30_000
+        while quiet < 500:
+            if left <= 0:
+                raise PlaywrightTimeout(f"still loading after 30 s: {len(waiting)} requests")
+            page.wait_for_timeout(100)
+            left -= 100
+            quiet = 0 if waiting else quiet + 100
+    finally:
+        page.remove_listener("request", asked)
+        page.remove_listener("requestfinished", answered)
+        page.remove_listener("requestfailed", answered)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--url", default="http://127.0.0.1:8080")
@@ -256,7 +298,15 @@ def main() -> int:
                     # Only the fragment differs from the page before: load it as a new
                     # document, or the count would be of a page still changing.
                     page.goto("about:blank")
-                page.goto(args.url.rstrip("/") + path, wait_until="networkidle")
+                if path in STREAMS:
+                    try:
+                        open_stream_page(page, url + path, *STREAMS[path])
+                    except PlaywrightTimeout as exc:
+                        print(f"LOAD {theme:<5} {path:<28} {str(exc).splitlines()[0]}")
+                        failures.append(f"{path} ({theme}, did not load)")
+                        continue
+                else:
+                    page.goto(url + path, wait_until="networkidle")
                 page.wait_for_timeout(400)
                 # Measure in the app's own fonts: a fallback font has other widths, so a
                 # page could pass or fail here and do the opposite for a user.
@@ -354,7 +404,7 @@ def main() -> int:
         print(f"\n{len(failures)} page(s) fail at {args.width}px: {', '.join(failures)}")
         return 1
     print(f"\nNo page scrolls sideways at {args.width}px in either theme, and every page keeps")
-    print("the pattern's limits (one h1, 10 rail entries, 5 tabs, one filled button, one")
+    print("the pattern's limits (one h1, 11 rail entries, 5 tabs, one filled button, one")
     print("card header height and no header fill).")
     return 0
 

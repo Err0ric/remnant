@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import type { TimePreset } from "@/components/FilterBar";
 import { fragmentValues, setFragment, useSection } from "@/lib/route";
 import { localInput, localTime, TIME_IDS, windowOf, type TimeChoice } from "@/lib/timeWindow";
+import type { TimePreset } from "@/lib/timeWindow";
 
 type Fixed = Exclude<TimePreset, "custom">;
 

@@ -5,7 +5,7 @@ its token), SMTP password, and webhook signing key are encrypted with the instal
 are never returned: listings show the kind, a host for recognition, and delivery health.
 The webhook signing key is shown once, when the target is made.
 
-Every send re-checks the destination address (`alerts/net.py`), so a target saved while a
+Every send re-checks the destination address (`core/egress.py`), so a target saved while a
 host resolved privately cannot later be used to reach a public address over plain http or
 a metadata address.
 """
@@ -21,9 +21,9 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
-from app.alerts.net import check_smtp_host, destination
 from app.alerts.render import Alert, email_parts, signed_webhook, slack_payload, teams_payload
 from app.alerts.send import SendError, check_address, message, post, send_mail
+from app.core.egress import check_smtp_host, destination
 from app.core.errors import ConflictError, NotFoundError, ParamInvalidError
 from app.core.ids import new_id
 from app.meta.db import MetaDB

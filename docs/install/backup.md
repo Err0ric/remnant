@@ -138,6 +138,10 @@ Scheduled backups go on after a rollback only if the older version has them. Ver
 3. Stop the new server, restore the backup with `--replace`, start it again.
 4. If the new server has a different name, set `APP_PUBLIC_NAME` (and update the redirect URI in Entra if you use [single sign-on](sso-entra.md)). Delete `tls/` in the data folder before starting if you want a new self-signed certificate for the new name.
 
+## Copying the data folder instead
+
+A copy of the whole data folder made while the server is stopped (a copied Docker volume, `rsync`, `cp -a`, a folder moved to another disk or path) starts like the original. Records the server had received but not yet stored (the `spool/` folder, which `app-admin backup` leaves out) are read on from where they were, not from their start, so nothing is stored twice. Watched log files are outside the data folder and are not affected by where it is.
+
 ## Damaged files after a crash
 
 Events are flushed to disk before a file is published, so a power cut leaves either a complete file or none. A file found empty or unreadable anyway (written by a version before this, or a disk fault) is moved to `data/quarantine/<source>/<day>/`, outside what searches read, and the Health page shows how many under **Sources > Data folder**. Nothing there is deleted automatically. Empty files hold nothing and can be removed; for anything else, check the disk, and restore the day from a backup if it matters.

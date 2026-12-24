@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { Field } from "@/features/auth/Field";
+import { Field } from "@/components/Field";
 import { OptionalSection } from "@/components/forms/OptionalSection";
 import { ApiCredentialsFields } from "./ApiCredentialsFields";
 import { feedResult } from "./ApiSourceFields";

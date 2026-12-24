@@ -43,7 +43,7 @@ KEY_CHECK = "remnant-key-check"  # its code is stored with FLAG (scripts/restore
 BACKUP_PREFIX = "meta-before-alert-rewrite-"
 # The detections' subjects are `<rule>:<who>` (app.ai.detections).
 KEY_HEADS = ("sensitive:", "account:", "personal:", "agent:cc|", *(f"{r}:" for r in RULES))
-# The person a title or line is about, as AI Watch writes it (app.ai.watch).
+# The person a title or line is about, as AI Watch writes it (app.ai.watch, app.ai.watch_base).
 _LISTS = (
     *_OWNER_PATTERNS,
     re.compile(r"^Sensitive data to AI: (.+)$"),

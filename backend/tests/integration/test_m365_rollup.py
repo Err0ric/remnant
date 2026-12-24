@@ -9,7 +9,8 @@ from typing import Any
 
 import pytest
 
-from app.engine.duckdb import M365_ROLLUP_COLUMNS, QueryScope
+from app.engine.duckdb import QueryScope
+from app.engine.reads import M365_ROLLUP_COLUMNS
 from app.enrich.networks import Places
 from app.ingest.writer import LakeWriter
 from app.search.m365 import overview, to_dict

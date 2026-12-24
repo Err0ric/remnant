@@ -11,11 +11,14 @@ import pytest
 from structlog.testing import capture_logs
 
 from app.ai.catalog import NON_USAGE
+from app.ai.identity import IdentityMap
 from app.ai.rollup import AiRollup
 from app.ai.usage import Usage
 from app.engine.duckdb import QueryScope
 from app.ingest.writer import LakeWriter
 from tests.integration.test_schedules import NOW, _lake_rows, make_lab
+
+NO_ALIASES = IdentityMap().alias_values()  # no Identities: every name its own person
 
 
 def _dns(source: str, at: datetime, n: int, host: str = "chatgpt.com") -> list[dict[str, Any]]:
@@ -216,8 +219,8 @@ def test_a_day_kept_before_the_account_rule_reads_as_one_kept_after(
     """The identity file of a closed day holds names as its build's rule left them. A
     service account's logon kept by name before D292 names no one when read, as a live
     day does: the day's use from that address is a device's, on both paths."""
+    from app.ai import addresses
     from app.ai import rollup as built
-    from app.search import addresses
 
     app = lab["app"]
     day = NOW - timedelta(days=2)
@@ -266,13 +269,13 @@ def test_days_built_before_the_identity_file_load_without_people_then_recheck(
 def test_the_ai_flow_gives_the_same_answer_from_the_rollup(lab: dict[str, Any]) -> None:
     """The investigator's AI flow reads browser and app use like AI usage does: closed days
     from the rollup, not a scan of every event (owner re-time, 2026-11-01)."""
-    from app.search.entities import ai_graph
+    from app.search.ai_graph import ai_graph
 
     app = lab["app"]
     engine, catalog = app.state.engine, app.state.ai_catalog
 
     def flow(rollup: AiRollup | None, names: bool = True) -> set[tuple[str, int]]:
-        g = ai_graph(engine, catalog, week(), None, None, None, rollup, names)
+        g = ai_graph(engine, catalog, week(), None, None, None, rollup, names, aliases=NO_ALIASES)
         return {(c.id, c.events) for c in g.cards}
 
     live, masked = flow(None), flow(None, names=False)  # masked: machines for people (D242)
@@ -322,12 +325,21 @@ def test_browser_extension_records_raise_no_ai_watch_sighting(lab: dict[str, Any
 def test_browser_extension_records_are_not_in_the_ai_flow(lab: dict[str, Any]) -> None:
     """ADR-0056 row 6: the investigator's AI flow reads network rows only, live and from the
     rollup; a browser row naming a catalog host adds nothing."""
-    from app.search.entities import ai_graph
+    from app.search.ai_graph import ai_graph
 
     app = lab["app"]
 
     def flow(rollup: AiRollup | None) -> set[tuple[str, int]]:
-        g = ai_graph(app.state.engine, app.state.ai_catalog, week(), None, None, None, rollup)
+        g = ai_graph(
+            app.state.engine,
+            app.state.ai_catalog,
+            week(),
+            None,
+            None,
+            None,
+            rollup,
+            aliases=NO_ALIASES,
+        )
         return {(c.id, c.events) for c in g.cards}
 
     before = flow(None)

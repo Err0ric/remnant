@@ -2,6 +2,7 @@
 events in the caller's sources, audited as address.lookup; and the address page's sections
 (P4), each a library query on the caller's view, audited as address.section. Router only."""
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -9,8 +10,10 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
+from app.ai.addresses import MAX_AGE_HOURS, Span, spans
 from app.ai.catalog import Catalog
-from app.api.access import CurrentUser, client_ip
+from app.ai.people_view import can_view_people
+from app.api.access import CurrentUser, MasksAiPeople, client_ip
 from app.auth.service import AuthService
 from app.core import clock
 from app.core.errors import AppError
@@ -19,9 +22,8 @@ from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.views import permitted_sources
 from app.ingest.sources import SourceStore
 from app.search import address_page
-from app.search.addresses import MAX_AGE_HOURS, Span, spans
-from app.search.identity import identity_values
 from app.search.library import Library
+from app.search.params import identity_values
 
 router = APIRouter(tags=["addresses"])
 
@@ -53,22 +55,34 @@ class AddressOut(BaseModel):
     max_age_hours: int
     holders: list[HolderOut]
     spans: list[SpanOut]
+    # Without View people in AI usage (ADR-0029 G6): no span names a person, and sign-ins
+    # (there only to name one) and people among the holders are left out.
+    masked: bool
 
 
-@router.get("/addresses/{ip}")
+@router.get("/addresses/{ip}", dependencies=[MasksAiPeople])
 async def address(
-    ip: str, request: Request, user: CurrentUser, at: UtcDateTime | None = None
+    ip: str,
+    request: Request,
+    user: CurrentUser,
+    at: UtcDateTime | None = None,
+    since: UtcDateTime | None = None,
 ) -> AddressOut:
-    """The spans that held this address at `at` (default now), newest first: logons,
+    """The spans that held this address at `at` (default now), or from `since` to `at` (an
+    AI usage row's hour, ADR-0048 B8), newest first: logons,
     User-ID, GlobalProtect, DHCP leases, and the sign-ins that name a machine's person
-    (ADR-0029)."""
+    (ADR-0029). Without View people in AI usage, machines, kinds, times, and sources only:
+    no person, no sign-ins (G6)."""
     when = utc(at or clock.now())  # a time without a zone was read as UTC (UtcDateTime)
     allowed = await run_in_threadpool(permitted_sources, request.app.state.meta, user)
     engine: QueryEngine = request.app.state.engine
     auth: AuthService = request.app.state.auth
+    start = utc(since) if since else None
     detail: dict[str, object] = {"ip": ip[:64], "at": when.isoformat(), "sources_in_scope": allowed}
+    if start:
+        detail["since"] = start.isoformat()
     try:
-        found = await run_in_threadpool(spans, engine, QueryScope(allowed), ip, when)
+        found = await run_in_threadpool(spans, engine, QueryScope(allowed), ip, when, start)
     except AppError as exc:
         detail["error"] = type(exc).__name__
         await run_in_threadpool(
@@ -78,12 +92,18 @@ async def address(
     await run_in_threadpool(
         auth.audit.write, "address.lookup", "success", user.user_id, client_ip(request), detail
     )
+    # Masked only when the answer held a person to hide, as G2's `mask_person` keeps a row
+    # with no person as it is: DHCP leases alone read the same for every viewer.
+    masked = not can_view_people(user) and any(x.person or x.kind == "signin" for x in found)
+    if masked:
+        found = [replace(x, person=None) for x in found if x.kind != "signin"]
     return AddressOut(
         ip=ip,
         at=when.isoformat(),
         max_age_hours=MAX_AGE_HOURS,
         holders=_holders(found),
         spans=[SpanOut(**{f: getattr(x, f) for f in SpanOut.model_fields}) for x in found],
+        masked=masked,
     )
 
 
@@ -128,13 +148,20 @@ class SectionOut(BaseModel):
     restricted: bool  # the caller cannot read every source
     # The sources that returned rows, each with its kind in plain words ("DNS").
     found: list[FoundOut]
+    # Without View people in AI usage: a person column's names read "Hidden" (owner,
+    # 2026-12-06); true only when one was hidden.
+    masked: bool = False
 
 
 SECTION_DAYS = 30  # with no start, the 30 days before the end, as the top bar lookup
 
 
 def section_out(
-    s: address_page.Section, names: dict[str, str], restricted: bool, kinds: dict[str, str]
+    s: address_page.Section,
+    names: dict[str, str],
+    restricted: bool,
+    kinds: dict[str, str],
+    masked: bool = False,
 ) -> SectionOut:
     return SectionOut(
         section=s.name, title=address_page.TITLES[s.name], library=s.library, query=s.query,
@@ -142,6 +169,7 @@ def section_out(
         count_words=s.words(), columns=s.columns, rows=s.rows, links=s.links, read=s.read,
         needs=[names.get(t, t) for t in s.needs], restricted=restricted,
         found=[FoundOut(source_id=x, kind=kinds.get(x, "other")) for x in s.found],
+        masked=masked,
     )  # fmt: skip
 
 
@@ -156,7 +184,7 @@ def readable(request: Request, allowed: list[str] | None) -> set[str] | None:
     return address_page.readable_templates(mine)
 
 
-@router.get("/addresses/{ip}/sections/{name}")
+@router.get("/addresses/{ip}/sections/{name}", dependencies=[MasksAiPeople])
 async def address_section(
     ip: str,
     name: address_page.Name,
@@ -169,7 +197,8 @@ async def address_section(
     `dns` (the names it looked up), `access` (sign-ins, access checks, and firewall
     traffic by kind and outcome), `ai` (the AI services seen from it, as AI usage counts
     them). Each is a shipped library query through the guard on the caller's view; the
-    page asks for each on its own, so a slow one holds up no other."""
+    page asks for each on its own, so a slow one holds up no other. Without View people in
+    AI usage a person column reads "Hidden" and no Logs link shows one (owner, 2026-12-06)."""
     value = address_page.address(ip)
     stop = utc(end or clock.now())
     begin = start or stop - timedelta(days=SECTION_DAYS)
@@ -186,16 +215,18 @@ async def address_section(
     services = await run_in_threadpool(catalog.services)
     scope = QueryScope(allowed, begin, stop)
 
-    def identities(sql: str) -> dict[str, Any]:
-        """Only the part of Identities the caller's scope shows (T70, D219, D223)."""
+    def identities(sql: str, on: QueryScope) -> dict[str, Any]:
+        """Only the part of Identities the caller's scope shows over the range the section
+        reads, `on` (T70, D219, D223)."""
         return identity_values(
-            sql, request.app.state.identities, engine, scope, user.user_id, user.role
+            sql, request.app.state.identities, engine, on, user.user_id, user.role
         )
 
+    named = can_view_people(user)
     try:
         s = await run_in_threadpool(
             address_page.section, engine, library, name, value, scope, templates, stop,
-            services, identities,
+            services, identities, named,
         )  # fmt: skip
     except AppError as exc:
         detail["error"] = type(exc).__name__
@@ -208,7 +239,10 @@ async def address_section(
         auth.audit.write, "address.section", "success", user.user_id, client_ip(request), detail
     )
     names = {t.id: t.name for t in request.app.state.templates.all()}
-    return section_out(s, names, allowed is not None, await run_in_threadpool(kinds, request))
+    masked = not named and address_page.hide_people(s)
+    return section_out(
+        s, names, allowed is not None, await run_in_threadpool(kinds, request), masked
+    )
 
 
 def kinds(request: Request) -> dict[str, str]:

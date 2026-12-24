@@ -1,7 +1,6 @@
 """GET /api/overview: the home page's numbers (ADR-0008). Router only."""
 
 from dataclasses import asdict
-from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -15,15 +14,7 @@ from app.ingest.durable import quarantined_count
 from app.meta.page_loads import PageLoadAudit, declared
 from app.search.dashboard import rules_state
 from app.search.overview import OverviewService
-from app.search.source_state import (
-    Condition,
-    Problem,
-    SourceInput,
-    assess,
-    idle,
-    needing_attention,
-    problem,
-)
+from app.search.source_state import Condition, Problem, needing_attention, summarize
 
 router = APIRouter(tags=["overview"])
 
@@ -147,11 +138,13 @@ class OverviewOut(BaseModel):
     damaged_files: int = 0
     # What the Dashboard draws before its sections answer (fix list 2026-11-16 item 27): how
     # many rules are enabled, and with none the newest rule match on the caller's sources
-    # (no rule and no match since the window before: Detections says so at once), and
-    # whether a company egress is listed (not: Attacks and access carries its note).
+    # (no rule and no match since the window before: Detections says so at once), whether
+    # a company egress is listed (not: Attacks and access carries its note), and whether
+    # approved countries are set (not: the strip's outside tile says Not set at once).
     rules_enabled: int = 0
     rules_last_match: str | None = None
     egress_listed: bool = True
+    approved_set: bool = True
 
 
 @router.get("/overview")
@@ -186,10 +179,12 @@ async def overview(request: Request, user: CurrentUser) -> OverviewOut:
 def _dashboard_settings(meta: Any, user: Any) -> dict[str, Any]:
     """The Overview's part for the Dashboard's first paint: small metadata reads. Blocking."""
     on, last = rules_state(meta, permitted_sources(meta, user))
+    places = networks.load(meta)
     return {
         "rules_enabled": on,
         "rules_last_match": last,
-        "egress_listed": networks.load(meta).has_public,
+        "egress_listed": places.has_public,
+        "approved_set": places.approved_set,
     }
 
 
@@ -200,25 +195,8 @@ async def _assessed(request: Request, result: Any) -> tuple[dict[str, Any], Any]
     data["damaged_files"] = await run_in_threadpool(quarantined_count, request.app.state.lake_dir)
     # Quiet state is read fresh on every call, not cached with the numbers above.
     watches = await run_in_threadpool(request.app.state.quiet.all)
-    quiet = {w.source_id: w.quiet_since for w in watches if w.state == "quiet"}
     gaps = await run_in_threadpool(request.app.state.alert_items.open_gaps)
-    for s in data["sources"]:
-        s["quiet_since"] = quiet.get(s["source_id"])
-        gap = gaps.get(s["source_id"])
-        last = s.get("last_event_at")
-        if gap is not None and (last is None or _instant(last) <= _instant(gap[1])):
-            s["gap_alert"] = gap[0]
-    volume = {v["source_id"]: v for v in data["volume"]}
-    inputs = {s["source_id"]: _input(s, volume.get(s["source_id"])) for s in data["sources"]}
-    conditions, summary = assess(list(inputs.values()))
-    for s in data["sources"]:
-        s["condition"] = conditions[s["source_id"]]
-        s["idle"] = idle(inputs[s["source_id"]], s["condition"])
-        i = inputs[s["source_id"]]
-        # Gap hours as Health draws them: none for a source inside "Quiet is normal".
-        s["problem"] = problem(s["condition"], bool(i.quiet_since), bool(i.gaps) and not i.quiet_ok)
-        s.pop("reading_issue", None)
-    return data, summary
+    return data, summarize(data, watches, gaps)
 
 
 class HealthCountOut(BaseModel):
@@ -250,29 +228,3 @@ async def health_count(request: Request, user: CurrentUser) -> HealthCountOut:
         unhealthy=worst,
         damaged_files=data["damaged_files"],
     )
-
-
-def _input(s: dict[str, Any], v: dict[str, Any] | None) -> SourceInput:
-    gaps = (v or {}).get("gaps") or []
-    return SourceInput(
-        source_id=s["source_id"],
-        state=s["state"],
-        last_event_at=s.get("last_event_at"),
-        newest_event_at=s.get("newest_event_at"),
-        total_24h=int((v or {}).get("total") or 0),
-        gaps=len(gaps),
-        ongoing_gap=any(g.get("ongoing") for g in gaps),
-        quiet_since=s.get("quiet_since"),
-        gap_alert=s.get("gap_alert"),
-        quiet_expected=bool(s.get("quiet_expected")),
-        quiet_ok=bool(s.get("quiet_ok")),
-        reading_issue=bool(s.get("reading_issue")),
-        records_skipped=int(s.get("records_skipped") or 0),
-        files_waiting=int(s.get("files_waiting") or 0),
-        read_by=s.get("read_by"),
-    )
-
-
-def _instant(iso: str) -> datetime:
-    when = datetime.fromisoformat(iso)
-    return when if when.tzinfo else when.replace(tzinfo=UTC)

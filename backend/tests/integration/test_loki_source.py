@@ -192,7 +192,24 @@ def test_connection_test_and_errors_show_on_the_source(lab: dict[str, Any]) -> N
         "/api/sources/loki/test", json={**LOKI, "query": "job=syslog"}, headers=lab["h"]
     )
     assert bad.status_code == 400 and "label selector" in bad.json()["detail"]
+    with sqlite3.connect(lab["db"]) as con:
+        tried = con.execute(
+            "SELECT outcome, detail FROM audit_log WHERE action = 'source.loki_test'"
+        ).fetchall()
+    # The test that ran is audited with its settings, never the secret.
+    assert [(r[0], json.loads(r[1])) for r in tried] == [
+        ("success", {k: LOKI[k] for k in ("url", "query", "auth")})
+    ]
     lab["fake"].status = 401
+    refused = lab["admin"].post(
+        "/api/sources/loki/test", json={**LOKI, "secret": SECRET}, headers=lab["h"]
+    )
+    assert refused.status_code == 400 and "refused the credentials" in refused.json()["detail"]
+    with sqlite3.connect(lab["db"]) as con:
+        outcomes = con.execute(
+            "SELECT outcome FROM audit_log WHERE action = 'source.loki_test' ORDER BY rowid"
+        ).fetchall()
+    assert outcomes == [("success",), ("failure",)]  # a test that failed is audited as one
     lab["app"].state.ingest.run_once()
     status = lab["admin"].get("/api/sources").json()[0]["status"]
     assert status["state"] == "error" and "refused the credentials" in status["error"]

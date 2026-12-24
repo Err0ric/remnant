@@ -15,7 +15,8 @@ import pytest
 
 from app.ai.rollup import AiRollup
 from app.ai.usage import Usage
-from app.engine.duckdb import IDENT_FILE, QueryScope
+from app.engine.duckdb import QueryScope
+from app.engine.reads import IDENT_FILE
 from app.ingest.writer import LakeWriter
 from tests.integration.test_schedules import NOW, _lake_rows, make_lab
 

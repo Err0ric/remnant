@@ -53,6 +53,7 @@ SERVER_COLUMNS = frozenset(
 CLASS_COLUMNS = frozenset({"class_uid", "category_uid"})
 OcsfId = Annotated[int, Field(ge=0, le=999_999)]
 DETECTION_FINDING = 2004  # OCSF Detection Finding, the class of every alert source
+AUTHENTICATION = 3002  # OCSF Authentication: the sign-ins Attacks and access counts
 Scalar = str | int | float | bool | None
 ENVELOPE_FIELDS = frozenset(
     {"timestamp", "hostname", "app_name", "procid", "msgid", "msg", "pri", "facility", "severity"}
@@ -442,6 +443,12 @@ class MappingSpec(_Strict):
             if column in CLASS_COLUMNS:
                 raise ValueError(f"set {column} with mapping.class_uid or class_by")
         return value
+
+    def can_write(self, class_uid: int) -> bool:
+        """Whether events mapped this way can be of `class_uid`: the class, a `class_by`
+        value, or any class when a lookup table gives it."""
+        by = self.class_by.values.values() if self.class_by else ()
+        return self.lookup is not None or class_uid == self.class_uid or class_uid in by
 
     @model_validator(mode="after")
     def _one_actor_source(self) -> "MappingSpec":

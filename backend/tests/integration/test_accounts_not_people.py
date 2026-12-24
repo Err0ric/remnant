@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
+from app.ai.identity import named_person
 from app.ingest.writer import LakeWriter
-from app.search.identity import named_person
 from tests.integration.test_ai_activity import _now, lab  # noqa: F401  # fixtures
 from tests.integration.test_ai_activity import _write as _lake
 from tests.integration.test_ai_copilot import _copilot

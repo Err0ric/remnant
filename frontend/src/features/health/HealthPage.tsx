@@ -6,8 +6,8 @@ import { localStamp } from "@/lib/localTime";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { PageHeader } from "@/components/shell/PageHeader";
-import { FormError } from "@/features/auth/FormError";
-import { since, stamp } from "@/features/overview/time";
+import { FormError } from "@/components/FormError";
+import { since, stamp } from "@/lib/time";
 import {
   ApiError,
   api,

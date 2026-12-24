@@ -8,34 +8,35 @@ who may read every source that run read; otherwise it is marked restricted.
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
-from app.alerts.dispatch import AlertDispatcher
-from app.api.access import CurrentUser, SqlUser, client_ip, require_role
+from app.alerts.dispatch import AlertDispatcher, Delivery
+from app.alerts.external_cap import MAX_TARGETS
+from app.api.access import AnalystUser, CurrentUser, SqlUser, audit
 from app.auth.users import User
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.engine.views import permitted_sources
 from app.meta.db import MetaDB
-from app.search.dashboards import DashboardStore, can_edit
-from app.search.schedules import (
+from app.search.dashboards import DashboardStore, PanelSize, PanelView, can_edit
+from app.search.schedule_definitions import (
     HeadlineKind,
-    PanelView,
+    Kind,
     PanelWidth,
     Schedule,
     ScheduleRun,
-    ScheduleService,
     ThresholdKind,
+    sees,
 )
+from app.search.schedules import ScheduleService
 
 router = APIRouter(tags=["schedules"])
-Author = Annotated[User, Depends(require_role("admin", "analyst"))]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
 
 class ScheduleIn(BaseModel):
-    kind: Literal["search", "rule"]
+    kind: Kind
     target_id: str = Field(min_length=1, max_length=300)
     name: Name | None = None
     cron: str = Field(min_length=1, max_length=100)  # five fields, or hourly, daily, weekdays
@@ -45,11 +46,11 @@ class ScheduleIn(BaseModel):
     threshold_kind: ThresholdKind | None = None
     threshold_value: float | None = Field(default=None, ge=0, le=1e12)
     # Alert targets (ADR-0007): chosen by the owner from those an admin set up.
-    target_ids: list[str] = Field(default_factory=list, max_length=10)
+    target_ids: list[str] = Field(default_factory=list, max_length=MAX_TARGETS)
     # The dashboard its panel goes on (ADR-0034): one the creator can change; by default
     # their own first dashboard, made when they have none.
     dashboard_id: str | None = Field(default=None, max_length=64)
-    panel_size: Literal["tile", "third", "half", "full"] | None = None
+    panel_size: PanelSize | None = None
     panel_view: PanelView | None = None
     # False when many rules are scheduled at once (F58): their matches reach Health and the
     # alert targets without a dashboard panel each.
@@ -64,7 +65,7 @@ class ScheduleUpdate(BaseModel):
     threshold_kind: ThresholdKind | Literal["none"] | None = None
     threshold_value: float | None = Field(default=None, ge=0, le=1e12)
     paused: bool | None = None
-    target_ids: list[str] | None = Field(default=None, max_length=10)  # replaces the list
+    target_ids: list[str] | None = Field(default=None, max_length=MAX_TARGETS)  # replaces the list
     panel_width: PanelWidth | None = None
     panel_view: PanelView | None = None
     # The panel's number (ADR-0034): row count, or sum, count distinct, or first value of a
@@ -73,7 +74,7 @@ class ScheduleUpdate(BaseModel):
     headline_column: str | None = Field(default=None, max_length=120)
     headline_label: str | None = Field(default=None, max_length=60)
     # A new definition (F37): run history is kept and the next run notes the change.
-    kind: Literal["search", "rule"] | None = None
+    kind: Kind | None = None
     target_id: str | None = Field(default=None, min_length=1, max_length=300)
     params: dict[str, Any] | None = Field(default=None, max_length=20)
 
@@ -203,10 +204,6 @@ def _out(
     )
 
 
-def _sees(s: Schedule, user: User) -> bool:
-    return user.role == "admin" or s.owner_id == user.user_id or s.shared
-
-
 def _manages(s: Schedule, user: User) -> None:
     if not (user.role == "admin" or s.owner_id == user.user_id):
         raise ForbiddenError("Only the owner or an administrator can change this schedule")
@@ -214,13 +211,9 @@ def _manages(s: Schedule, user: User) -> None:
 
 def _get_visible(svc: ScheduleService, schedule_id: str, user: User) -> Schedule:
     s = svc.get(schedule_id)
-    if not _sees(s, user):
+    if not sees(s, user):
         raise NotFoundError("No such schedule")
     return s
-
-
-def _audit(request: Request, action: str, user: User, detail: dict[str, Any]) -> None:
-    request.app.state.auth.audit.write(action, "success", user.user_id, client_ip(request), detail)
 
 
 def _list(svc: ScheduleService, meta: MetaDB, user: User) -> list[ScheduleOut]:
@@ -228,7 +221,7 @@ def _list(svc: ScheduleService, meta: MetaDB, user: User) -> list[ScheduleOut]:
     return [
         _out(s, user, svc.runs(s.schedule_id), can_read, svc.targets_of(s.schedule_id))
         for s in svc.all()
-        if _sees(s, user)
+        if sees(s, user)
     ]
 
 
@@ -238,7 +231,7 @@ async def list_schedules(request: Request, user: CurrentUser) -> list[ScheduleOu
 
 
 @router.post("/schedules", status_code=status.HTTP_201_CREATED)
-async def create_schedule(body: ScheduleIn, request: Request, user: Author) -> ScheduleOut:
+async def create_schedule(body: ScheduleIn, request: Request, user: AnalystUser) -> ScheduleOut:
     meta: MetaDB = request.app.state.meta
     svc = _svc(request)
     await run_in_threadpool(svc.check_targets, body.target_ids)
@@ -262,7 +255,7 @@ async def create_schedule(body: ScheduleIn, request: Request, user: Author) -> S
         "target_id": s.target_id,
     }
     detail |= {"cron": s.cron, "alert_targets": body.target_ids}
-    await run_in_threadpool(_audit, request, "schedule.create", user, detail)
+    await audit(request, user, "schedule.create", detail)
     dashboards: DashboardStore = request.app.state.dashboards
 
     def place() -> str:
@@ -289,11 +282,10 @@ async def create_schedule(body: ScheduleIn, request: Request, user: Author) -> S
 
     if body.add_panel:
         board_id = await run_in_threadpool(place)
-        await run_in_threadpool(
-            _audit,
+        await audit(
             request,
-            "dashboard.panel_add",
             user,
+            "dashboard.panel_add",
             {"dashboard_id": board_id, "schedule_id": s.schedule_id},
         )
     return _out(s, user, [], _visible_to(meta, user), sorted(set(body.target_ids)))
@@ -319,12 +311,8 @@ async def update_schedule(
         if body.paused is False and s.paused
         else "schedule.update"
     )
-    await run_in_threadpool(
-        _audit,
-        request,
-        action,
-        user,
-        {"schedule_id": schedule_id, **body.model_dump(exclude_none=True)},
+    await audit(
+        request, user, action, {"schedule_id": schedule_id, **body.model_dump(exclude_none=True)}
     )
     runs = await run_in_threadpool(svc.runs, schedule_id)
     targets = await run_in_threadpool(svc.targets_of, schedule_id)
@@ -338,12 +326,8 @@ async def delete_schedule(schedule_id: str, request: Request, user: CurrentUser)
     _manages(s, user)
 
     await run_in_threadpool(svc.delete, s)
-    await run_in_threadpool(
-        _audit,
-        request,
-        "schedule.delete",
-        user,
-        {"schedule_id": schedule_id, "owner_id": s.owner_id},
+    await audit(
+        request, user, "schedule.delete", {"schedule_id": schedule_id, "owner_id": s.owner_id}
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -355,12 +339,8 @@ async def run_now(schedule_id: str, request: Request, user: SqlUser) -> RunDetai
     _manages(s, user)
     if s.paused:
         raise ConflictError("This schedule is paused; resume it first")
-    await run_in_threadpool(
-        _audit,
-        request,
-        "schedule.run_now",
-        user,
-        {"schedule_id": schedule_id, "owner_id": s.owner_id},
+    await audit(
+        request, user, "schedule.run_now", {"schedule_id": schedule_id, "owner_id": s.owner_id}
     )
     run = await run_in_threadpool(svc.run, s)
     out = _run_out(run, _visible_to(meta, user), detail=True)
@@ -393,13 +373,7 @@ class DeliveryOut(BaseModel):
     sent_at: str | None
 
 
-@router.get("/schedules/{schedule_id}/deliveries")
-async def deliveries(schedule_id: str, request: Request, user: CurrentUser) -> list[DeliveryOut]:
-    """Alert delivery status for a schedule the viewer can see (no message content)."""
-    svc = _svc(request)
-    await run_in_threadpool(_get_visible, svc, schedule_id, user)
-    dispatcher: AlertDispatcher = request.app.state.alert_dispatcher
-    rows = await run_in_threadpool(dispatcher.deliveries, schedule_id)
+def deliveries_out(rows: list[Delivery]) -> list[DeliveryOut]:
     return [
         DeliveryOut(
             delivery_id=d.delivery_id,
@@ -414,3 +388,13 @@ async def deliveries(schedule_id: str, request: Request, user: CurrentUser) -> l
         )
         for d in rows
     ]
+
+
+@router.get("/schedules/{schedule_id}/deliveries")
+async def deliveries(schedule_id: str, request: Request, user: CurrentUser) -> list[DeliveryOut]:
+    """Alert delivery status for a schedule the viewer can see (no message content)."""
+    svc = _svc(request)
+    await run_in_threadpool(_get_visible, svc, schedule_id, user)
+    dispatcher: AlertDispatcher = request.app.state.alert_dispatcher
+    rows = await run_in_threadpool(dispatcher.deliveries, schedule_id)
+    return deliveries_out(rows)

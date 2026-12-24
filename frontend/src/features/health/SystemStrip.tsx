@@ -1,6 +1,6 @@
 import type { AlertList, Overview, SourceSummary } from "@/lib/api";
 import { KpiTile } from "@/components/KpiTile";
-import { since, stamp } from "@/features/overview/time";
+import { since, stamp } from "@/lib/time";
 import { eventsChange, sourcesSummaryText, type OpenGap } from "./flow";
 import { COUNTED } from "@/features/dashboard/counted";
 

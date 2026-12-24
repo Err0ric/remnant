@@ -104,7 +104,7 @@ APP_PUBLIC_NAME=siem.corp.example
 APP_PUBLIC_URL=https://siem.corp.example
 ```
 
-The UI makes ordinary requests, plus one server-sent event stream for **Live** on Search (`/api/search/live`, ADR-0036). Keep `proxy_read_timeout` above the 30 second query timeout for ordinary requests. For Live:
+The UI makes ordinary requests, plus server-sent event streams: **Live** on Logs (`/api/search/live`, ADR-0036) and the **Live** page (`/api/live/stream`, ADR-0059). Keep `proxy_read_timeout` above the 30 second query timeout for ordinary requests. For Live:
 
 - The server sends `X-Accel-Buffering: no` and `Cache-Control: no-cache`, which nginx honors; if your proxy ignores them, turn buffering off for that path.
 - A stream lasts up to the live time limit (Settings, default 30 minutes). A proxy read timeout shorter than that ends a quiet stream early; the page then shows it stopped and offers Resume. The server sends a keep-alive line every 2 seconds, so a read timeout of 60 seconds or more is enough.
@@ -119,7 +119,13 @@ location /api/search/live {
 }
 ```
 
+Give `/api/live/stream` the same block if your proxy needs one. It has no time limit: it runs while the Live page is on screen.
+
 Caddy streams `text/event-stream` responses without buffering by default; no change is needed.
+
+**Many Live pages in one browser.** The app itself speaks HTTP/1.1, where a browser keeps about 6 connections to one site, shared by all its windows. Each Live page on screen holds one, and each Live search on Logs holds one until it is paused or stopped, also in a background tab. A Live page in the background holds none. With 6 held in one browser its other pages would wait, so one person can have 5 open, Live pages and Live searches together, over all their browsers and command lines (`server.live_per_user`; at most 2 of them Live searches). To have more, serve HTTP/2 between the browser and the proxy, which shares one connection, then raise `server.live_per_user` (not tested yet with this app): `listen 443 ssl http2;` in nginx (`http2 on;` from 1.25.1); Caddy uses it by default.
+
+**A computer that drops off the network.** On Linux, Docker included, the app gives up a live view whose computer has not answered for a minute, so the person's place is free again; a quiet one is never cut. Behind a proxy the app sees only the proxy's connection, so the proxy decides how soon it notices.
 
 Allow port 8080 on the app's host only from the proxy nodes. `APP_PUBLIC_URL` must be the address users type, because the setup link, alert links, and the SSO return address are built from it. The generated certificate is valid for 825 days; to renew it, stop the app, delete `data/tls/`, and start it again.
 

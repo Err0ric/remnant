@@ -2,16 +2,15 @@
 
 from datetime import UTC, datetime, timedelta
 
+from app.core.windows import bounds, history_of
 from app.enrich.geoip import GeoInfo
 from app.search.dashboard import (
     NO_GEOIP,
     NOT_ADDRESS,
     NOT_IN_GEOIP,
     NOT_PUBLIC,
-    _history,
     _outside,
     _trend,
-    bounds,
     trend_points,
     unplaced,
 )
@@ -71,14 +70,14 @@ def test_no_changes_until_each_counted_source_covers_90_percent_of_the_window_be
     old = datetime(2026, 10, 1, tzinfo=UTC)
     late = datetime(2026, 10, 21, 9, tzinfo=UTC)  # 3 of 7 days before
     first = {"fw": old, "m365": late, "quiet": late}
-    assert _history(first, ["fw"], start, before).compared is True
-    h = _history(first, ["fw", "m365"], start, before)
+    assert history_of(first, ["fw"], start, before).compared is True
+    h = history_of(first, ["fw", "m365"], start, before)
     assert h.compared is False and h.since == late
     # Only counted sources matter, and a source with no events at all is not counted.
-    assert _history(first, ["fw", "missing"], start, before).compared is True
+    assert history_of(first, ["fw", "missing"], start, before).compared is True
     # Half a day short of the full week is still within 90%.
     nearly = datetime(2026, 10, 17, 12, tzinfo=UTC)
-    assert _history({"a": nearly}, ["a"], start, before).compared is True
+    assert history_of({"a": nearly}, ["a"], start, before).compared is True
 
 
 def test_an_address_without_a_country_says_why() -> None:
@@ -91,9 +90,9 @@ def test_an_address_without_a_country_says_why() -> None:
 
 
 def test_identity_drills_pass_the_guard_with_bounds_filled() -> None:
+    from app.ai import drill
     from app.ai.consents import drill_sql
     from app.engine.guard import guard
-    from app.search import drill
     from app.search.dashboard import FAILED_SIGNIN, changes_drill, outside_where
 
     fill = {"{from}": "2026-10-24T00:00:00+00:00", "{to}": "2026-10-30T11:37:00+00:00"}

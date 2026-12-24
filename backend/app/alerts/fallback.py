@@ -15,37 +15,15 @@ Messages carry the source and template ids and a count, never event content.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 
 from app.alerts.render import Alert, AlertKind
 from app.alerts.stops import DetectionStops
 from app.core.branding import PRODUCT_NAME
+from app.ingest.status import fallback_error
 from app.meta.audit import AuditLog
 from app.meta.db import MetaDB
-
-
-def fallback_error(source_id: str, template_id: str) -> str:
-    """The words Health, Sources, and the start message use (ADR-0050 rows 4 and 6)."""
-    return (
-        f"Source {source_id} is storing events without its parser: template {template_id} is"
-        " not available. Rules and searches that use its fields miss these events until"
-        " they are reparsed."
-    )
-
-
-_EXACT = re.compile(
-    r"Source [a-z0-9][a-z0-9_]{0,63} is storing events without its parser: template"
-    r" [^\s:]+ is not available\. Rules and searches that use its fields miss these events"
-    r" until they are reparsed\."
-)
-
-
-def is_fallback_error(text: str | None) -> bool:
-    """Exactly the fallback text: an error that only contains the phrase (a file name in a
-    "Cannot read" error, say) is not, so it is never shown unredacted or cleared by it."""
-    return bool(text) and _EXACT.fullmatch(str(text)) is not None
 
 
 class SourceFallbacks:

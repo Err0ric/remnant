@@ -9,12 +9,12 @@ import { StateNotice } from "@/components/StateNotice";
 import { Truncate } from "@/components/Truncate";
 import { When } from "@/components/When";
 import { RESTRICTED_NOTE } from "@/features/alerts/kinds";
-import { api, type AlertItem, type AlertLines, type Overview, type Source } from "@/lib/api";
+import { api, list, type AlertItem, type AlertLines, type Overview, type Source } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { navigate, pathFor, type PageId } from "@/lib/route";
 import { lag, quietFrom } from "@/features/health/flow";
 import { sourceStatus, type SourceStatusView } from "@/features/health/sourceStatus";
-import { listOf, sourceStates } from "./Attention";
+import { sourceStates } from "./Attention";
 
 /** Alert rows shown after the blind rows; the rest are behind "View all", which opens Alerts. */
 export const SHOWN = 5;
@@ -90,12 +90,12 @@ export function needsYouRows(
 ): NeedsYouRow[] {
   const rows: NeedsYouRow[] = [];
   const health = new Map(
-    listOf<Overview["sources"][number]>(overview?.sources).map((h) => [h.source_id, h]),
+    list<Overview["sources"][number]>(overview?.sources).map((h) => [h.source_id, h]),
   );
-  const items = listOf<AlertItem>(lines?.items);
+  const items = list<AlertItem>(lines?.items);
   // A "gap" alert is not always about a source: a missed backup and undelivered hooks
   // records use the kind too. Only a gap on a source the viewer has can be a blind row.
-  const known = new Set([...health.keys(), ...listOf<Source>(sources).map((x) => x.source_id)]);
+  const known = new Set([...health.keys(), ...list<Source>(sources).map((x) => x.source_id)]);
   const onSource = (i: AlertItem) =>
     i.kind === "gap" &&
     (known.size
@@ -104,7 +104,7 @@ export function needsYouRows(
         /^[a-z0-9][a-z0-9_]{0,63}$/.test(i.subject) && i.subject !== "backup");
   const gapItem = new Map(items.filter(onSource).map((i) => [i.subject, i]));
   const said = new Set<string>();
-  const configured = new Map(listOf<Source>(sources).map((x) => [x.source_id, x]));
+  const configured = new Map(list<Source>(sources).map((x) => [x.source_id, x]));
   const now = overview?.generated_at;
   for (const s of sourceStates(sources, overview)) {
     if (!s.problem) continue;
@@ -155,7 +155,7 @@ export function needsYouRows(
       });
   // Detection the system paused (D236). A schedule someone paused themselves is their
   // choice, not a blind state, as a source someone paused is not.
-  for (const p of listOf<Overview["paused"][number]>(overview?.paused).filter((x) => !x.by_person))
+  for (const p of list<Overview["paused"][number]>(overview?.paused).filter((x) => !x.by_person))
     rows.push({
       key: `paused:${p.schedule_id}`,
       order: 1,
@@ -296,12 +296,12 @@ export function NeedsYou() {
   const shown = shownRows(rows);
   // Alert lines the server counted but did not send, and rows past the cap. A gap alert
   // that was not sent but whose source already has its blind row here is not one more.
-  const items = listOf<AlertItem>(alerts.data?.items);
+  const items = list<AlertItem>(alerts.data?.items);
   const sentGaps = new Set(items.filter((i) => i.kind === "gap").map((i) => i.subject));
   const blindSources = new Set(
     rows.flatMap((r) => (r.order === 1 && r.subject?.kind === "source" ? [r.subject.value] : [])),
   );
-  const saidAbove = listOf<string>(alerts.data?.gap_sources).filter(
+  const saidAbove = list<string>(alerts.data?.gap_sources).filter(
     (id) => blindSources.has(id) && !sentGaps.has(id),
   ).length;
   const unsent = Math.max(0, (alerts.data?.groups ?? items.length) - items.length - saidAbove);

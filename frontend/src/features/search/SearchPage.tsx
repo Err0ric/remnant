@@ -44,7 +44,7 @@ import { FacetSidebar } from "./FacetSidebar";
 import { FieldActionsContext, type FieldActions } from "./fieldActions";
 import { FilterBar } from "./FilterBar";
 import { OpenSearchPanel } from "./OpenSearchPanel";
-import { LivePanel } from "./LivePanel";
+import { LivePanel, type LiveView } from "./LivePanel";
 import { downloadCsv, ResultsCard } from "./ResultsCard";
 import { SaveSearchForm } from "./SaveSearchForm";
 import { SearchTabs } from "./SearchTabs";
@@ -268,6 +268,7 @@ export function SearchPage({ canSave }: SearchPageProps) {
   // Live (ADR-0036): the SQL it follows; null is off. A shared link never starts it.
   const [liveSql, setLiveSql] = useState<string | null>(null);
   const [liveKey, setLiveKey] = useState(0);
+  const [liveView, setLiveView] = useState<LiveView>("table");
   const [liveFill, setLiveFill] = useState(() => {
     try {
       return localStorage.getItem(FILL_KEY) === "1";
@@ -842,6 +843,8 @@ export function SearchPage({ canSave }: SearchPageProps) {
             sql={liveSql}
             sources={sources}
             fillMinutes={liveFill ? 5 : 0}
+            view={liveView}
+            onView={setLiveView}
             onClose={() => setLiveSql(null)}
           />
         ) : null}

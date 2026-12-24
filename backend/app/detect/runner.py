@@ -32,6 +32,7 @@ from app.core.errors import (
 from app.core.ids import AUTO_PARSER, new_id
 from app.core.times import zoned
 from app.detect.logsource import LogSource, applies
+from app.detect.matches import LEVEL_ORDER, MAX_STORED_MATCHES
 from app.detect.rules import compile_rule
 from app.detect.store import RuleRow, RuleStore
 from app.engine.duckdb import QueryEngine, QueryScope
@@ -43,14 +44,13 @@ from app.templates.registry import TemplateRegistry
 from app.templates.router import routable
 from app.templates.validator import Template
 
-MAX_STORED_MATCHES = 1_000
 MAX_RANGE = timedelta(days=366)
 RUN_TIMEOUT_S = 60.0
 AUTO_SEEN_WINDOW = timedelta(days=30)
 AUTO_SEEN_TTL_S = 60.0
+ABOUT_IDS = 500  # event ids read back for who and which devices an item is about
 # Told inside the transaction that stores a run: (connection, run_id, status, error).
 SaveHook = Callable[[sqlite3.Connection, str, str, str | None], None]
-_LEVEL_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "informational": 4}
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +134,12 @@ class RuleRunner:
         """Configured sources whose template declares a logsource this rule applies to."""
         return [sid for sid, declared in self._declared() if applies(logsource, declared)]
 
+    def sources_read(self, sha256s: list[str]) -> list[str]:
+        """The configured sources these rule versions read: those whose template declares a
+        logsource each applies to (`applicable_sources`), as a run routes them."""
+        read = {s for ls in self._rules.logsources(sha256s) for s in self.applicable_sources(ls)}
+        return sorted(read)
+
     def rules_for_source(self, rows: list[RuleRow], source_id: str) -> list[RuleRow]:
         """The rules among `rows` whose logsource applies to this source's template; the
         rest would read nothing from it (as a scheduled run would skip it)."""
@@ -179,7 +185,7 @@ class RuleRunner:
             except RuleRejectedError:
                 self._compiles[sha] = False
         out = [(r, s) for r, s in candidates if self._compiles.get(r.sha256, False)]
-        out.sort(key=lambda x: (_LEVEL_ORDER.get(x[0].level.lower(), 5), x[0].title.lower()))
+        out.sort(key=lambda x: (LEVEL_ORDER.get(x[0].level.lower(), 5), x[0].title.lower()))
         return out
 
     def _auto_ids(self) -> set[str]:
@@ -401,6 +407,23 @@ class RuleRunner:
             for r in rows
             if allowed is None or r["source_id"] in allowed
         ]
+
+
+def about_events(
+    engine: QueryEngine, scope: QueryScope, ids: list[str], name: str
+) -> tuple[list[str], list[str]]:
+    """Who and which devices the events with these ids are about (ADR-0038 row 28), read
+    in `scope`; `name` is the query's name in the log."""
+    try:
+        rows = engine.run(
+            "SELECT DISTINCT actor_user_name, device_hostname FROM events"
+            " WHERE list_contains($ids, event_id) ORDER BY 1, 2 LIMIT 100",
+            scope, {"ids": ids[:ABOUT_IDS]},
+            timeout_s=20, intel=False, name=name,
+        ).rows  # fmt: skip
+    except AppError:
+        return [], []  # the item is raised without them
+    return [str(p) for p, _ in rows if p], [str(d) for _, d in rows if d]
 
 
 _RUN_SELECT = (

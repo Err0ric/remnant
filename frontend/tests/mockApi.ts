@@ -207,7 +207,12 @@ export const SOURCE = {
 };
 
 /** Switches for one test; reset them after it. */
-export const mockFlags = { aiWatchFailing: false, backupPuts: 0, rewriteBackupFailed: false };
+export const mockFlags = {
+  aiWatchFailing: false,
+  backupPuts: 0,
+  rewriteBackupFailed: false,
+  monthlyRunFailed: false,
+};
 
 const FAILING = [
   {
@@ -218,6 +223,15 @@ const FAILING = [
     detail: "ConversionException: Conversion Error: Could not convert string [values not logged]",
   },
 ];
+const MONTHLY_RUN_FAILED = {
+  job: "reports.monthly_run",
+  since: "2026-11-02T16:00:00Z",
+  last_at: "2026-11-03T15:00:00Z",
+  count: 24,
+  detail: "ForbiddenError: The monthly run's owner, alice, is disabled",
+  message: "The monthly run's owner, alice, is disabled",
+  extra: { month: "2026-10", reason: "owner", stopped: "false" },
+};
 const REWRITE_BACKUP_FAILED = {
   job: "alerts.rewrite_backup",
   since: "2026-11-03T12:55:00Z",
@@ -1227,6 +1241,7 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         tool_calls: 2,
         failed: 0,
         unanswered: 2,
+        blocked: 2,
         tokens_in: null,
         tokens_out: null,
         files: 1,
@@ -1326,13 +1341,6 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
           },
         ],
       });
-    if (url.endsWith("/api/sources/claude-plugin") && method === "GET")
-      return json({
-        version: "2.0.0",
-        script_sha256: "ab".repeat(32),
-        scripts: { windows: "cd".repeat(32), posix: "ab".repeat(32) },
-        self_signed: true,
-      });
     if (/\/api\/sources\/[^/]+\/claude-plugin$/.test(url) && method === "POST")
       return new Response("PK", {
         status: 200,
@@ -1369,6 +1377,7 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         background_failures: [
           ...(mockFlags.aiWatchFailing ? FAILING : []),
           ...(mockFlags.rewriteBackupFailed ? [REWRITE_BACKUP_FAILED] : []),
+          ...(mockFlags.monthlyRunFailed ? [MONTHLY_RUN_FAILED] : []),
         ],
         devices: watched,
         agents: [
@@ -1793,8 +1802,25 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
             machine: "ws-0042",
             started: "2026-10-09T10:00:00+00:00",
             last: "2026-10-09T10:20:00+00:00",
-            summary: "1 prompt; 5 tool calls (Bash, Edit, WebFetch); 2 files; 1 domain; 1 failed",
-            flagged: true,
+            summary:
+              "1 prompt; 5 tool calls (Bash, Edit, WebFetch); 2 files; 1 domain; 1 blocked or failed",
+            blocked: 1,
+          },
+          {
+            session_id: "s-1",
+            machine: "ws-0042",
+            started: "2026-10-08T10:00:00+00:00",
+            last: "2026-10-08T10:05:00+00:00",
+            summary: "0 prompts; 1 tool call (Read); 1 blocked or failed",
+            blocked: 1,
+          },
+          {
+            session_id: "s-0",
+            machine: "ws-0042",
+            started: "2026-10-08T09:00:00+00:00",
+            last: "2026-10-08T09:05:00+00:00",
+            summary: "0 prompts; 1 tool call (Grep)",
+            blocked: 0,
           },
         ],
         tools: [
@@ -2268,6 +2294,11 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
             },
           ],
           history: { compared: true, since: null },
+          by_top_level: { critical: 0, high: 20, medium: 0, low: 0, informational: 0, none: 0 },
+          undated: 0,
+          capped: [],
+          capped_before: [],
+          kept_per_run: 1000,
         },
       });
     }
@@ -2575,6 +2606,7 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
           row({ key: "h|chatgpt|2", flags: [], score: 0, activity: 1 }),
         ],
         cut: false,
+        total_rows: 3,
         hours: "Mon, Tue, Wed, Thu, Fri, 08:00 to 18:00 (UTC)",
         labels: {
           not_approved: "Not approved",
@@ -2595,6 +2627,8 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
         sources: ["dns", "hooks"],
         panels_cut: false,
         sensitive: 1,
+        people: 1,
+        devices: 1,
       });
     }
     if (/\/api\/ai\/services\/[^/]+\/status$/.test(url) && method === "PUT") {
@@ -3090,13 +3124,6 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
           d.panels = d.panels.filter((p) => p.schedule_id !== panel[1]);
           return new Response(null, { status: 204 });
         }
-        if (rest === "/order" && method === "PUT") {
-          (body.schedule_ids as string[]).forEach((sid, i) => {
-            const p = d.panels.find((x) => x.schedule_id === sid);
-            if (p) p.position = i + 1;
-          });
-          return json(d);
-        }
         if (rest === "/layout" && method === "PUT") {
           const secs = body.sections as { name: string; schedule_ids: string[] }[];
           let pos = 0;
@@ -3112,10 +3139,6 @@ export function mockApi(productName = "TestProduct", auth: MockAuth = { mode: "o
           d.sections = d.sections.map((n) => (n === body.old ? String(body.new) : n));
           for (const p of d.panels) if (p.section === body.old) p.section = body.new;
           return json(d);
-        }
-        if (rest === "/acknowledge" && method === "POST") {
-          d.acks[String(body.schedule_id)] = String(body.run_id);
-          return new Response(null, { status: 204 });
         }
       }
     }

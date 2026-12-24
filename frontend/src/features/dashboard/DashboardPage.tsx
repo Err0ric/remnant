@@ -23,7 +23,7 @@ import {
 } from "@/lib/api";
 import { navigate, setFragment, useSection } from "@/lib/route";
 import { takeDashboardScroll } from "@/lib/drill";
-import { stamp } from "@/features/overview/time";
+import { stamp } from "@/lib/time";
 import { currentDashboard, rememberDashboard } from "./choice";
 import { targetIn } from "@/lib/pins";
 import { AddPack } from "./AddPack";

@@ -6,7 +6,7 @@ without its `@domain` or `@REALM` (`CORP\\WS01$`, `WS01$@CORP.EXAMPLE`, and
 when what is left ends in `$` (a machine account), starts with `svc` (a service account),
 or is one of the role and built-in names below. The SQL macro `person_name(name)` is
 defined on every query connection, beside `access_outcome`: it gives the name back when
-it is a person's and NULL otherwise. `search.identity` holds the same rule in Python
+it is a person's and NULL otherwise. `ai.identity` holds the same rule in Python
 (`named_person`, over `is_person`) and a test holds the two equal. The address-to-person
 rule, the People & devices Users list, and the AI counts of network use (firewall, proxy,
 DNS: the use rows and AI Watch's check) read it. The page of one host or address, the

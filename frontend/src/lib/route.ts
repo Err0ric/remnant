@@ -36,6 +36,9 @@ export type PageId =
   | "plugins"
   | "browserext"
   | "sso"
+  | "reports"
+  | "report"
+  | "live"
   | "notfound";
 
 export const PATHS: Readonly<Record<PageId, string>> = {
@@ -53,6 +56,8 @@ export const PATHS: Readonly<Record<PageId, string>> = {
   rules: "/alerts/rules",
   schedules: "/alerts/schedules",
   dashboard: "/dashboard",
+  // Every source as it happens (ADR-0059), apart from the Dashboard (owner, 2026-12-22).
+  live: "/live",
   alerts: "/alerts",
   // Alerts > Handling (D261): how alerts are handled, as numbers.
   handling: "/alerts/handling",
@@ -78,6 +83,10 @@ export const PATHS: Readonly<Record<PageId, string>> = {
   audit: "/audit",
   about: "/about",
   account: "/account", // invite and reset links land here; works signed out
+  // Monthly reports (ADR-0058 row 17): the list, and a stored report at `/reports/<id>`,
+  // the id read as the page's tab.
+  reports: "/reports",
+  report: "",
   notfound: "", // never an address of its own: the page for an address nothing claims
 };
 const CHANGE = "app:navigate";
@@ -219,8 +228,12 @@ interface Place {
   tab: string;
 }
 
+const REPORT = /^\/reports\/([\w-]{1,64})$/;
+
 function parse(pathname: string, hash: string): Place {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const report = REPORT.exec(path);
+  if (report) return { page: "report", tab: report[1] ?? "" };
   // Before the exact match: `/health#speed` is the Health path with an old tab's hash.
   const old = oldAddress(path, hash);
   if (old) return { page: old.to.page, tab: old.to.tab ?? "" };
@@ -249,6 +262,7 @@ export function pageFromPath(pathname: string): PageId {
 }
 
 export function pathFor(page: PageId, tab?: string): string {
+  if (page === "report") return `/reports/${tab ?? ""}`;
   const first = PAGE_TABS[page]?.[0];
   return tab && tab !== first ? `${PATHS[page]}/${tab}` : PATHS[page];
 }
@@ -275,7 +289,9 @@ export function canonical(): string | null {
 }
 
 function target(page: PageId, section?: string): string {
-  if (section && PAGE_TABS[page]?.includes(section)) return pathFor(page, section);
+  // A stored report's id is its path (`/reports/<id>`), never a fragment.
+  if (page === "report" || (section && PAGE_TABS[page]?.includes(section)))
+    return pathFor(page, section);
   return PATHS[page] + (section ? `#${section}` : "");
 }
 

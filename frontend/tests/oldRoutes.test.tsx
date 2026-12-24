@@ -103,6 +103,7 @@ const CURRENT: [string, PageId][] = [
   ["/investigate/logs", "logs"],
   ["/ask-ai", "ask"],
   ["/sources", "sources"],
+  ["/reports", "reports"],
   ["/templates", "templates"],
   ["/users", "users"],
   ["/providers", "providers"],
@@ -117,6 +118,7 @@ const CURRENT: [string, PageId][] = [
   ["/alert-targets", "targets"],
   ["/ai", "ai"],
   ["/ai/inventory", "ai"],
+  ["/live", "live"],
   ["/investigate/people", "investigate"],
   ["/investigate/microsoft-365", "m365"],
   ["/investigate/microsoft-365/mail", "m365"],
@@ -189,7 +191,8 @@ describe("Addresses of today", () => {
   it("lists every page and tab of the route table, so a new route needs a case", () => {
     const listed = new Set(CURRENT.map(([path]) => path));
     const routes = (Object.keys(PATHS) as PageId[])
-      .filter((id) => id !== "notfound")
+      // A stored report's address carries its id (`/reports/<id>`, tested in report.test.tsx).
+      .filter((id) => id !== "notfound" && id !== "report")
       .flatMap((id) => [
         PATHS[id],
         ...(PAGE_TABS[id] ?? []).slice(1).map((tab) => `${PATHS[id]}/${tab}`),

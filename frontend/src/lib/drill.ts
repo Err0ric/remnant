@@ -13,6 +13,9 @@ export interface Drill {
   to: string;
   /** "Dashboard > Identity > Failed sign-ins". */
   origin: string;
+  /** The range Logs opens on, where it is wider than the window (its times are then written
+   * in the query). */
+  reads?: { from: string; to: string };
   /** One sentence after the window, where the query reads more than the number counted. */
   note?: string;
 }
@@ -35,9 +38,13 @@ const when = (s: string) =>
     minute: "2-digit",
   });
 
-/** The query with the bounds filled in, as Search will show it. */
+/** The query with the bounds filled in, as Search will show it. Only the bounds' own
+ * literals are filled: a value written into the query (a name holding `{from}`) has its
+ * quotes doubled, so it never reads as one (T104). */
 export function drillSql(d: Pick<Drill, "sql" | "from" | "to">): string {
-  return d.sql.replaceAll("{from}", iso(d.from)).replaceAll("{to}", iso(d.to));
+  return d.sql
+    .replaceAll("TIMESTAMPTZ '{from}'", `TIMESTAMPTZ '${iso(d.from)}'`)
+    .replaceAll("TIMESTAMPTZ '{to}'", `TIMESTAMPTZ '${iso(d.to)}'`);
 }
 
 /** The query for Search: the window's bounds become {{start}} and {{end}}, filled from
@@ -46,9 +53,7 @@ export function drillSql(d: Pick<Drill, "sql" | "from" | "to">): string {
 export function placeholderSql(sql: string): string {
   return sql
     .replaceAll("TIMESTAMPTZ '{from}'", "{{start}}")
-    .replaceAll("TIMESTAMPTZ '{to}'", "{{end}}")
-    .replaceAll("{from}", iso(new Date(0).toISOString()))
-    .replaceAll("{to}", iso(new Date().toISOString()));
+    .replaceAll("TIMESTAMPTZ '{to}'", "{{end}}");
 }
 
 /** The smallest Search range that covers `from`, so the query reads only those days. */
@@ -60,6 +65,7 @@ export function coveringRange(from: string, now: Date = new Date()): LogsRange {
 }
 
 export function openDrill(d: Drill): void {
+  const reads = d.reads ?? d;
   try {
     window.sessionStorage.setItem(SCROLL_KEY, String(Math.round(window.scrollY)));
   } catch {
@@ -67,8 +73,8 @@ export function openDrill(d: Drill): void {
   }
   seedSearch({
     sql: placeholderSql(d.sql),
-    range: coveringRange(d.from),
-    window: { from: d.from, to: d.to },
+    range: coveringRange(reads.from),
+    window: { from: reads.from, to: reads.to },
     origin: `From ${d.origin}, ${when(d.from)} to ${when(d.to)}${d.note ? `. ${d.note}` : ""}`,
   });
   navigate("logs");

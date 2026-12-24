@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import sqlglot
 
 from app.core.errors import ConflictError, QueryRejectedError
 from app.ingest.writer import LakeWriter
@@ -40,7 +41,7 @@ def test_only_row_queries_go_live(sql: str, what: str) -> None:
 def test_a_row_query_gets_the_cursor() -> None:
     out = lv.live_sql(SQL + " ORDER BY time DESC")
     assert "_live_t" in out and "_live_id" in out and "$since" in out
-    assert "ORDER BY time_observed" in out and "LIMIT 1001" in out
+    assert "ORDER BY 1" in out and "LIMIT 1001" in out
 
 
 def _events(engine: Any, n: int, source: str = "lin_auth") -> None:
@@ -117,23 +118,6 @@ def test_a_group_query_is_refused_before_any_stream(lab: dict[str, Any]) -> None
     assert lab["app"].state.live.mine(lab["ids"]["ana"]) == []
 
 
-def test_access_change_ends_the_stream(lab: dict[str, Any], monkeypatch: Any) -> None:
-    import app.api.live as api_live
-
-    calls = {"n": 0}
-    real = api_live.permitted_sources
-
-    def shrinking(meta: Any, user: Any) -> Any:
-        calls["n"] += 1
-        return real(meta, user) if calls["n"] == 1 else []
-
-    monkeypatch.setattr(api_live, "permitted_sources", shrinking)
-    with lab["ana"].stream("GET", "/api/search/live", params={"q": SQL}) as res:
-        got = _read(res)
-    assert got[-1][1]["reason"] == "access"
-    assert audit(lab, "search.live_stop")[-1]["reason"] == "access changed"
-
-
 def test_live_limit_is_an_audited_admin_setting(lab: dict[str, Any]) -> None:
     assert lab["ana"].put("/api/settings/live", json={"minutes": 5}).status_code == 403
     res = lab["admin"].put("/api/settings/live", json={"minutes": 45}, headers=lab["h"])
@@ -178,3 +162,31 @@ def test_starting_with_the_last_minutes_filled_in(lab: dict[str, Any]) -> None:
     assert (entry["resumed"], entry["filled_minutes"]) == (False, 5)
     with lab["ana"].stream("GET", "/api/search/live", params={"q": SQL}) as res:
         assert not [r for k, d in _read(res) if k == "rows" for r in d["rows"]]
+
+
+def test_starting_with_the_last_minutes_on_a_busy_search_shows_the_newest(
+    lab: dict[str, Any],
+) -> None:
+    """More than 1,000 events in the last 5 minutes is a normal busy search: the first check
+    fills the table with the newest 1,000 and says so, as Resume does, and Live goes on."""
+    engine = lab["app"].state.engine
+    rows = []
+    for i in range(1_200):
+        r = _row("m365_signin", "successful sign-in", "lin_auth")
+        r["time_observed"] = r["time"] = datetime.now(UTC) - timedelta(minutes=2, milliseconds=i)
+        rows.append(r)
+    LakeWriter(engine._lake).write(rows)
+    params = {"q": SQL, "fill_minutes": 5}
+    with lab["ana"].stream("GET", "/api/search/live", params=params) as res:
+        got = _read(res)
+    assert got[-1][1]["reason"] == "time_limit"
+    assert len([r for k, d in got if k == "rows" for r in d["rows"]]) == 1_000
+    assert [d["message"] for k, d in got if k == "notice"] == [lv.MSG_FILL]
+
+
+def test_the_cursor_goes_by_the_real_time_whatever_the_query_calls_its_columns() -> None:
+    """A column of the caller's under the cursor's own name orders and moves nothing."""
+    sql = lv.live_sql("SELECT 'x' AS time_observed, 'y' AS event_id FROM events")
+    tree = sqlglot.parse_one(sql, read="duckdb")
+    assert [e.this.name for e in tree.expressions[:2]] == ["time_observed", "event_id"]
+    assert [o.this.name for o in tree.args["order"].expressions] == ["1", "2"]

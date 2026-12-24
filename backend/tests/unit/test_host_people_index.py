@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from app.ai import host_people as hp
-from app.search.identity import IdentityMap
+from app.ai.identity import IdentityMap
 
 NOW = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
 

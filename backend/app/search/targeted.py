@@ -20,9 +20,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from app.ai.identity import IdentityMap, key_of
 from app.core.timing import phase
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.identity import IdentityMap, key_of
 
 TIMEOUT_S = 20.0
 MAX_NAMES = 20_000  # distinct names with sign-in or Microsoft 365 events read per load

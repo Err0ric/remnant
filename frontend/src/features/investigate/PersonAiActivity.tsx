@@ -5,6 +5,7 @@ import { EntityLink } from "@/components/EntityLink";
 import { InlineError } from "@/components/InlineError";
 import { When } from "@/components/When";
 import { TierBadge } from "@/features/ai/TierBadge";
+import { NEEDS_VIEW_PEOPLE } from "@/features/alerts/kinds";
 import { ApiError, api, type PersonAiCount } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { navigateTab } from "@/lib/route";
@@ -59,7 +60,7 @@ export function PersonAiActivity({ person, days }: { person: string; days: numbe
   });
   // D242: the server refuses a person's AI activity without View people in AI usage.
   if (!canViewPeople || (q.error instanceof ApiError && q.error.status === 403))
-    return <p className="py-4 text-sm text-text-secondary">Needs View people in AI usage</p>;
+    return <p className="py-4 text-sm text-text-secondary">{NEEDS_VIEW_PEOPLE}</p>;
   if (q.isLoading)
     return <Skeleton label="AI activity" rows={4} className="rounded-none border-0" />;
   if (q.isError || !q.data)
@@ -187,7 +188,7 @@ export function PersonAiActivity({ person, days }: { person: string; days: numbe
                 <span className="hidden truncate font-mono text-text-secondary sm:block">
                   {s.machine ?? "·"}
                 </span>
-                <span className={cn("min-w-0", s.flagged && "text-warn")}>{s.summary}</span>
+                <span className={cn("min-w-0", s.blocked > 0 && "text-warn")}>{s.summary}</span>
               </li>
             ))}
           </ul>

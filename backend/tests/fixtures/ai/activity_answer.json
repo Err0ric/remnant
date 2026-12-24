@@ -1,0 +1,4339 @@
+{
+ "admin 1": {
+  "approval": {
+   "approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "not_approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "unreviewed": {
+    "devices": 3,
+    "people": 3,
+    "services": 1
+   }
+  },
+  "cut": false,
+  "days": [
+   {
+    "before": 0,
+    "day": "2026-10-09",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 18,
+    "day": "2026-10-10",
+    "events": 79,
+    "flagged": 14,
+    "people": 3
+   }
+  ],
+  "devices": 3,
+  "end": "2026-10-10T12:00:00+00:00",
+  "hours": "Sat, 08:00 to 10:00 (UTC)",
+  "labels": {
+   "after_hours": "After hours",
+   "first_seen": "First seen",
+   "new_mcp": "New MCP server",
+   "not_approved": "Not approved",
+   "unreviewed": "Unreviewed",
+   "volume_outlier": "Volume outlier"
+  },
+  "panels_cut": false,
+  "people": 3,
+  "points": {
+   "after_hours": 1,
+   "first_seen": 2,
+   "new_mcp": 3,
+   "not_approved": 4,
+   "unreviewed": 2,
+   "volume_outlier": 2
+  },
+  "possible_rows": 3,
+  "recalculating": false,
+  "rows": [
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [
+     "blocked"
+    ],
+    "device": "ws-0042",
+    "first": "2026-10-10T10:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "new_mcp",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "s|s-77",
+    "kind": "session",
+    "last": "2026-10-10T10:00:05+00:00",
+    "level": null,
+    "lookup_from": null,
+    "lookup_ip": null,
+    "machines": [],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice@example.com",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 6,
+    "seen_cut": false,
+    "service": "Anthropic API (Claude Code, apps)",
+    "service_id": "anthropic_api",
+    "session_id": "s-77",
+    "source": null,
+    "sources": [
+     "Hooks"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 30,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-10T10:05:00+00:00",
+    "flags": [
+     "unreviewed",
+     "volume_outlier",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T10:05:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-10T10:05:29+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T10:05:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 30,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-10T09:10:00+00:00",
+    "flags": [
+     "unreviewed",
+     "volume_outlier",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T09:10:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-10T09:50:14+00:00",
+    "level": "possible",
+    "lookup_from": "2026-10-10T09:10:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [
+     "alice"
+    ],
+    "possible_count": 1,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": "partial",
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.99.0.7"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.99.0.7",
+    "first": "2026-10-10T11:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T11:00:00+00:00|10.99.0.7",
+    "kind": "hourly",
+    "last": "2026-10-10T11:00:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T11:00:00+00:00",
+    "lookup_ip": "10.99.0.7",
+    "machines": [
+     "10.99.0.7"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.11"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.11",
+    "first": "2026-10-10T10:50:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": "log",
+    "key": "h|chatgpt|2026-10-10T10:50:00+00:00|10.40.0.11",
+    "kind": "hourly",
+    "last": "2026-10-10T10:50:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:50:00+00:00",
+    "lookup_ip": "10.40.0.11",
+    "machines": [
+     "10.40.0.11"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "bob",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "gw",
+    "sources": [
+     "gw"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 3,
+    "addresses": [
+     "10.40.0.10",
+     "10.40.0.5",
+     "10.40.0.9"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.10",
+    "first": "2026-10-10T10:40:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": "firewall",
+    "key": "h|chatgpt|2026-10-10T10:40:00+00:00|10.40.0.10",
+    "kind": "hourly",
+    "last": "2026-10-10T10:44:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:44:00+00:00",
+    "lookup_ip": "10.40.0.10",
+    "machines": [
+     "10.40.0.10",
+     "10.40.0.5",
+     "10.40.0.9"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "example\\alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "pan",
+    "sources": [
+     "DNS",
+     "Proxy"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 2,
+    "addresses": [
+     "10.40.0.6",
+     "10.40.0.7"
+    ],
+    "app_host": null,
+    "assumed": true,
+    "assumed_until": "2026-10-11T10:30:00+00:00",
+    "at": "2026-10-10T10:30:00+00:00",
+    "chips": [],
+    "device": "WS-0042",
+    "first": "2026-10-10T10:40:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": "vpn",
+    "key": "h|chatgpt|2026-10-10T10:40:00+00:00|WS-0042",
+    "kind": "hourly",
+    "last": "2026-10-10T10:40:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:40:00+00:00",
+    "lookup_ip": "10.40.0.6",
+    "machines": [
+     "LAPTOP-A",
+     "WS-0042"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "gp",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.8"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": "2026-10-10T10:10:00+00:00",
+    "chips": [],
+    "device": "WS-0099",
+    "first": "2026-10-10T10:40:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": "signin",
+    "key": "h|chatgpt|2026-10-10T10:40:00+00:00|WS-0099",
+    "kind": "hourly",
+    "last": "2026-10-10T10:40:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:40:00+00:00",
+    "lookup_ip": "10.40.0.8",
+    "machines": [
+     "WS-0099"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice@example.com",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "m365",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.13"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "WS-0077",
+    "first": "2026-10-10T10:05:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T10:05:00+00:00|WS-0077",
+    "kind": "hourly",
+    "last": "2026-10-10T10:05:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T10:05:00+00:00",
+    "lookup_ip": "10.40.0.13",
+    "machines": [
+     "WS-0077"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 2,
+    "addresses": [
+     "10.40.0.13"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "WS-0077",
+    "first": "2026-10-10T09:10:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T09:10:00+00:00|WS-0077",
+    "kind": "hourly",
+    "last": "2026-10-10T09:50:00+00:00",
+    "level": "possible",
+    "lookup_from": "2026-10-10T09:10:00+00:00",
+    "lookup_ip": "10.40.0.13",
+    "machines": [
+     "WS-0077"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [
+     "alice"
+    ],
+    "possible_count": 1,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": "partial",
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 2,
+    "addresses": [
+     "10.40.0.12"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "WS-0042",
+    "first": "2026-10-10T09:10:00+00:00",
+    "flags": [
+     "unreviewed"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T09:10:00+00:00|WS-0042",
+    "kind": "hourly",
+    "last": "2026-10-10T09:50:00+00:00",
+    "level": "possible",
+    "lookup_from": "2026-10-10T09:10:00+00:00",
+    "lookup_ip": "10.40.0.12",
+    "machines": [
+     "WS-0042"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [
+     "alice",
+     "bob"
+    ],
+    "possible_count": 2,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": "handover",
+    "resources": null,
+    "score": 2,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 4,
+    "addresses": [
+     "10.99.0.7"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.99.0.7",
+    "first": "2026-10-10T08:00:00+00:00",
+    "flags": [
+     "unreviewed"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T08:00:00+00:00|10.99.0.7",
+    "kind": "hourly",
+    "last": "2026-10-10T09:05:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T09:05:00+00:00",
+    "lookup_ip": "10.99.0.7",
+    "machines": [
+     "10.99.0.7"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 2,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.9"
+    ],
+    "app_host": null,
+    "assumed": true,
+    "assumed_until": "2026-10-10T20:00:00+00:00",
+    "at": "2026-10-10T08:00:00+00:00",
+    "chips": [],
+    "device": "10.40.0.9",
+    "first": "2026-10-10T08:50:00+00:00",
+    "flags": [
+     "unreviewed"
+    ],
+    "how": "userid",
+    "key": "h|chatgpt|2026-10-10T08:50:00+00:00|10.40.0.9",
+    "kind": "hourly",
+    "last": "2026-10-10T08:50:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T08:50:00+00:00",
+    "lookup_ip": "10.40.0.9",
+    "machines": [
+     "10.40.0.9"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "example\\alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 2,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "uid",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.20.1.5"
+    ],
+    "app_host": null,
+    "assumed": true,
+    "assumed_until": "2026-10-10T08:42:33+00:00",
+    "at": "2026-10-09T20:42:33+00:00",
+    "chips": [],
+    "device": "10.20.1.5",
+    "first": "2026-10-10T08:20:00+00:00",
+    "flags": [
+     "unreviewed"
+    ],
+    "how": "logon",
+    "key": "h|chatgpt|2026-10-10T08:20:00+00:00|10.20.1.5",
+    "kind": "hourly",
+    "last": "2026-10-10T08:20:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T08:20:00+00:00",
+    "lookup_ip": "10.20.1.5",
+    "machines": [
+     "10.20.1.5"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 2,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "lin_auth",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   }
+  ],
+  "sensitive": 0,
+  "services": [
+   {
+    "devices": 3,
+    "events": 79,
+    "name": "ChatGPT",
+    "people": 3,
+    "service_id": "chatgpt",
+    "status": "unreviewed"
+   }
+  ],
+  "sources": [
+   "dc",
+   "dns",
+   "fw",
+   "gp",
+   "gw",
+   "hooks",
+   "lin_auth",
+   "m365",
+   "pan",
+   "uid",
+   "win_dc"
+  ],
+  "start": "2026-10-09T12:00:00+00:00",
+  "total_rows": 14
+ },
+ "admin 30": {
+  "approval": {
+   "approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "not_approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "unreviewed": {
+    "devices": 5,
+    "people": 4,
+    "services": 1
+   }
+  },
+  "cut": false,
+  "days": [
+   {
+    "before": 0,
+    "day": "2026-09-10",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-11",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-12",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-13",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-14",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-15",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-16",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-17",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-18",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-19",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-20",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-21",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-22",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-23",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-24",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-25",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-26",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-27",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-28",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-29",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-30",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-01",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-02",
+    "events": 15,
+    "flagged": 1,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-03",
+    "events": 15,
+    "flagged": 1,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-04",
+    "events": 15,
+    "flagged": 1,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-05",
+    "events": 15,
+    "flagged": 1,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-06",
+    "events": 15,
+    "flagged": 1,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-07",
+    "events": 15,
+    "flagged": 1,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-08",
+    "events": 20,
+    "flagged": 3,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-09",
+    "events": 18,
+    "flagged": 3,
+    "people": 1
+   },
+   {
+    "before": 0,
+    "day": "2026-10-10",
+    "events": 79,
+    "flagged": 14,
+    "people": 3
+   }
+  ],
+  "devices": 5,
+  "end": "2026-10-10T12:00:00+00:00",
+  "hours": "Sat, 08:00 to 10:00 (UTC)",
+  "labels": {
+   "after_hours": "After hours",
+   "first_seen": "First seen",
+   "new_mcp": "New MCP server",
+   "not_approved": "Not approved",
+   "unreviewed": "Unreviewed",
+   "volume_outlier": "Volume outlier"
+  },
+  "panels_cut": false,
+  "people": 4,
+  "points": {
+   "after_hours": 1,
+   "first_seen": 2,
+   "new_mcp": 3,
+   "not_approved": 4,
+   "unreviewed": 2,
+   "volume_outlier": 2
+  },
+  "possible_rows": 3,
+  "recalculating": false,
+  "rows": [
+   {
+    "active_seconds": null,
+    "activity": 30,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-10T10:05:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "volume_outlier",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T10:05:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-10T10:05:29+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T10:05:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 7,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 30,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-10T09:10:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "volume_outlier",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T09:10:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-10T09:50:14+00:00",
+    "level": "possible",
+    "lookup_from": "2026-10-10T09:10:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [
+     "alice"
+    ],
+    "possible_count": 1,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": "partial",
+    "resources": null,
+    "score": 7,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [
+     "blocked"
+    ],
+    "device": "ws-0042",
+    "first": "2026-10-10T10:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "new_mcp",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "s|s-77",
+    "kind": "session",
+    "last": "2026-10-10T10:00:05+00:00",
+    "level": null,
+    "lookup_from": null,
+    "lookup_ip": null,
+    "machines": [],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice@example.com",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 6,
+    "seen_cut": false,
+    "service": "Anthropic API (Claude Code, apps)",
+    "service_id": "anthropic_api",
+    "session_id": "s-77",
+    "source": null,
+    "sources": [
+     "Hooks"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.99.0.7"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.99.0.7",
+    "first": "2026-10-10T11:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T11:00:00+00:00|10.99.0.7",
+    "kind": "hourly",
+    "last": "2026-10-10T11:00:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T11:00:00+00:00",
+    "lookup_ip": "10.99.0.7",
+    "machines": [
+     "10.99.0.7"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.11"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.11",
+    "first": "2026-10-10T10:50:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": "log",
+    "key": "h|chatgpt|2026-10-10T10:50:00+00:00|10.40.0.11",
+    "kind": "hourly",
+    "last": "2026-10-10T10:50:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:50:00+00:00",
+    "lookup_ip": "10.40.0.11",
+    "machines": [
+     "10.40.0.11"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "bob",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "gw",
+    "sources": [
+     "gw"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 3,
+    "addresses": [
+     "10.40.0.10",
+     "10.40.0.5",
+     "10.40.0.9"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.10",
+    "first": "2026-10-10T10:40:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": "firewall",
+    "key": "h|chatgpt|2026-10-10T10:40:00+00:00|10.40.0.10",
+    "kind": "hourly",
+    "last": "2026-10-10T10:44:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:44:00+00:00",
+    "lookup_ip": "10.40.0.10",
+    "machines": [
+     "10.40.0.10",
+     "10.40.0.5",
+     "10.40.0.9"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "example\\alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "pan",
+    "sources": [
+     "DNS",
+     "Proxy"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 2,
+    "addresses": [
+     "10.40.0.6",
+     "10.40.0.7"
+    ],
+    "app_host": null,
+    "assumed": true,
+    "assumed_until": "2026-10-11T10:30:00+00:00",
+    "at": "2026-10-10T10:30:00+00:00",
+    "chips": [],
+    "device": "WS-0042",
+    "first": "2026-10-10T10:40:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": "vpn",
+    "key": "h|chatgpt|2026-10-10T10:40:00+00:00|WS-0042",
+    "kind": "hourly",
+    "last": "2026-10-10T10:40:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:40:00+00:00",
+    "lookup_ip": "10.40.0.6",
+    "machines": [
+     "LAPTOP-A",
+     "WS-0042"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "gp",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.8"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": "2026-10-10T10:10:00+00:00",
+    "chips": [],
+    "device": "WS-0099",
+    "first": "2026-10-10T10:40:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": "signin",
+    "key": "h|chatgpt|2026-10-10T10:40:00+00:00|WS-0099",
+    "kind": "hourly",
+    "last": "2026-10-10T10:40:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:40:00+00:00",
+    "lookup_ip": "10.40.0.8",
+    "machines": [
+     "WS-0099"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice@example.com",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "m365",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.13"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "WS-0077",
+    "first": "2026-10-10T10:05:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T10:05:00+00:00|WS-0077",
+    "kind": "hourly",
+    "last": "2026-10-10T10:05:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T10:05:00+00:00",
+    "lookup_ip": "10.40.0.13",
+    "machines": [
+     "WS-0077"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 2,
+    "addresses": [
+     "10.40.0.13"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "WS-0077",
+    "first": "2026-10-10T09:10:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T09:10:00+00:00|WS-0077",
+    "kind": "hourly",
+    "last": "2026-10-10T09:50:00+00:00",
+    "level": "possible",
+    "lookup_from": "2026-10-10T09:10:00+00:00",
+    "lookup_ip": "10.40.0.13",
+    "machines": [
+     "WS-0077"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [
+     "alice"
+    ],
+    "possible_count": 1,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": "partial",
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 2,
+    "addresses": [
+     "10.40.0.20"
+    ],
+    "app_host": null,
+    "assumed": true,
+    "assumed_until": "2026-10-09T21:00:00+00:00",
+    "at": "2026-10-09T09:00:00+00:00",
+    "chips": [],
+    "device": "10.40.0.20",
+    "first": "2026-10-09T09:10:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": "userid",
+    "key": "h|chatgpt|2026-10-09T09:10:00+00:00|10.40.0.20",
+    "kind": "hourly",
+    "last": "2026-10-09T09:40:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-09T09:10:00+00:00",
+    "lookup_ip": "10.40.0.20",
+    "machines": [
+     "10.40.0.20"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "example\\carol",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "uid",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.21"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.21",
+    "first": "2026-10-09T09:20:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-09T09:20:00+00:00|10.40.0.21",
+    "kind": "hourly",
+    "last": "2026-10-09T09:20:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-09T09:20:00+00:00",
+    "lookup_ip": "10.40.0.21",
+    "machines": [
+     "10.40.0.21"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-09T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-09T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-09T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-09T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.99.0.8"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.99.0.8",
+    "first": "2026-10-08T11:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-08T11:00:00+00:00|10.99.0.8",
+    "kind": "hourly",
+    "last": "2026-10-08T11:00:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-08T11:00:00+00:00",
+    "lookup_ip": "10.99.0.8",
+    "machines": [
+     "10.99.0.8"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 4,
+    "addresses": [
+     "10.99.0.8"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.99.0.8",
+    "first": "2026-10-08T08:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-08T08:00:00+00:00|10.99.0.8",
+    "kind": "hourly",
+    "last": "2026-10-08T09:05:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-08T09:05:00+00:00",
+    "lookup_ip": "10.99.0.8",
+    "machines": [
+     "10.99.0.8"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-08T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-08T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-08T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-08T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-07T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-07T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-07T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-07T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-06T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-06T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-06T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-06T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-05T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-05T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-05T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-05T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-04T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-04T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-04T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-04T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-02T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-02T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-02T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-02T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 2,
+    "addresses": [
+     "10.40.0.12"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "WS-0042",
+    "first": "2026-10-10T09:10:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T09:10:00+00:00|WS-0042",
+    "kind": "hourly",
+    "last": "2026-10-10T09:50:00+00:00",
+    "level": "possible",
+    "lookup_from": "2026-10-10T09:10:00+00:00",
+    "lookup_ip": "10.40.0.12",
+    "machines": [
+     "WS-0042"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [
+     "alice",
+     "bob"
+    ],
+    "possible_count": 2,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": "handover",
+    "resources": null,
+    "score": 4,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 4,
+    "addresses": [
+     "10.99.0.7"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.99.0.7",
+    "first": "2026-10-10T08:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T08:00:00+00:00|10.99.0.7",
+    "kind": "hourly",
+    "last": "2026-10-10T09:05:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T09:05:00+00:00",
+    "lookup_ip": "10.99.0.7",
+    "machines": [
+     "10.99.0.7"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 4,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.9"
+    ],
+    "app_host": null,
+    "assumed": true,
+    "assumed_until": "2026-10-10T20:00:00+00:00",
+    "at": "2026-10-10T08:00:00+00:00",
+    "chips": [],
+    "device": "10.40.0.9",
+    "first": "2026-10-10T08:50:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen"
+    ],
+    "how": "userid",
+    "key": "h|chatgpt|2026-10-10T08:50:00+00:00|10.40.0.9",
+    "kind": "hourly",
+    "last": "2026-10-10T08:50:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T08:50:00+00:00",
+    "lookup_ip": "10.40.0.9",
+    "machines": [
+     "10.40.0.9"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "example\\alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 4,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "uid",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.20.1.5"
+    ],
+    "app_host": null,
+    "assumed": true,
+    "assumed_until": "2026-10-10T08:42:33+00:00",
+    "at": "2026-10-09T20:42:33+00:00",
+    "chips": [],
+    "device": "10.20.1.5",
+    "first": "2026-10-10T08:20:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen"
+    ],
+    "how": "logon",
+    "key": "h|chatgpt|2026-10-10T08:20:00+00:00|10.20.1.5",
+    "kind": "hourly",
+    "last": "2026-10-10T08:20:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T08:20:00+00:00",
+    "lookup_ip": "10.20.1.5",
+    "machines": [
+     "10.20.1.5"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 4,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "lin_auth",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-03T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "first_seen"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-03T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-03T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-03T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 4,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   }
+  ],
+  "sensitive": 0,
+  "services": [
+   {
+    "devices": 5,
+    "events": 207,
+    "name": "ChatGPT",
+    "people": 4,
+    "service_id": "chatgpt",
+    "status": "unreviewed"
+   }
+  ],
+  "sources": [
+   "dc",
+   "dns",
+   "fw",
+   "gp",
+   "gw",
+   "hooks",
+   "lin_auth",
+   "m365",
+   "pan",
+   "uid",
+   "win_dc"
+  ],
+  "start": "2026-09-10T12:00:00+00:00",
+  "total_rows": 26
+ },
+ "admin 7": {
+  "approval": {
+   "approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "not_approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "unreviewed": {
+    "devices": 5,
+    "people": 4,
+    "services": 1
+   }
+  },
+  "cut": false,
+  "days": [
+   {
+    "before": 0,
+    "day": "2026-10-03",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-04",
+    "events": 15,
+    "flagged": 1,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-05",
+    "events": 15,
+    "flagged": 1,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-06",
+    "events": 15,
+    "flagged": 1,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-07",
+    "events": 15,
+    "flagged": 1,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-08",
+    "events": 20,
+    "flagged": 3,
+    "people": 0
+   },
+   {
+    "before": 15,
+    "day": "2026-10-09",
+    "events": 18,
+    "flagged": 3,
+    "people": 1
+   },
+   {
+    "before": 15,
+    "day": "2026-10-10",
+    "events": 79,
+    "flagged": 14,
+    "people": 3
+   }
+  ],
+  "devices": 5,
+  "end": "2026-10-10T12:00:00+00:00",
+  "hours": "Sat, 08:00 to 10:00 (UTC)",
+  "labels": {
+   "after_hours": "After hours",
+   "first_seen": "First seen",
+   "new_mcp": "New MCP server",
+   "not_approved": "Not approved",
+   "unreviewed": "Unreviewed",
+   "volume_outlier": "Volume outlier"
+  },
+  "panels_cut": false,
+  "people": 4,
+  "points": {
+   "after_hours": 1,
+   "first_seen": 2,
+   "new_mcp": 3,
+   "not_approved": 4,
+   "unreviewed": 2,
+   "volume_outlier": 2
+  },
+  "possible_rows": 3,
+  "recalculating": false,
+  "rows": [
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [
+     "blocked"
+    ],
+    "device": "ws-0042",
+    "first": "2026-10-10T10:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "new_mcp",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "s|s-77",
+    "kind": "session",
+    "last": "2026-10-10T10:00:05+00:00",
+    "level": null,
+    "lookup_from": null,
+    "lookup_ip": null,
+    "machines": [],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice@example.com",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 6,
+    "seen_cut": false,
+    "service": "Anthropic API (Claude Code, apps)",
+    "service_id": "anthropic_api",
+    "session_id": "s-77",
+    "source": null,
+    "sources": [
+     "Hooks"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 30,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-10T10:05:00+00:00",
+    "flags": [
+     "unreviewed",
+     "volume_outlier",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T10:05:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-10T10:05:29+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T10:05:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 30,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-10T09:10:00+00:00",
+    "flags": [
+     "unreviewed",
+     "volume_outlier",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T09:10:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-10T09:50:14+00:00",
+    "level": "possible",
+    "lookup_from": "2026-10-10T09:10:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [
+     "alice"
+    ],
+    "possible_count": 1,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": "partial",
+    "resources": null,
+    "score": 5,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.99.0.7"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.99.0.7",
+    "first": "2026-10-10T11:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T11:00:00+00:00|10.99.0.7",
+    "kind": "hourly",
+    "last": "2026-10-10T11:00:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T11:00:00+00:00",
+    "lookup_ip": "10.99.0.7",
+    "machines": [
+     "10.99.0.7"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.11"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.11",
+    "first": "2026-10-10T10:50:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": "log",
+    "key": "h|chatgpt|2026-10-10T10:50:00+00:00|10.40.0.11",
+    "kind": "hourly",
+    "last": "2026-10-10T10:50:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:50:00+00:00",
+    "lookup_ip": "10.40.0.11",
+    "machines": [
+     "10.40.0.11"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "bob",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "gw",
+    "sources": [
+     "gw"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 3,
+    "addresses": [
+     "10.40.0.10",
+     "10.40.0.5",
+     "10.40.0.9"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.10",
+    "first": "2026-10-10T10:40:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": "firewall",
+    "key": "h|chatgpt|2026-10-10T10:40:00+00:00|10.40.0.10",
+    "kind": "hourly",
+    "last": "2026-10-10T10:44:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:44:00+00:00",
+    "lookup_ip": "10.40.0.10",
+    "machines": [
+     "10.40.0.10",
+     "10.40.0.5",
+     "10.40.0.9"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "example\\alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "pan",
+    "sources": [
+     "DNS",
+     "Proxy"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 2,
+    "addresses": [
+     "10.40.0.6",
+     "10.40.0.7"
+    ],
+    "app_host": null,
+    "assumed": true,
+    "assumed_until": "2026-10-11T10:30:00+00:00",
+    "at": "2026-10-10T10:30:00+00:00",
+    "chips": [],
+    "device": "WS-0042",
+    "first": "2026-10-10T10:40:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": "vpn",
+    "key": "h|chatgpt|2026-10-10T10:40:00+00:00|WS-0042",
+    "kind": "hourly",
+    "last": "2026-10-10T10:40:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:40:00+00:00",
+    "lookup_ip": "10.40.0.6",
+    "machines": [
+     "LAPTOP-A",
+     "WS-0042"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "gp",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.8"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": "2026-10-10T10:10:00+00:00",
+    "chips": [],
+    "device": "WS-0099",
+    "first": "2026-10-10T10:40:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": "signin",
+    "key": "h|chatgpt|2026-10-10T10:40:00+00:00|WS-0099",
+    "kind": "hourly",
+    "last": "2026-10-10T10:40:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T10:40:00+00:00",
+    "lookup_ip": "10.40.0.8",
+    "machines": [
+     "WS-0099"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice@example.com",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "m365",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.13"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "WS-0077",
+    "first": "2026-10-10T10:05:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T10:05:00+00:00|WS-0077",
+    "kind": "hourly",
+    "last": "2026-10-10T10:05:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T10:05:00+00:00",
+    "lookup_ip": "10.40.0.13",
+    "machines": [
+     "WS-0077"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 2,
+    "addresses": [
+     "10.40.0.13"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "WS-0077",
+    "first": "2026-10-10T09:10:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T09:10:00+00:00|WS-0077",
+    "kind": "hourly",
+    "last": "2026-10-10T09:50:00+00:00",
+    "level": "possible",
+    "lookup_from": "2026-10-10T09:10:00+00:00",
+    "lookup_ip": "10.40.0.13",
+    "machines": [
+     "WS-0077"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [
+     "alice"
+    ],
+    "possible_count": 1,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": "partial",
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 2,
+    "addresses": [
+     "10.40.0.20"
+    ],
+    "app_host": null,
+    "assumed": true,
+    "assumed_until": "2026-10-09T21:00:00+00:00",
+    "at": "2026-10-09T09:00:00+00:00",
+    "chips": [],
+    "device": "10.40.0.20",
+    "first": "2026-10-09T09:10:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": "userid",
+    "key": "h|chatgpt|2026-10-09T09:10:00+00:00|10.40.0.20",
+    "kind": "hourly",
+    "last": "2026-10-09T09:40:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-09T09:10:00+00:00",
+    "lookup_ip": "10.40.0.20",
+    "machines": [
+     "10.40.0.20"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "example\\carol",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "uid",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.21"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.21",
+    "first": "2026-10-09T09:20:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-09T09:20:00+00:00|10.40.0.21",
+    "kind": "hourly",
+    "last": "2026-10-09T09:20:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-09T09:20:00+00:00",
+    "lookup_ip": "10.40.0.21",
+    "machines": [
+     "10.40.0.21"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-09T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-09T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-09T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-09T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.99.0.8"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.99.0.8",
+    "first": "2026-10-08T11:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-08T11:00:00+00:00|10.99.0.8",
+    "kind": "hourly",
+    "last": "2026-10-08T11:00:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-08T11:00:00+00:00",
+    "lookup_ip": "10.99.0.8",
+    "machines": [
+     "10.99.0.8"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 4,
+    "addresses": [
+     "10.99.0.8"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.99.0.8",
+    "first": "2026-10-08T08:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-08T08:00:00+00:00|10.99.0.8",
+    "kind": "hourly",
+    "last": "2026-10-08T09:05:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-08T09:05:00+00:00",
+    "lookup_ip": "10.99.0.8",
+    "machines": [
+     "10.99.0.8"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-08T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-08T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-08T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-08T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-07T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-07T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-07T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-07T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-06T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-06T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-06T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-06T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-05T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-05T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-05T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-05T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 15,
+    "addresses": [
+     "10.40.0.14"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.40.0.14",
+    "first": "2026-10-04T09:00:00+00:00",
+    "flags": [
+     "unreviewed",
+     "after_hours"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-04T09:00:00+00:00|10.40.0.14",
+    "kind": "hourly",
+    "last": "2026-10-04T09:00:14+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-04T09:00:00+00:00",
+    "lookup_ip": "10.40.0.14",
+    "machines": [
+     "10.40.0.14"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 3,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 2,
+    "addresses": [
+     "10.40.0.12"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "WS-0042",
+    "first": "2026-10-10T09:10:00+00:00",
+    "flags": [
+     "unreviewed"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T09:10:00+00:00|WS-0042",
+    "kind": "hourly",
+    "last": "2026-10-10T09:50:00+00:00",
+    "level": "possible",
+    "lookup_from": "2026-10-10T09:10:00+00:00",
+    "lookup_ip": "10.40.0.12",
+    "machines": [
+     "WS-0042"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [
+     "alice",
+     "bob"
+    ],
+    "possible_count": 2,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": "handover",
+    "resources": null,
+    "score": 2,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 4,
+    "addresses": [
+     "10.99.0.7"
+    ],
+    "app_host": null,
+    "assumed": false,
+    "assumed_until": null,
+    "at": null,
+    "chips": [],
+    "device": "10.99.0.7",
+    "first": "2026-10-10T08:00:00+00:00",
+    "flags": [
+     "unreviewed"
+    ],
+    "how": null,
+    "key": "h|chatgpt|2026-10-10T08:00:00+00:00|10.99.0.7",
+    "kind": "hourly",
+    "last": "2026-10-10T09:05:00+00:00",
+    "level": "none",
+    "lookup_from": "2026-10-10T09:05:00+00:00",
+    "lookup_ip": "10.99.0.7",
+    "machines": [
+     "10.99.0.7"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": null,
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 2,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": null,
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.40.0.9"
+    ],
+    "app_host": null,
+    "assumed": true,
+    "assumed_until": "2026-10-10T20:00:00+00:00",
+    "at": "2026-10-10T08:00:00+00:00",
+    "chips": [],
+    "device": "10.40.0.9",
+    "first": "2026-10-10T08:50:00+00:00",
+    "flags": [
+     "unreviewed"
+    ],
+    "how": "userid",
+    "key": "h|chatgpt|2026-10-10T08:50:00+00:00|10.40.0.9",
+    "kind": "hourly",
+    "last": "2026-10-10T08:50:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T08:50:00+00:00",
+    "lookup_ip": "10.40.0.9",
+    "machines": [
+     "10.40.0.9"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "example\\alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 2,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "uid",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   },
+   {
+    "active_seconds": null,
+    "activity": 1,
+    "addresses": [
+     "10.20.1.5"
+    ],
+    "app_host": null,
+    "assumed": true,
+    "assumed_until": "2026-10-10T08:42:33+00:00",
+    "at": "2026-10-09T20:42:33+00:00",
+    "chips": [],
+    "device": "10.20.1.5",
+    "first": "2026-10-10T08:20:00+00:00",
+    "flags": [
+     "unreviewed"
+    ],
+    "how": "logon",
+    "key": "h|chatgpt|2026-10-10T08:20:00+00:00|10.20.1.5",
+    "kind": "hourly",
+    "last": "2026-10-10T08:20:00+00:00",
+    "level": "attributed",
+    "lookup_from": "2026-10-10T08:20:00+00:00",
+    "lookup_ip": "10.20.1.5",
+    "machines": [
+     "10.20.1.5"
+    ],
+    "masked": false,
+    "older": false,
+    "paste_chars": null,
+    "pastes": null,
+    "person": "alice",
+    "possible": [],
+    "possible_count": null,
+    "prompt_chars": null,
+    "prompts": null,
+    "reason": null,
+    "resources": null,
+    "score": 2,
+    "seen_cut": false,
+    "service": "ChatGPT",
+    "service_id": "chatgpt",
+    "session_id": null,
+    "source": "lin_auth",
+    "sources": [
+     "DNS"
+    ],
+    "status": "unreviewed",
+    "thread_id": null,
+    "upload_bytes": null,
+    "uploads": null
+   }
+  ],
+  "sensitive": 0,
+  "services": [
+   {
+    "devices": 5,
+    "events": 177,
+    "name": "ChatGPT",
+    "people": 4,
+    "service_id": "chatgpt",
+    "status": "unreviewed"
+   }
+  ],
+  "sources": [
+   "dc",
+   "dns",
+   "fw",
+   "gp",
+   "gw",
+   "hooks",
+   "lin_auth",
+   "m365",
+   "pan",
+   "uid",
+   "win_dc"
+  ],
+  "start": "2026-10-03T12:00:00+00:00",
+  "total_rows": 24
+ },
+ "ana 1": {
+  "approval": {
+   "approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "not_approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "unreviewed": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   }
+  },
+  "cut": false,
+  "days": [
+   {
+    "before": 0,
+    "day": "2026-10-09",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-10",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   }
+  ],
+  "devices": 0,
+  "end": "2026-10-10T12:00:00+00:00",
+  "hours": "Sat, 08:00 to 10:00 (UTC)",
+  "labels": {
+   "after_hours": "After hours",
+   "first_seen": "First seen",
+   "new_mcp": "New MCP server",
+   "not_approved": "Not approved",
+   "unreviewed": "Unreviewed",
+   "volume_outlier": "Volume outlier"
+  },
+  "panels_cut": false,
+  "people": 0,
+  "points": {
+   "after_hours": 1,
+   "first_seen": 2,
+   "new_mcp": 3,
+   "not_approved": 4,
+   "unreviewed": 2,
+   "volume_outlier": 2
+  },
+  "possible_rows": 0,
+  "recalculating": false,
+  "rows": [],
+  "sensitive": 0,
+  "services": [],
+  "sources": [
+   "lin_auth"
+  ],
+  "start": "2026-10-09T12:00:00+00:00",
+  "total_rows": 0
+ },
+ "ana 30": {
+  "approval": {
+   "approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "not_approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "unreviewed": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   }
+  },
+  "cut": false,
+  "days": [
+   {
+    "before": 0,
+    "day": "2026-09-10",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-11",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-12",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-13",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-14",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-15",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-16",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-17",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-18",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-19",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-20",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-21",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-22",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-23",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-24",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-25",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-26",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-27",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-28",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-29",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-09-30",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-01",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-02",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-03",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-04",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-05",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-06",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-07",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-08",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-09",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-10",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   }
+  ],
+  "devices": 0,
+  "end": "2026-10-10T12:00:00+00:00",
+  "hours": "Sat, 08:00 to 10:00 (UTC)",
+  "labels": {
+   "after_hours": "After hours",
+   "first_seen": "First seen",
+   "new_mcp": "New MCP server",
+   "not_approved": "Not approved",
+   "unreviewed": "Unreviewed",
+   "volume_outlier": "Volume outlier"
+  },
+  "panels_cut": false,
+  "people": 0,
+  "points": {
+   "after_hours": 1,
+   "first_seen": 2,
+   "new_mcp": 3,
+   "not_approved": 4,
+   "unreviewed": 2,
+   "volume_outlier": 2
+  },
+  "possible_rows": 0,
+  "recalculating": false,
+  "rows": [],
+  "sensitive": 0,
+  "services": [],
+  "sources": [
+   "lin_auth"
+  ],
+  "start": "2026-09-10T12:00:00+00:00",
+  "total_rows": 0
+ },
+ "ana 7": {
+  "approval": {
+   "approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "not_approved": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   },
+   "unreviewed": {
+    "devices": 0,
+    "people": 0,
+    "services": 0
+   }
+  },
+  "cut": false,
+  "days": [
+   {
+    "before": 0,
+    "day": "2026-10-03",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-04",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-05",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-06",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-07",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-08",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-09",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   },
+   {
+    "before": 0,
+    "day": "2026-10-10",
+    "events": 0,
+    "flagged": 0,
+    "people": 0
+   }
+  ],
+  "devices": 0,
+  "end": "2026-10-10T12:00:00+00:00",
+  "hours": "Sat, 08:00 to 10:00 (UTC)",
+  "labels": {
+   "after_hours": "After hours",
+   "first_seen": "First seen",
+   "new_mcp": "New MCP server",
+   "not_approved": "Not approved",
+   "unreviewed": "Unreviewed",
+   "volume_outlier": "Volume outlier"
+  },
+  "panels_cut": false,
+  "people": 0,
+  "points": {
+   "after_hours": 1,
+   "first_seen": 2,
+   "new_mcp": 3,
+   "not_approved": 4,
+   "unreviewed": 2,
+   "volume_outlier": 2
+  },
+  "possible_rows": 0,
+  "recalculating": false,
+  "rows": [],
+  "sensitive": 0,
+  "services": [],
+  "sources": [
+   "lin_auth"
+  ],
+  "start": "2026-10-03T12:00:00+00:00",
+  "total_rows": 0
+ }
+}

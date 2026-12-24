@@ -30,7 +30,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import Page, Response, sync_playwright
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -129,12 +129,25 @@ def dashboard(page: Page, url: str) -> None:
     page.get_by_role("heading", name="Dashboard", exact=True).wait_for(timeout=WAIT_MS)
 
 
+def _answers_search(response: Response) -> bool:
+    asked = response.request
+    if asked.method != "POST" or not response.url.endswith("/api/query"):
+        return False
+    return (asked.post_data_json or {}).get("text") == SEARCH
+
+
 def search(page: Page, url: str) -> None:
     page.goto(url + "/investigate/logs")
     page.get_by_role("group", name="Time").get_by_role("button", name="7 days").click()
     box = page.get_by_role("searchbox", name="Search text")
     box.fill(SEARCH)
-    page.get_by_role("button", name="Run", exact=True).click()
+    run = page.get_by_role("button", name="Run", exact=True)
+    # The answer to this search, not to the one the page ran when it opened (with the
+    # empty starting text): its rows can hold the same addresses, and they are replaced
+    # under the click below.
+    with page.expect_response(_answers_search, timeout=WAIT_MS):
+        run.click()
+    run.wait_for(timeout=WAIT_MS)  # named "Running…" until the rows are this search's
     page.get_by_text("203.0.113.", exact=False).first.wait_for(timeout=WAIT_MS)
     page.wait_for_load_state("networkidle")
     page.locator("[role=treegrid] [aria-expanded=false]").first.click()
@@ -194,7 +207,9 @@ def palette(page: Page, url: str) -> None:
     dialog = page.get_by_role("dialog", name="Command palette")
     dialog.wait_for(timeout=WAIT_MS)
     page.keyboard.type("frank", delay=60)
-    dialog.get_by_role("option").filter(has_text="frank").first.wait_for(timeout=WAIT_MS)
+    # The People group arrives from the server after the page links that match at once.
+    people = dialog.get_by_role("group", name="People", exact=True)
+    people.get_by_role("option").filter(has_text="frank").first.wait_for(timeout=WAIT_MS)
     page.wait_for_load_state("networkidle")
 
 

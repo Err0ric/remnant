@@ -4,8 +4,9 @@ The server keeps the cursor (newest `time_observed` sent, and the event ids sent
 instant), polls every POLL_S on the caller's events view built at the start, through the
 guard, on the read-only connection (rules 7 and 13), and pushes rows as server-sent
 events. Only row queries qualify (row 2). At most MAX_STREAMS per user across browser,
-CLI, and TUI (row 5); each stops after the administrator's time limit. Start and stop are
-audited once each (row 6); polls are not.
+CLI, and TUI (row 5), and those and the person's Live pages together at most
+`server.live_per_user` (ADR-0059); each search stops after the administrator's time limit.
+Start and stop are audited once each (row 6); polls are not.
 """
 
 from __future__ import annotations
@@ -13,6 +14,8 @@ from __future__ import annotations
 import hashlib
 import threading
 import uuid
+from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -22,6 +25,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from app.core.errors import ConflictError, QueryRejectedError
+from app.core.times import utc_of
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.ingest.connectors import anthropic, loki, m365
 from app.meta.db import MetaDB
@@ -32,13 +36,20 @@ LAG_EVERY_S = 10.0
 MAX_STREAMS = 2
 PUSH_ROWS = 500  # rows per push; the rest wait for the next poll
 STOP_ROWS = 1_000  # more new rows than this in one poll stops the stream
+OPEN_END = datetime(9999, 1, 1, tzinfo=UTC)
 LOOKBACK = timedelta(days=1)  # event time window the cursor reads (partition pruning)
 DEFAULT_LIMIT_MIN = 30
 NOT_LIVE = "Live works on event rows. Remove {what}, or use Run."
 MSG_LIMIT = "Live stopped after {minutes} minutes. Resume to keep following."
 MSG_ACCESS = "Your access changed; start Live again."
 MSG_BACKFILL = "More than 1,000 events since you paused; showing the newest 1,000."
+MSG_FILL = "More than 1,000 events in the minutes before Live started; showing the newest 1,000."
+MSG_FLOOD = "Too many new events for the table: it shows the newest. The counts stay exact."
 MSG_TOO_MANY = "More than 1,000 new events in {secs:g} seconds; narrow the search."
+MSG_FULL = (
+    "You have {n} live view{s} open ({what}), the most one person can have at once."
+    " Close one, then retry."
+)
 Client = Literal["browser", "cli", "tui"]
 PULL_EVERY = {
     "m365": m365.POLL_EVERY,
@@ -48,11 +59,9 @@ PULL_EVERY = {
 CLIENT_LABEL = {"browser": "Search in a browser", "cli": "tail -f", "tui": "the TUI tail pane"}
 
 
-def live_sql(sql: str, newest: bool = False) -> str:
-    """The query as a follow query, or QueryRejectedError saying why it cannot be (row 2).
-
-    Adds the cursor columns and the cursor condition; `{{start}}` and `{{end}}` become the
-    stream's start and an open end. The engine still guards the result."""
+def row_query(sql: str) -> exp.Select:
+    """The query's tree, or QueryRejectedError saying why Live cannot follow it (row 2).
+    `{{start}}` and `{{end}}` get their values from `bound`."""
     names = placeholders(sql)
     if uses_identities(sql):
         raise QueryRejectedError("Live does not follow {{person:...}} or {{org_domains}} queries")
@@ -82,19 +91,62 @@ def live_sql(sql: str, newest: bool = False) -> str:
         if bad:
             raise QueryRejectedError(NOT_LIVE.format(what=what))
     tables = [t for t in tree.find_all(exp.Table)]
-    if len(tables) != 1 or tables[0].name != "events" or tree.find(exp.Subquery) is not None:
+    source = tree.find(exp.From)
+    if (
+        len(tables) != 1
+        or tables[0].name != "events"
+        or source is None
+        or source.this is not tables[0]
+        or len(list(tree.find_all(exp.Query))) != 1  # one in EXISTS is no exp.Subquery
+    ):
         raise QueryRejectedError(NOT_LIVE.format(what="subqueries and other tables"))
-    tree = tree.select(
-        exp.alias_(exp.column("time_observed"), "_live_t"),
-        exp.alias_(exp.column("event_id"), "_live_id"),
-        append=True,
-        copy=True,
-    )
-    tree = tree.where("time_observed >= $since", append=True, copy=False)
+    # `events` as it is, under any one name. With its columns renamed or pivoted away, the
+    # server's columns would read the caller's in their place: a typed name would be counted
+    # as one seen, and shown with its Identities link (T70, D219).
+    alias = tables[0].args.get("alias")
+    reshaped = {k for k, v in tables[0].args.items() if v} - {"this", "db", "alias", "sample"}
+    if reshaped or (alias is not None and alias.args.get("columns")):
+        raise QueryRejectedError(NOT_LIVE.format(what="the column list or PIVOT after events"))
+    # However it is written (`:id_from` is `$id_from` to DuckDB), a value is one of ours (T70).
+    if any(p.name not in RESERVED for p in tree.find_all(exp.Placeholder, exp.Parameter)):
+        raise QueryRejectedError("Live takes no parameters other than {{start}} and {{end}}")
+    # The server's own columns (`with_columns`): said here, not as a column that is missing.
+    if any(i.name.lower().startswith("_live_") for i in tree.find_all(exp.Identifier)):
+        raise QueryRejectedError("Names starting with _live_ are reserved")
     tree.set("order", None)
-    order = ("time_observed DESC", "event_id DESC") if newest else ("time_observed", "event_id")
+    return tree
+
+
+def with_columns(tree: exp.Select, columns: dict[str, str]) -> exp.Select:
+    """The query with the server's own columns (SQL by name) before the caller's. First,
+    because of two columns with one name the first keeps it, and DuckDB can give a caller's
+    column a name that is nowhere in the text (from JSON, or by COLUMNS)."""
+    own = [exp.alias_(exp.maybe_parse(e, dialect="duckdb"), n) for n, e in columns.items()]
+    tree.set("expressions", own + (tree.expressions or [exp.Star()]))
+    return tree
+
+
+def live_sql(sql: str, newest: bool = False, tags: dict[str, str] | None = None) -> str:
+    """The query as a follow query: the cursor columns, then `tags` (ADR-0059), then the
+    caller's, and the cursor condition. The engine still guards the result."""
+    cursor = {"_live_t": "time_observed", "_live_id": "event_id"}
+    tree = with_columns(row_query(sql), {**cursor, **(tags or {})})
+    tree = tree.where("time_observed >= $since", append=True, copy=False)
+    order = ("1 DESC", "2 DESC") if newest else ("1", "2")  # the cursor, by position
     tree = tree.order_by(*order, copy=False).limit(STOP_ROWS + 1, copy=False)
     return tree.sql(dialect="duckdb")
+
+
+def bound(
+    sql: str, since: datetime, start: datetime, more: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The values `sql` (from `live_sql` or `flow.flow_sql`) names: the cursor, and for
+    `{{start}}` and `{{end}}` the start of what the stream reads and an open end; of `more`
+    (the server's own values), those it names."""
+    values = {**(more or {}), "since": since, "start": start, "end": OPEN_END}
+    tree = sqlglot.parse_one(sql, read="duckdb")
+    named = {p.name for p in tree.find_all(exp.Placeholder)}
+    return {k: v for k, v in values.items() if k in named}
 
 
 def sql_hash(sql: str) -> str:
@@ -107,6 +159,7 @@ class Stream:
     user_id: str
     client: Client
     started_at: datetime
+    window: str | None = None
     stop: threading.Event = field(default_factory=threading.Event)
 
     def describe(self) -> str:
@@ -114,12 +167,15 @@ class Stream:
 
 
 class LiveRegistry:
-    """Open streams per user (row 5). Thread-safe; lives for the server's life."""
+    """What each person has open: live searches (row 5) and Live pages (ADR-0059), counted
+    together. Thread-safe; lives for the server's life."""
 
-    def __init__(self, meta: MetaDB, poll_s: float = POLL_S) -> None:
+    def __init__(self, meta: MetaDB, poll_s: float = POLL_S, *, per_user: int) -> None:
         self._meta = meta
         self._lock = threading.Lock()
         self._streams: dict[str, Stream] = {}
+        self._pages: Counter[str] = Counter()  # open Live pages by user id
+        self.per_user = per_user
         self.poll_s = poll_s
         self.limit_override_s: float | None = None  # tests only
 
@@ -130,15 +186,51 @@ class LiveRegistry:
                 key=lambda s: s.started_at,
             )
 
-    def open(self, user_id: str, client: Client, now: datetime) -> Stream:
+    def pages(self, user_id: str) -> int:
         with self._lock:
+            return self._pages[user_id]
+
+    def _room(self, user_id: str) -> None:
+        """Refuses one more of either kind. Called with the lock held."""
+        pages = self._pages[user_id]
+        searches = sum(s.user_id == user_id for s in self._streams.values())
+        n = pages + searches
+        if n >= self.per_user:
+            kinds = ((pages, "Live page", "s"), (searches, "live search", "es"))
+            what = " and ".join(f"{k} {one}{more if k > 1 else ''}" for k, one, more in kinds if k)
+            raise ConflictError(MSG_FULL.format(n=n, what=what, s="s" * (n > 1)))
+
+    def enter_page(self, user_id: str) -> None:
+        """Takes one of the person's places; whoever took it gives it back with `leave_page`."""
+        with self._lock:
+            self._room(user_id)
+            self._pages[user_id] += 1
+
+    def leave_page(self, user_id: str) -> None:
+        with self._lock:
+            self._pages[user_id] -= 1
+            if self._pages[user_id] <= 0:
+                del self._pages[user_id]
+
+    def open(
+        self, user_id: str, client: Client, now: datetime, window: str | None = None
+    ) -> Stream:
+        """`window`: the browser window or terminal, which has one search at a time. The one
+        it had is stopped and its place is free at once: whoever starts again has left it,
+        but the check it is in runs to its end first."""
+        with self._lock:
+            mine = [s for s in self._streams.values() if s.user_id == user_id]
+            for old in [s for s in mine if window and s.window == window]:
+                old.stop.set()
+                del self._streams[old.stream_id]
             have = [s for s in self._streams.values() if s.user_id == user_id]
             if len(have) >= MAX_STREAMS:
                 names = ", ".join(s.describe() for s in sorted(have, key=lambda s: s.started_at))
                 raise ConflictError(
                     f"You have {len(have)} live searches open: {names}. Stop one to start another."
                 )
-            s = Stream(str(uuid.uuid4()), user_id, client, now)
+            self._room(user_id)
+            s = Stream(str(uuid.uuid4()), user_id, client, now, window)
             self._streams[s.stream_id] = s
             return s
 
@@ -191,6 +283,7 @@ class Poll:
     rows: list[list[Any]]
     total: int  # new rows found this poll (before the push cap)
     too_many: bool
+    tags: list[list[Any]] = field(default_factory=list)  # each row's `live_sql` tags
 
 
 def poll(
@@ -199,33 +292,36 @@ def poll(
     sources: list[str] | None,
     cursor: Cursor,
     start: datetime,
-    newest: bool = False,
+    newest: int | None = None,
+    tags: int = 0,
 ) -> Poll:
     """New rows after the cursor, oldest first; advances the cursor over what it returns.
-    With `newest` (Resume after a long pause, row 12), `sql` is the newest-first form and
-    the newest STOP_ROWS are returned instead of stopping."""
+    With `newest` (a stream's first look back, row 12; a flood with Flow on, ADR-0059),
+    `sql` is the newest-first form and that many of the newest rows are returned instead
+    of stopping; `too_many` then says rows were left out. The first columns are the
+    server's, by position: the cursor's two, then as many as `tags`."""
     res = engine.run(
-        sql, QueryScope(sources, start - LOOKBACK, None), {"since": cursor.t},
+        sql, QueryScope(sources, start - LOOKBACK, None), bound(sql, cursor.t, start - LOOKBACK),
         row_cap=STOP_ROWS + 1, intel=False, name="search.live",
     )  # fmt: skip
-    cols = list(res.columns)
-    ti, ii = cols.index("_live_t"), cols.index("_live_id")
+    ti, ii, own = 0, 1, 2 + tags
+    cols = list(res.columns)[own:]
     fresh = [r for r in res.rows if str(r[ii]) not in cursor.ids]
-    if newest:
-        fresh = list(reversed(fresh[:STOP_ROWS]))
-        sent = fresh
-    elif len(fresh) > STOP_ROWS:
-        return Poll(cols[:-2], [], len(fresh), True)
+    too_many = len(fresh) > STOP_ROWS
+    if newest is not None:
+        sent = list(reversed(fresh[:newest] if too_many else fresh))
+    elif too_many:
+        return Poll(cols, [], len(fresh), True)
     else:
         sent = fresh[:PUSH_ROWS]
     for r in sent:
-        t = _utc(r[ti])
+        t = utc_of(r[ti])
         if t > cursor.t:
             cursor.t, cursor.ids = t, {str(r[ii])}
         elif t == cursor.t:
             cursor.ids.add(str(r[ii]))
-    rows = [[_cell(v) for v in r[:-2]] for r in sent]
-    return Poll(cols[:-2], rows, len(fresh), False)
+    rows = [[_cell(v) for v in r[own:]] for r in sent]
+    return Poll(cols, rows, len(fresh), too_many, [list(r[2:own]) for r in sent])
 
 
 def lag(
@@ -239,7 +335,7 @@ def lag(
     )  # fmt: skip
     out = []
     for src, newest in sorted(res.rows):
-        t = _utc(newest) if newest is not None else None
+        t = utc_of(newest) if newest is not None else None
         every = PULL_EVERY.get(kinds.get(str(src), ""))
         out.append(
             {
@@ -250,11 +346,6 @@ def lag(
             }
         )
     return out
-
-
-def _utc(v: Any) -> datetime:
-    t = v if isinstance(v, datetime) else datetime.fromisoformat(str(v))
-    return (t if t.tzinfo else t.replace(tzinfo=UTC)).astimezone(UTC)
 
 
 def _cell(v: Any) -> Any:

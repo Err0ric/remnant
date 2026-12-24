@@ -12,10 +12,10 @@ import duckdb
 import pytest
 
 from app.core.schema import duckdb_create_table_sql
-from app.engine.duckdb import AUTH_ROLLUP_COLUMNS
+from app.engine.reads import AUTH_ROLLUP_COLUMNS
 from app.enrich.networks import Places
 from app.ingest.writer import LakeWriter
-from app.search.dashboard import sections
+from app.search.dashboard_sections import sections
 from app.search.entities import to_json
 from app.search.m365 import overview, to_dict
 from app.search.m365_rollup import AuthRollup

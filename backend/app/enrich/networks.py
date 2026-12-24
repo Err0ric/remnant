@@ -57,6 +57,12 @@ class Places:
     updated_at: str | None
 
     @property
+    def approved_set(self) -> bool:
+        """Approved countries are set, so sign-ins outside them are counted. The Overview and
+        the Dashboard's sections both say it from here."""
+        return bool(self.approved_countries)
+
+    @property
     def has_public(self) -> bool:
         """Some entry is public (a company egress); else Settings asks for one."""
         return any(not is_private(parse_network(n)) for n in self.internal_networks)

@@ -6,7 +6,7 @@ guard, audited `query.view` with the view's name. They are display, like the das
 so a setting that keeps SQL from Auditors does not apply to them. Router only."""
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Request
 from starlette.concurrency import run_in_threadpool
@@ -17,6 +17,7 @@ from app.core import clock
 from app.core.errors import ParamInvalidError
 from app.core.ids import AUTO_PARSER
 from app.core.times import UtcDateTime
+from app.engine.sqltext import inline
 from app.enrich import networks
 from app.search import m365
 from app.search.person_record import m365_sql
@@ -62,8 +63,20 @@ async def _rows(
 
 
 def _fill(template: str, start: datetime, end: datetime) -> str:
-    """A Search query template's `{from}` and `{to}`: server datetimes, never client text."""
-    return template.replace("{from}", start.isoformat()).replace("{to}", end.isoformat())
+    """A Search query template's `{from}` and `{to}`: server datetimes, never client text.
+    Only the bounds' own literals are filled (`drill.BOUNDS`): a value written in, such as
+    a name holding `{from}`, has its quotes doubled, so it never reads as one (T104)."""
+    return template.replace("TIMESTAMPTZ '{from}'", f"TIMESTAMPTZ '{start.isoformat()}'").replace(
+        "TIMESTAMPTZ '{to}'", f"TIMESTAMPTZ '{end.isoformat()}'"
+    )
+
+
+def _bound(sql: str, values: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """A person list's SQL as the Logs SQL path takes it: the names stay bound values; the
+    organization domains (an administrator's setting, checked as domain names) are written
+    in, since that path refuses SQL that names `$id_...` (T70, T104)."""
+    org = {"id_org": values["id_org"]}
+    return inline(sql, org), {k: v for k, v in values.items() if k != "id_org"}
 
 
 @router.get("/people/{person}/signins")
@@ -76,8 +89,9 @@ async def person_signins(
     """The person page's Microsoft 365 sign-ins (ADR-0038 row 27)."""
     ident = await run_in_threadpool(request.app.state.identities.load)
     start, end = window(days, clock.now())
-    sql = _fill(signins_sql(ident, person[:256]), start, end)
-    return await _rows(request, user, sql, "person.signins", start, end)
+    sql, bound = _bound(*signins_sql(ident, person[:256]))
+    return await _rows(request, user, _fill(sql, start, end), "person.signins", start, end,
+                       params=bound)  # fmt: skip
 
 
 @router.get("/people/{person}/m365")
@@ -92,8 +106,9 @@ async def person_m365(
     (mailbox rule changes), or `admin` (directory changes the person made)."""
     ident = await run_in_threadpool(request.app.state.identities.load)
     start, end = window(days, clock.now())
-    sql = _fill(m365_sql(ident, person[:256], name), start, end)
-    return await _rows(request, user, sql, f"person.m365_{name}", start, end)
+    sql, bound = _bound(*m365_sql(ident, person[:256], name))
+    return await _rows(request, user, _fill(sql, start, end), f"person.m365_{name}", start, end,
+                       params=bound)  # fmt: skip
 
 
 M365_LISTS = ("sign_ins", "mail", "dlp", "consents", "registrations", "admin")

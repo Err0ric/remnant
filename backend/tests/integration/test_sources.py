@@ -268,25 +268,25 @@ def test_missing_folder_does_not_stop_other_sources(env: dict[str, Path]) -> Non
 def test_unreadable_file_does_not_stop_the_rest_of_the_source(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import app.ingest.watcher as watcher
+    from app.ingest import text_files
 
     svc, store = service(env)
     for name in ("a.log", "b.log", "c.log"):
         write(env["logs"] / name, LINE.format(1, 1))
     store.add(SourceConfig(source_id="s", format="syslog", path=str(env["logs"]), glob="*.log"))
-    real_open = watcher.open_regular
+    real_open = text_files.open_regular
 
     def deny_b(path: Path, roots: list[Path]) -> object:
         if path.name == "b.log":
             raise PermissionError(13, "Permission denied")
         return real_open(path, roots)
 
-    monkeypatch.setattr(watcher, "open_regular", deny_b)
+    monkeypatch.setattr(text_files, "open_regular", deny_b)
     assert svc.run_once() == 2  # a.log and c.log, before and after the failing file
     st = svc.status()["s"]
     assert st.files == 3
     assert st.error == "Cannot read 1 of 3 files (b.log: Permission denied)"
-    monkeypatch.setattr(watcher, "open_regular", real_open)
+    monkeypatch.setattr(text_files, "open_regular", real_open)
     assert svc.run_once() == 1  # b.log once it is readable; a and c are not read again
     assert svc.status()["s"].error is None
 
@@ -294,7 +294,7 @@ def test_unreadable_file_does_not_stop_the_rest_of_the_source(
 def test_file_rotated_away_mid_pass_is_not_an_error(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import app.ingest.watcher as watcher
+    from app.ingest import text_files
 
     svc, store = service(env)
     write(env["logs"] / "a.log", LINE.format(1, 1))
@@ -303,7 +303,7 @@ def test_file_rotated_away_mid_pass_is_not_an_error(
     def gone(path: Path, roots: list[Path]) -> object:
         raise FileNotFoundError(2, "No such file or directory")
 
-    monkeypatch.setattr(watcher, "open_regular", gone)
+    monkeypatch.setattr(text_files, "open_regular", gone)
     assert svc.run_once() == 0
     assert svc.status()["s"].error is None
 
@@ -371,9 +371,9 @@ def test_sources_api_reports_status_and_roots(env: dict[str, Path]) -> None:
 def test_oversized_line_is_truncated_and_never_stalls_the_source(
     env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.ingest import watcher
+    from app.ingest import text_files
 
-    monkeypatch.setattr(watcher, "READ_LIMIT", 1024)
+    monkeypatch.setattr(text_files, "READ_LIMIT", 1024)
     svc, store = service(env)
     f = env["logs"] / "app.log"
     write(f, "A" * 5000 + "\n" + LINE.format(9, 9))

@@ -16,15 +16,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.ai import flags
+from app.ai.addresses import address_sql
+from app.ai.identity import IdentityMap, named_person
 from app.ai.internal_tools import counted
+from app.ai.sessions import MCP_FIRST_SQL
 from app.core.timing import phase
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.persons import person_sql
 from app.enrich import networks
 from app.meta.db import MetaDB
-from app.search.addresses import address_sql
 from app.search.dashboard import FAILURE_WITH_ADDRESS
-from app.search.identity import IdentityMap, named_person
 from app.search.mail_rules import risky_by_person_sql
 
 TIMEOUT_S = 20.0
@@ -35,12 +36,6 @@ ACCOUNT = "account"
 MAX_ALERTS = 2000
 
 AI_FLAGS = ("personal_account", "unreviewed_service", "new_mcp", "blocked_calls")
-AI_FLAG_LABEL = {
-    "personal_account": "personal Claude account",
-    "unreviewed_service": "unreviewed AI service",
-    "new_mcp": "new MCP server",
-    "blocked_calls": "blocked or failed tool calls",
-}
 
 
 def _a(key: str) -> str:
@@ -124,14 +119,7 @@ SEEN_SQL = seen_sql()
 
 # Each MCP server used in the range: when it was first used there, and who used it. New
 # ones are those whose first use ever (`flags.new_mcp`, with the rollup's index) is inside.
-NEW_MCP_SQL = f"""
-SELECT {_a("mcp_server_name")} AS mcp, min(coalesce(time, time_observed)) AS first,
-       list(DISTINCT nullif(actor_user_name, '')) FILTER (WHERE actor_user_name <> '') AS who,
-       list(DISTINCT nullif(device_hostname, '')) FILTER (WHERE device_hostname <> '') AS hosts
-FROM events
-WHERE template_id = 'claude_hooks' AND {_a("mcp_server_name")} IS NOT NULL
-GROUP BY 1
-LIMIT 5000"""  # noqa: S608  # fixed SQL text
+NEW_MCP_SQL = f"{MCP_FIRST_SQL}\nLIMIT 5000"
 
 
 @dataclass(slots=True)

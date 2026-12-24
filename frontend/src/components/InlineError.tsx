@@ -22,7 +22,7 @@ export function InlineError({ what, error, onRetry, retrying }: InlineErrorProps
   return (
     <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
       <span className="text-danger">
-        {what} did not load: {reason}.
+        {what} did not load: {reason.replace(/\.$/, "")}.
       </span>
       {api?.requestId ? <span className="text-text-muted">Request {api.requestId}</span> : null}
       <button

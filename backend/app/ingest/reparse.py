@@ -56,6 +56,7 @@ from app.core.errors import ConflictError, NotFoundError
 from app.core.ids import AUTO_PARSER, new_id
 from app.core.schema import arrow_schema
 from app.core.threads import run_low
+from app.ingest.base import template_normalizer
 from app.ingest.compaction import (
     REPARSED,
     ROW_GROUP_ROWS,
@@ -67,10 +68,10 @@ from app.ingest.compaction import (
 from app.ingest.connectors.registry import API_KINDS
 from app.ingest.durable import publish
 from app.ingest.integrity import LakeEvents
+from app.ingest.labels import json_object, keep_labels
 from app.ingest.lakelock import lake_lock
 from app.ingest.records import NO_NEWLINE, DecodedLine, mark_part_line
 from app.ingest.sources import SourceConfig, SourceStore
-from app.ingest.watcher import template_normalizer
 from app.ingest.writer import rows_table
 from app.meta.audit import AuditLog
 from app.meta.db import MetaDB
@@ -117,21 +118,9 @@ def ingest_fills(kind: str, old: dict[str, Any], row: dict[str, Any]) -> None:
     if kind == "syslog" and row.get("device_ip") is None and old["device_ip"] is not None:
         row["device_ip"] = old["device_ip"]
     if kind == "loki":
-        labels = _json_object(old["envelope"]).get("loki_labels")
+        labels = json_object(old["envelope"]).get("loki_labels")
         if labels is not None:
-            env = _json_object(row.get("envelope"))
-            env["loki_labels"] = labels
-            row["envelope"] = json.dumps(env, separators=(",", ":"))
-
-
-def _json_object(text: Any) -> dict[str, Any]:
-    if not text:
-        return {}
-    try:
-        value = json.loads(text)
-    except (TypeError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
+            keep_labels(row, labels)
 
 
 def window(lake: Path, source_id: str, days: int, today: date) -> list[Path]:

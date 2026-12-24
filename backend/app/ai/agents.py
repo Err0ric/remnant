@@ -27,11 +27,19 @@ from app.ai.people_view import tie
 from app.ai.test_records import NOT_TEST
 from app.ai.usage import MCP_EXPR, NO_MCP_NAMES, WHO_EXPR
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.entities import CLIENT_NAMES
 
 BASELINE_DAYS = 30
 RECENT = timedelta(hours=24)
 TIMEOUT_S = 20.0
+# MCP inventory client ids (scripts/endpoint) as people know them; Claude Code telemetry
+# and the inventory's claude_code are one client.
+CLIENT_NAMES = {
+    "claude_code": "Claude Code",
+    "claude_desktop": "Claude Desktop",
+    "vscode": "VS Code",
+    "cursor": "Cursor",
+    "windsurf": "Windsurf",
+}
 
 _CLIENT = (
     "coalesce(json_extract_string(unmapped, '$.client'),"

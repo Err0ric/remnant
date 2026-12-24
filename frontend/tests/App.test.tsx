@@ -66,14 +66,14 @@ describe("App shell", () => {
         (a) => a.querySelector("span")?.textContent,
       );
     const rows = (name: string) => entries(within(nav).getByRole("region", { name }));
-    expect(rows("Monitor")).toEqual(["Dashboard", "Alerts"]);
+    expect(rows("Monitor")).toEqual(["Dashboard", "Alerts", "Live"]);
     expect(rows("Investigate")).toEqual(["Logs", "Ask AI", "People & devices", "Microsoft 365"]);
     expect(rows("AI")).toEqual(["AI usage"]); // Agents merged in (ADR-0054)
-    const pinned = within(nav).getByRole("list", { name: "Health and settings" });
-    expect(entries(pinned)).toEqual(["Health", "Settings"]);
-    // 9 entries for an administrator (ADR-0054 row 1: the slot Reports needs, D280); only
-    // the current page (Logs) lists its tabs.
-    expect(nav.querySelectorAll("[data-rail-entry]").length).toBe(9);
+    const pinned = within(nav).getByRole("list", { name: "Health, reports, and settings" });
+    expect(entries(pinned)).toEqual(["Health", "Reports", "Settings"]);
+    // 11 entries for an administrator (Live: owner, 2026-12-22; ADR-0058 row 17: Reports in the slot ADR-0054 row 1
+    // kept for it); only the current page (Logs) lists its tabs.
+    expect(nav.querySelectorAll("[data-rail-entry]").length).toBe(11);
     expect(nav.querySelectorAll("ul ul")).toHaveLength(1);
     expect(within(nav).queryAllByRole("button")).toEqual([]);
     expect(
@@ -636,6 +636,32 @@ describe("Live search (ADR-0036)", () => {
     expect(within(live).getByRole("button", { name: "Resume" })).toBeVisible();
     await userEvent.click(within(live).getByRole("button", { name: "Stop" }));
     expect(screen.queryByRole("region", { name: "Live results" })).toBeNull();
+  });
+
+  it("asks for counts only in Flow, from where the table was, and keeps the choice", async () => {
+    const spy = vi.spyOn(globalThis, "fetch");
+    const asked = () =>
+      spy.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/api/search/live?"));
+    await renderApp();
+    await screen.findByText("Failed password for invalid user oracle");
+    await setSql("SELECT time, source_id, message, event_id FROM events");
+    await userEvent.click(screen.getByRole("switch", { name: "Live" }));
+    const live = await screen.findByRole("region", { name: "Live results" });
+    await within(live).findByText("deny tcp 203.0.113.9:8443");
+    expect(asked().at(-1)).not.toContain("counts=");
+    await userEvent.click(within(live).getByRole("button", { name: "Flow" }));
+    expect(within(live).getByRole("button", { name: "Flow" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // The mock's stream has ended (time limit), so Resume starts the next one, with counts.
+    await userEvent.click(within(live).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(asked().at(-1)).toContain("counts=true"));
+    expect(asked().at(-1)).toContain("since=");
+    await userEvent.click(within(live).getByRole("button", { name: "Stop" }));
+    await userEvent.click(screen.getByRole("switch", { name: "Live" }));
+    await waitFor(() => expect(asked().at(-1)).not.toContain("since="));
+    expect(asked().at(-1)).toContain("counts=true");
   });
 
   it("says how far behind sources are and how often batches come", async () => {

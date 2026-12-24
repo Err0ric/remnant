@@ -9,7 +9,8 @@ from typing import Any
 
 import pytest
 
-from app.ingest import watcher
+from app.ingest import text_files
+from app.ingest.positions import FilePosition
 from app.ingest.sources import SourceConfig
 from tests.integration.test_sources import LINE, count, env, service, write  # noqa: F401
 
@@ -137,7 +138,7 @@ def test_a_rotation_between_listing_and_reading_does_not_mix_two_files(
     _file(store, f)
     assert svc.run_once() == 2
     write(f, LINE.format(3, 3))  # so the pass opens it
-    real = watcher.open_regular
+    real = text_files.open_regular
 
     def rotate_then_open(path: Path, roots: list[Path]) -> Any:
         if path.name == "auth.log" and not (env["logs"] / "auth.log.1").exists():
@@ -145,7 +146,7 @@ def test_a_rotation_between_listing_and_reading_does_not_mix_two_files(
             write(f, "".join(LINE.format(i, i) for i in range(10, 15)), mode="w")
         return real(path, roots)
 
-    monkeypatch.setattr(watcher, "open_regular", rotate_then_open)
+    monkeypatch.setattr(text_files, "open_regular", rotate_then_open)
     # All five lines of the new file, none skipped at the old file's position; and the
     # old file's last line, read through the handle the watcher still held (part 2).
     assert svc.run_once() == 6
@@ -161,13 +162,13 @@ def test_an_idle_file_is_not_opened(env: dict[str, Path], monkeypatch: pytest.Mo
     _folder(store, logs)
     assert svc.run_once() == 3
     opened: list[str] = []
-    real = watcher.open_regular
+    real = text_files.open_regular
 
     def counting(path: Path, roots: list[Path]) -> Any:
         opened.append(path.name)
         return real(path, roots)
 
-    monkeypatch.setattr(watcher, "open_regular", counting)
+    monkeypatch.setattr(text_files, "open_regular", counting)
     assert svc.run_once() == 0 and opened == []
     write(logs / "b.log", LINE.format(2, 2))
     assert svc.run_once() == 1 and opened == ["b.log"]
@@ -179,7 +180,7 @@ def test_a_file_longer_than_one_read_is_finished_on_later_passes(
 ) -> None:
     """Not read to its end is not idle, though its size and time did not change."""
     line = LINE.format(1, 1)
-    monkeypatch.setattr(watcher, "READ_LIMIT", len(line) * 2 + 5)
+    monkeypatch.setattr(text_files, "READ_LIMIT", len(line) * 2 + 5)
     svc, store = service(env)
     f = env["logs"] / "auth.log"
     write(f, line * 5)
@@ -321,6 +322,59 @@ def test_after_going_back_and_updating_again_nothing_is_read_twice(
     assert (
         svc2.run_once() == 1 and count(env) == 3
     )  # line 3 is the older version's, not stored here
+
+
+def test_going_back_and_updating_again_after_a_device_change_leaves_one_record(
+    env: dict[str, Path],  # noqa: F811
+) -> None:
+    """The older version's row is newer than the file's record, and the record is under
+    another device number: it is found by inode and content and replaced, so the file
+    has one record, not a second one beside the old."""
+    svc, store = service(env)
+    f = env["logs"] / "auth.log"
+    write(f, LINE.format(1, 1) + LINE.format(2, 2))
+    _file(store, f)
+    assert svc.run_once() == 2
+    write(f, LINE.format(3, 3))  # read by the version before, which moves only `checkpoints`
+    with sqlite3.connect(env["data"] / "meta.sqlite") as con:
+        con.execute(
+            "UPDATE checkpoints SET offset = ?, updated_at = ?",
+            (f.stat().st_size, "2026-10-11T00:00:00+00:00"),
+        )
+        con.execute("UPDATE file_positions SET device = device + 1")
+    svc2, _ = service(env)
+    assert svc2.run_once() == 0
+    with sqlite3.connect(env["data"] / "meta.sqlite") as con:
+        rows = con.execute("SELECT device, offset FROM file_positions").fetchall()
+    assert rows == [(f.stat().st_dev, f.stat().st_size)]
+    write(f, LINE.format(4, 4))
+    assert svc2.run_once() == 1 and count(env) == 3
+
+
+def test_a_sources_records_of_a_file_are_its_own_device_or_any_other(
+    env: dict[str, Path],  # noqa: F811
+) -> None:
+    """`for_file` for one source: its record under the file's device number alone, and
+    with none there, each of its records of that inode number under any other device
+    number. Never another inode's, never another source's."""
+    positions = service(env)[0]._positions
+
+    def record(sid: str, device: int, inode: int) -> FilePosition:
+        return FilePosition(
+            sid, device, inode, f"/logs/{sid}-{device}-{inode}", 10, 10, 1, "h", "t"
+        )
+
+    for sid, device, inode in (("a", 1, 7), ("a", 2, 7), ("a", 1, 8), ("b", 3, 7)):
+        positions.save(record(sid, device, inode))
+
+    def found(device: int, inode: int, sid: str | None) -> set[tuple[str, int, int]]:
+        return {(p.source_id, p.device, p.inode) for p in positions.for_file(device, inode, sid)}
+
+    assert found(2, 7, "a") == {("a", 2, 7)}
+    assert found(9, 7, "a") == {("a", 1, 7), ("a", 2, 7)}
+    assert found(9, 7, "b") == {("b", 3, 7)}
+    assert found(9, 5, "a") == set()
+    assert found(1, 7, None) == {("a", 1, 7), ("b", 3, 7)}
 
 
 def test_a_file_unreadable_at_the_update_keeps_its_old_position(env: dict[str, Path]) -> None:  # noqa: F811

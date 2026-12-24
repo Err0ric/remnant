@@ -9,14 +9,15 @@ networks, and countries from the local GeoIP files, at read time.
 
 from __future__ import annotations
 
+from app.ai.drill import TS
 from app.search.buckets import bucket_sql
 
-TS = "coalesce(time, time_observed)"
 HOST = "coalesce(nullif(device_hostname, ''), nullif(dst_endpoint_hostname, ''))"
 VPN_TEMPLATES = ("paloalto_globalprotect", "openvpn_server")
-# Addresses read per window: every one on a busy install (it was 5,000, which undercounted
-# addresses and failures on the owner's data); past this many the counts are of the top.
-MAX_IPS = 100_000
+# Attacks and access: addresses read per window, every one on a busy install (it was 5,000,
+# which undercounted addresses and failures on the owner's data, D143); past this many the
+# counts are of the top. Microsoft 365 sign-ins have their own limit (`dashboard.MAX_IPS`).
+MAX_ATTACK_IPS = 100_000
 COLUMNS = "kind, source_id, t, ip, host, n"
 
 FACTS: dict[str, str] = {
@@ -53,7 +54,7 @@ def facts(kind: str, rollup: bool) -> str:
 _BY_IP = f"""
 SELECT ip, coalesce(sum(n) FILTER (WHERE t >= $start), 0) AS now,
        coalesce(sum(n) FILTER (WHERE t < $start), 0) AS before
-FROM f GROUP BY 1 ORDER BY now + before DESC LIMIT {MAX_IPS}"""  # noqa: S608  # fixed SQL text
+FROM f GROUP BY 1 ORDER BY now + before DESC, ip LIMIT {MAX_ATTACK_IPS}"""  # noqa: S608  # fixed SQL text
 # The outside addresses' failures per host and bucket, and the sources they came from, in
 # one pass over the facts (they were two, each reading the window again).
 _DETAIL = """

@@ -8,11 +8,11 @@ and matches are shown only to callers who may read every source the run read.
 import hashlib
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.api.access import AdminUser, CurrentUser, client_ip, require_role
+from app.api.access import AdminUser, AnalystUser, CurrentUser, client_ip
 from app.auth.users import User
 from app.core.errors import PayloadTooLargeError, RuleRejectedError
 from app.core.times import UtcDateTime
@@ -20,9 +20,6 @@ from app.detect import sigmahq
 from app.detect.logsource import LogSource
 from app.detect.runner import MatchRow, RuleRunner, RunRow
 from app.detect.store import ImportReport, RuleRow, RuleStore
-
-# ADR-0006 row 5: analysts run rules; auditors see runs and matches but do not start them.
-RunnerUser = Annotated[User, Depends(require_role("admin", "analyst"))]
 
 router = APIRouter(tags=["rules"])
 
@@ -255,8 +252,9 @@ async def run_matches(run_id: str, request: Request, user: CurrentUser) -> list[
     return [_match_out(m) for m in rows]
 
 
+# ADR-0006 row 5: analysts run rules; auditors see runs and matches but do not start them.
 @router.post("/rules/{rule_id}/run")
-async def run_rule(rule_id: str, body: RunIn, request: Request, user: RunnerUser) -> RunOut:
+async def run_rule(rule_id: str, body: RunIn, request: Request, user: AnalystUser) -> RunOut:
     row = await run_in_threadpool(
         _runner(request).run, rule_id, user, body.start, body.end, client_ip(request)
     )

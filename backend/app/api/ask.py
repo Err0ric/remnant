@@ -10,6 +10,9 @@ unless an admin has turned on the setting that grants Auditors SQL (D220).
 job (D269): they answer at once with a job id, and `GET /api/ask/jobs/{job_id}` returns
 what is done so far, so no request waits on the model. The steps are the same code, with
 the same guard, view, and audit rows, as the three calls above.
+
+An answer is given only while the asker may read every source they could when they asked:
+checked when it is opened, before each step of a job, and after each wait for a model.
 """
 
 import asyncio
@@ -25,7 +28,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from app.api.access import SqlUser, client_ip
+from app.api.access import SqlUser, client_ip, still_may
 from app.api.addresses import readable
 from app.api.cancel import watch_disconnect
 from app.api.query import MAX_TYPED_SQL, HeldQuery, QueryResponse, _geo, _intel, _run_audited
@@ -50,7 +53,6 @@ from app.llm.ask_summary import summarize
 from app.llm.provider import Locality
 from app.llm.queue import QUEUES
 from app.llm.registry import ProviderRecord, ProviderStore
-from app.meta.db import MetaDB
 from app.search import ask_direct
 from app.search.ask_drill import DrillError, drill_sql
 from app.search.ask_flow import Routed, route_question
@@ -90,7 +92,9 @@ class Turn(BaseModel):
         return self
 
 
-def _history_sql(t: Turn, runs: AskRuns, user_id: str, now: datetime) -> str:
+def _history_sql(
+    t: Turn, runs: AskRuns, user_id: str, now: datetime, allowed: list[str] | None
+) -> str:
     """An earlier turn's SQL for the follow-up: the held answer's own SQL, the client's
     copy when it has expired, or one line in its place when the SQL is a server-built
     library answer too long for the model's turn or expired with no copy (the
@@ -98,7 +102,7 @@ def _history_sql(t: Turn, runs: AskRuns, user_id: str, now: datetime) -> str:
     run = None
     if t.ask_id is not None:
         try:
-            run = runs.get(t.ask_id, user_id, now)
+            run = runs.get(t.ask_id, user_id, now, allowed)
         except NotFoundError:
             run = None
     if run is None:
@@ -282,27 +286,35 @@ async def _chosen(request: Request, provider_id: str | None) -> AskProvider:
     return match[0]
 
 
+async def _allowed(request: Request, user: User) -> list[str] | None:
+    return await run_in_threadpool(permitted_sources, request.app.state.meta, user)
+
+
 SQL_TIMED_OUT = "The model took too long to write a query."
 SUMMARY_TIMED_OUT = "The model took too long to summarize. Results are above."
 
 
 @router.post("/ask")
 async def ask(body: AskRequest, request: Request, user: AskUser) -> AskResponse:
-    return await _ask(body, request, user, live=True)
+    held = await _allowed(request, user)
+    out = await _ask(body, request, user, held, live=True)
+    await still_may(request, held)
+    return out
 
 
-async def _ask(body: AskRequest, request: Request, user: User, live: bool) -> AskResponse:
-    meta: MetaDB = request.app.state.meta
+async def _ask(
+    body: AskRequest, request: Request, user: User, allowed: list[str] | None, live: bool
+) -> AskResponse:
     auth: AuthService = request.app.state.auth
     agent: AskAgent = request.app.state.ask
     chosen = await _chosen(request, body.provider_id)
 
-    allowed = await run_in_threadpool(permitted_sources, meta, user)
     scope = QueryScope(sources=scope_sources(allowed, body.sources), start=body.start, end=body.end)
     runs: AskRuns = request.app.state.ask_runs
     asked_at = clock.now()
     history = [
-        AskTurn(t.question, _history_sql(t, runs, user.user_id, asked_at)) for t in body.history
+        AskTurn(t.question, _history_sql(t, runs, user.user_id, asked_at, allowed))
+        for t in body.history
     ]
     searches: SavedSearchStore = request.app.state.searches
     found = await run_in_threadpool(searches.examples, user, body.question)
@@ -383,7 +395,7 @@ async def _ask(body: AskRequest, request: Request, user: User, live: bool) -> As
     if routed is not None and routed.plan is not None and routed.candidate is not None:
         c = routed.candidate
         kept = runs.keep(
-            user.user_id, routed.plan.sql, start, end, body.sources, call_ids, now,
+            user.user_id, routed.plan.sql, start, end, body.sources, call_ids, now, allowed,
             body.question, origin=c.pack.origin(c.query), params=routed.plan.params,
             provider_id=chosen.provider_id, template=c.query.answer,
             drill=_drill(c.query, routed.plan), tz=body.tz,
@@ -403,7 +415,7 @@ async def _ask(body: AskRequest, request: Request, user: User, live: bool) -> As
     call_ids += outcome.call_ids
     kept = runs.keep(
         user.user_id, outcome.answer.sql, start, end, body.sources,
-        call_ids, now, body.question, provider_id=chosen.provider_id, tz=body.tz,
+        call_ids, now, allowed, body.question, provider_id=chosen.provider_id, tz=body.tz,
         window=routed.span.label if routed and routed.span else None,
     )  # fmt: skip
     detail |= {"call_ids": call_ids, "check": outcome.check, "ask_id": kept.ask_id}
@@ -525,9 +537,8 @@ async def suggest(
     """Library queries that match the question's words, best first, at most 3, with no
     model at all (ADR-0042 C4): what Ask offers when no AI provider is set up. Reads only
     which templates the caller's sources have used."""
-    meta: MetaDB = request.app.state.meta
     library: Library = request.app.state.library
-    allowed = await run_in_threadpool(permitted_sources, meta, user)
+    allowed = await _allowed(request, user)
     seen = await run_in_threadpool(library.templates_seen, request.app.state.engine, allowed)
     return [
         Suggestion(ref=c.ref, name=c.query.name, why=c.query.why, sql=editor_sql(c.query))
@@ -569,7 +580,7 @@ async def run_answer(ask_id: str, request: Request, user: AskUser) -> AskRunResp
 async def _run(ask_id: str, request: Request, user: User) -> AskRunResponse:
     runs: AskRuns = request.app.state.ask_runs
     config: AppConfig = request.app.state.config
-    run = runs.get(ask_id, user.user_id, clock.now())
+    run = runs.get(ask_id, user.user_id, clock.now(), await _allowed(request, user))
     end = run.end or clock.now()
     start = run.start
     if start is None or end - start > timedelta(days=ASK_MAX_DAYS):
@@ -587,7 +598,7 @@ async def _run(ask_id: str, request: Request, user: User) -> AskRunResponse:
         "ask_id": run.ask_id,
         "ask_call_ids": run.call_ids,
     }
-    result = await _run_audited(body, request, user, "query.run", extra, max_rows=ASK_ROWS)
+    result = await _run_audited(body, request, user, "query.run", extra, ASK_ROWS, run.held)
     head = headline(result.columns, result.rows, result.truncated, run.template, run.tz, run.empty)
     rows = sample(result.columns, result.rows, result.truncated)
     runs.ran(run.ask_id, Ran(rows, list(result.sources), head, start, end))
@@ -641,14 +652,17 @@ async def answer(ask_id: str, request: Request, user: AskUser) -> AnswerOut:
     each citing their event ids; never rows from the client. Statements that cite no sent
     row are removed and counted. Any failure of the model leaves the rows and the headline
     without a summary. Audited as ask.answer."""
-    return await _answer(ask_id, request, user, live=True)
+    held = await _allowed(request, user)
+    out = await _answer(ask_id, request, user, live=True)
+    await still_may(request, held)
+    return out
 
 
 async def _answer(ask_id: str, request: Request, user: User, live: bool) -> AnswerOut:
     runs: AskRuns = request.app.state.ask_runs
     config: AppConfig = request.app.state.config
     auth: AuthService = request.app.state.auth
-    run, ran = runs.result(ask_id, user.user_id, clock.now())
+    run, ran = runs.result(ask_id, user.user_id, clock.now(), await _allowed(request, user))
     if not config.ask.summarize:
         raise ProviderConfigError("Summaries are turned off on this server (ask.summarize)")
     if ran.sample is None or not run.provider_id:
@@ -736,7 +750,7 @@ async def drill(ask_id: str, body: DrillRequest, request: Request, user: AskUser
     by code, never by a model. Nothing runs here: Search runs it through the guard on the
     caller's view and audits it like any query."""
     runs: AskRuns = request.app.state.ask_runs
-    run, ran = runs.result(ask_id, user.user_id, clock.now())
+    run, ran = runs.result(ask_id, user.user_id, clock.now(), await _allowed(request, user))
     if run.drill is None:
         raise ParamInvalidError("This answer's rows have no events to show")
     for v in body.values.values():
@@ -810,12 +824,15 @@ def _detached(request: Request) -> Request:
     return Request(scope)
 
 
-def _launch(request: Request, user: User, body: AskRequest | None, ask_id: str | None) -> AskJobOut:
+async def _launch(
+    request: Request, user: User, body: AskRequest | None, ask_id: str | None
+) -> AskJobOut:
     """Start the job in its own thread and event loop, holding the user's one turn."""
     jobs: AskJobs = request.app.state.ask_jobs
+    allowed = await _allowed(request, user)
     _claim(user.user_id)
     try:
-        job = jobs.start(user.user_id, clock.now())
+        job = jobs.start(user.user_id, clock.now(), allowed)
     except Exception:
         _release(user.user_id)
         raise
@@ -851,7 +868,8 @@ async def _work(
     try:
         if body is not None:
             step = jobs.begin(job, "sql")
-            got = await _ask(body, request, user, live=False)
+            user = await still_may(request, job.held, job_of=job.user_id)
+            got = await _ask(body, request, user, job.held, live=False)
             job.ask = got
             jobs.end(job, step, "done")
             if got.ask_id is None or not got.auto_run:
@@ -860,6 +878,7 @@ async def _work(
             ask_id = got.ask_id
         assert ask_id is not None
         step = jobs.begin(job, "run")
+        user = await still_may(request, job.held, job_of=job.user_id)
         result = await _run(ask_id, request, user)
         job.result = result
         jobs.end(job, step, "done")
@@ -867,6 +886,7 @@ async def _work(
             _done(jobs, job, user)
             return
         step = jobs.begin(job, "summary")
+        user = await still_may(request, job.held, job_of=job.user_id)
         summary = await _answer(ask_id, request, user, live=False)
         job.summary = summary
         jobs.end(job, step, "timed_out" if summary.timed_out else "done")
@@ -887,19 +907,22 @@ async def _work(
 async def submit(body: AskRequest, request: Request, user: AskUser) -> AskJobOut:
     """Ask as a background job: returns at once with `job_id`; poll GET /ask/jobs/{id}."""
     await _chosen(request, body.provider_id)  # a provider problem is said now, not later
-    return _launch(request, user, body, None)
+    return await _launch(request, user, body, None)
 
 
 @router.post("/ask/{ask_id}/jobs", status_code=202)
 async def submit_run(ask_id: str, request: Request, user: AskUser) -> AskJobOut:
     """Run an answer's SQL (the Run click) and then summarize it, as a background job."""
     runs: AskRuns = request.app.state.ask_runs
-    runs.get(ask_id, user.user_id, clock.now())  # only the asker's own, while fresh
-    return _launch(request, user, None, ask_id)
+    allowed = await _allowed(request, user)
+    runs.get(ask_id, user.user_id, clock.now(), allowed)  # only the asker's own, while fresh
+    return await _launch(request, user, None, ask_id)
 
 
 @router.get("/ask/jobs/{job_id}")
 async def job_status(job_id: str, request: Request, user: AskUser) -> AskJobOut:
-    """What the job has so far; only for the person who submitted it (others get 404)."""
+    """What the job has so far; only for the person who submitted it, while they may read
+    every source they could at submit (else 404)."""
     jobs: AskJobs = request.app.state.ask_jobs
-    return _job_out(jobs, jobs.get(job_id, user.user_id, clock.now()))
+    allowed = await _allowed(request, user)
+    return _job_out(jobs, jobs.get(job_id, user.user_id, clock.now(), allowed))

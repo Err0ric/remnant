@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { FormError } from "@/features/auth/FormError";
+import { FormError } from "@/components/FormError";
 import { ApiCredentialsFields } from "./ApiCredentialsFields";
 import { ConnectorSettingsButton } from "./ConnectorSettingsEditor";
 import { PROXMOX_VERIFIED } from "./ProxmoxFields";

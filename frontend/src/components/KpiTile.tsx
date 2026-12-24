@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { About } from "@/components/About";
 import { ChangePill } from "@/components/ChangePill";
+import { KpiEmpty } from "@/components/KpiEmpty";
 import { PanelTitle } from "@/components/PanelTitle";
 import { Skeleton } from "@/components/Skeleton";
 import { cn } from "@/lib/cn";
@@ -40,6 +41,8 @@ interface KpiTileProps {
   contextLine?: boolean;
   /** The data could not be read: a muted "Could not load" with Retry, never a number. */
   failed?: () => void;
+  /** In place of the value when the count needs a setting, as a section's card shows it. */
+  empty?: ReactNode;
 }
 
 /** One KPI tile (DESIGN.md 6.3, D255): the label as a `PanelTitle` with its (i), the value in
@@ -61,6 +64,7 @@ export function KpiTile({
   contextLine = true,
   contextLines = 2,
   failed,
+  empty,
 }: KpiTileProps) {
   const cls = cn(
     "text-kpi tabular-nums no-underline min-[1500px]:text-kpi-lg",
@@ -86,6 +90,8 @@ export function KpiTile({
             Retry
           </button>
         </span>
+      ) : empty ? (
+        <KpiEmpty>{empty}</KpiEmpty>
       ) : loading ? (
         <>
           {/* The value's line height at each width and density, and one `text-sm` line:

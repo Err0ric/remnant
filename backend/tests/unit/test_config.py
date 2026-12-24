@@ -37,6 +37,14 @@ def test_yaml_then_env_override(tmp_path: Path) -> None:
     assert config.server.port == 9100
 
 
+def test_the_most_live_views_a_person_may_open_is_a_setting() -> None:
+    assert AppConfig().server.live_per_user == 5
+    config = load_config(Path("missing.yaml"), {"APP__SERVER__LIVE_PER_USER": "3"})
+    assert config.server.live_per_user == 3
+    with pytest.raises(ConfigError):
+        load_config(Path("missing.yaml"), {"APP__SERVER__LIVE_PER_USER": "0"})
+
+
 def test_unknown_keys_rejected(tmp_path: Path) -> None:
     cfg = tmp_path / "app.yaml"
     cfg.write_text("server:\n  insecure: true\n", encoding="utf-8")

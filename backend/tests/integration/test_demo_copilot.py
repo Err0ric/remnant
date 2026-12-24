@@ -49,7 +49,7 @@ def test_install_points_the_servers_app_at_the_fake(tmp_path: Path, monkeypatch:
     import ipaddress
     from types import SimpleNamespace
 
-    import app.alerts.net as net
+    import app.core.egress as net
     import app.main as main
 
     made = SimpleNamespace(state=SimpleNamespace(ingest=SimpleNamespace(api_transport=None)))

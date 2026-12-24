@@ -219,7 +219,7 @@ def test_a_truncated_copy_is_shown_waiting_then_read_once_it_stops_changing(
 ) -> None:
     from datetime import timedelta
 
-    from app.ingest.watcher import SHORT_EVTX_GRACE
+    from app.ingest.evtx_files import SHORT_EVTX_GRACE
 
     ingest = lab["app"].state.ingest
     target = lab["logs"] / "Security.evtx"
@@ -262,7 +262,7 @@ def test_a_gap_that_never_fills_is_passed_after_the_grace_and_counted(
 ) -> None:
     import struct
 
-    from app.ingest.watcher import SHORT_EVTX_GRACE
+    from app.ingest.evtx_files import SHORT_EVTX_GRACE
 
     ingest = lab["app"].state.ingest
     target = lab["logs"] / "Security.evtx"

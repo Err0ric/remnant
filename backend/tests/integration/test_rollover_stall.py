@@ -11,8 +11,8 @@ from typing import Any
 import httpx
 from structlog.testing import capture_logs
 
+from app.background import _rollups
 from app.core.threads import WORKER_POOL, run_low
-from app.main import _rollups
 from tests.integration.test_schedules import BASE, make_lab
 
 HOLD_S = 10.0

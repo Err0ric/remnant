@@ -110,10 +110,27 @@ def test_data_level_is_admin_only_audited_and_clears_sensitive_alerts(lab: dict[
     with app.state.meta.connect() as con:
         n = con.execute("SELECT count(*) FROM audit_log WHERE action = 'ai.sensitive'").fetchone()
     assert n[0] == 0
+    # The hourly review of the week reads the same level: no sensitive-data item either.
+    app.state.ai_watch._clock = lambda: NOW + timedelta(hours=1)
+    app.state.ai_watch._reviewed_at = None
+    app.state.ai_watch.tick()
+    assert not app.state.ai_watch.jobs.failing("ai_watch.")  # the review ran to its end
+    with app.state.meta.connect() as con:
+        n = con.execute("SELECT count(*) FROM alert_items WHERE subject LIKE 'sensitive:%'")
+        assert n.fetchone()[0] == 0
     a.put("/api/ai/services/anthropic_api/data-level", json={"data_level": None}, headers=h)
     assert {s["id"]: s for s in a.get("/api/ai/catalog").json()}["anthropic_api"][
         "data_level"
     ] is None
+    with app.state.meta.connect() as con:
+        rows = con.execute(
+            "SELECT outcome, detail FROM audit_log WHERE action = 'ai.service_change'"
+            " ORDER BY audit_id"
+        ).fetchall()
+    assert [(o, json.loads(d)) for o, d in rows] == [
+        ("success", {"service_id": "anthropic_api", "data_level": {"from": f, "to": t}})
+        for f, t in ((None, "confidential"), ("confidential", None))
+    ]
 
 
 def test_one_person_on_two_machines_is_one_agent_listing_both(

@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { ApiError } from "@/lib/api";
 import { goToSso } from "@/lib/sso";
-import { FormError } from "./FormError";
+import { FormError } from "@/components/FormError";
 
 interface SsoButtonProps {
   label: string;

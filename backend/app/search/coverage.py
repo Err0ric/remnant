@@ -14,10 +14,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from app.alerts.quiet import default_quiet_s
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.ingest.quiet import default_quiet_s
 from app.ingest.sources import SourceConfig
-from app.ingest.watcher import SourceStatus
+from app.ingest.status import SourceStatus
 from app.templates.validator import Template
 
 # The categories whose absence is worth saying (B2), in the order they are shown.

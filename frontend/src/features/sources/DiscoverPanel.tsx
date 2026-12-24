@@ -1,7 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { Field } from "@/features/auth/Field";
-import { FormError } from "@/features/auth/FormError";
+import { Field } from "@/components/Field";
+import { FormError } from "@/components/FormError";
 import { seedDraft } from "@/features/templates/draftSeed";
 import { ApiError, api, type DiscoveryCandidate, type SourceInput } from "@/lib/api";
 import { navigate } from "@/lib/route";

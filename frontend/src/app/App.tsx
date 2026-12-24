@@ -52,6 +52,16 @@ const BrowserExtensionPage = lazy(
 const M365Page = lazy(
   withChunkReload(() => import("@/features/m365/M365Page").then((m) => ({ default: m.M365Page }))),
 );
+const ReportPage = lazy(
+  withChunkReload(() =>
+    import("@/features/reports/ReportPage").then((m) => ({ default: m.ReportPage })),
+  ),
+);
+const ReportsPage = lazy(
+  withChunkReload(() =>
+    import("@/features/reports/ReportsPage").then((m) => ({ default: m.ReportsPage })),
+  ),
+);
 const SourcesPage = lazy(
   withChunkReload(() =>
     import("@/features/sources/SourcesPage").then((m) => ({ default: m.SourcesPage })),
@@ -96,6 +106,9 @@ const DashboardPage = lazy(
   withChunkReload(() =>
     import("@/features/dashboard/DashboardPage").then((m) => ({ default: m.DashboardPage })),
   ),
+);
+const LivePage = lazy(
+  withChunkReload(() => import("@/features/live/LivePage").then((m) => ({ default: m.LivePage }))),
 );
 const AlertsPage = lazy(
   withChunkReload(() =>
@@ -312,6 +325,8 @@ export function App({ initialTheme, queryClient }: AppProps) {
                           />
                         ) : page === "handling" ? (
                           <HandlingPage />
+                        ) : page === "live" ? (
+                          <LivePage />
                         ) : page === "dashboard" ? (
                           <DashboardPage me={user} />
                         ) : page === "schedules" ? (
@@ -380,6 +395,10 @@ export function App({ initialTheme, queryClient }: AppProps) {
                           <InvestigatePage />
                         ) : page === "notfound" ? (
                           <NotFoundPage />
+                        ) : page === "report" ? (
+                          <ReportPage id={tab} />
+                        ) : page === "reports" ? (
+                          <ReportsPage />
                         ) : page === "home" ? (
                           <HomeRedirect />
                         ) : page === "ask" ? (

@@ -2,6 +2,8 @@
 
 Status: **Accepted** 2026-10-22 (project owner), with Overview option (b). From install finding F47. Recorded as SPEC D96.
 
+Amended by ADR-0058 (accepted 2026-12-05, D295): row 14 (gaps), for a month's runs; Health's 24 hours are unchanged.
+
 ## Context
 
 A real install with Microsoft 365, endpoint agents, and AI usage will have 20 or more schedules. Today (SPEC 5.5, D82, D89):

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from app.api.access import AdminUser, CurrentUser, client_ip
+from app.api.access import AdminUser, CurrentUser, client_ip, still_may
 from app.api.cancel import watch_disconnect
 from app.auth.service import AuthService
 from app.core import clock
@@ -278,6 +278,8 @@ async def ai_draft(template_id: str, body: AiDraftIn, request: Request, user: Ad
             detail["llm_call_id"] = getattr(exc, "call_id", None)  # joins to llm_calls
             raise
         detail["llm_call_id"] = draft.llm_call_id
+    # It can quote the sample's lines. `None`, every source, is what only an Admin may read.
+    await still_may(request, None)
     return draft
 
 

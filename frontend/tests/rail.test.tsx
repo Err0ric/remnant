@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AREAS, RAIL_GROUPS } from "@/lib/nav";
@@ -28,9 +28,9 @@ const titles = (nav: HTMLElement) => entries(nav).map((a) => a.querySelector("sp
 afterEach(() => window.history.replaceState(null, "", "/"));
 
 describe("Rail (ADR-0052 section 3.2, redesign build row 4)", () => {
-  it("has at most 10 entries in the model, and every one is a page", () => {
+  it("has at most 11 entries in the model, and every one is a page", () => {
     const ids = RAIL_GROUPS.flatMap((g) => g.areas);
-    expect(ids.length + 1).toBeLessThanOrEqual(10); // plus Settings
+    expect(ids.length + 1).toBeLessThanOrEqual(11); // plus Settings
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of ids) expect(AREAS.some((a) => a.id === id)).toBe(true);
     // Microsoft 365 is under Investigate, below People & devices (owner, 2026-11-18).
@@ -47,12 +47,14 @@ describe("Rail (ADR-0052 section 3.2, redesign build row 4)", () => {
     expect(titles(nav)).toEqual([
       "Dashboard",
       "Alerts",
+      "Live",
       "Logs",
       "Ask AI",
       "People & devices",
       "Microsoft 365",
       "AI usage",
       "Health",
+      "Reports",
       "Settings",
     ]);
     // Each page has its own icon: the icon-only rail tells them apart by it alone.
@@ -62,6 +64,26 @@ describe("Rail (ADR-0052 section 3.2, redesign build row 4)", () => {
     expect(here.map((a) => a.dataset.railEntry)).toEqual(["alerts"]);
     // Alerts lists its tabs (D268): the entry is the current section, Queue the page.
     expect(here[0]).toHaveAttribute("aria-current", "true");
+  });
+
+  it("holds 11 entries, Reports pinned between Health and Settings (ADR-0058 row 17, D246)", async () => {
+    expect(RAIL_GROUPS.find((g) => g.pinned)?.areas).toEqual(["health", "reports"]);
+    for (const role of ["admin", "analyst", "auditor"] as const) {
+      const nav = await rail("/dashboard", { mode: "login", signedIn: true, role });
+      const ids = entries(nav).map((a) => a.dataset.railEntry);
+      // Every role may read a report (ADR-0058 row 12), so every role sees Reports.
+      expect(ids.slice(-3), role).toEqual(["health", "reports", "settings"]);
+      if (role === "admin") expect(ids).toHaveLength(11);
+      const reports = within(nav).getByRole("link", { name: "Reports" });
+      expect(reports).toHaveAttribute("href", "/reports");
+      cleanup();
+    }
+  });
+
+  it("marks Reports on a stored report's page", async () => {
+    const nav = await rail("/reports/r-oct", { mode: "login", signedIn: true, role: "analyst" });
+    const here = entries(nav).filter((a) => a.hasAttribute("aria-current"));
+    expect(here.map((a) => a.dataset.railEntry)).toEqual(["reports"]);
   });
 
   it("shows an Auditor only what they can open: no Ask AI, and Logs opens Saved searches", async () => {

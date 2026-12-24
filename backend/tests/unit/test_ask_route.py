@@ -5,9 +5,9 @@ from datetime import UTC, datetime
 
 import pytest
 
+from app.ai.identity import IdentityMap
 from app.engine.guard import guard
 from app.search.ask_route import Entity, find_entities, parse_time, plan, rank, words
-from app.search.identity import IdentityMap
 from app.search.library import LIBRARY_DIR, Library, load_dir
 from app.search.params import compile_sql
 

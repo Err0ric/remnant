@@ -111,3 +111,31 @@ def test_source_kind_rebuild_keeps_rows_checkpoints_and_the_grant_trigger(
         # The grant trigger survived the rebuild, and checkpoints still cascade.
         assert con.execute("SELECT count(*) FROM group_sources").fetchone()[0] == 0
         assert con.execute("SELECT count(*) FROM checkpoints").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("at", "migration", "error"),
+    [
+        # sources.kind already widened (28 applied), and not yet at the kinds 31 expects
+        (28, 28, "sources.kind constraint not found where expected"),
+        (27, 31, "sources.kind constraint not found where expected"),
+        # the close reasons already changed (61 applied), and not yet those 62 expects
+        (61, 61, "alert_items.close_reason constraint not found"),
+        (60, 62, "alert_items.close_reason constraint not found"),
+        (62, 62, "alert_items.close_reason constraint not found"),
+    ],
+)
+def test_a_table_rebuild_refuses_a_check_it_does_not_expect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at: int, migration: int, error: str
+) -> None:
+    path = tmp_path / "meta.sqlite"
+    monkeypatch.setattr(metadb, "MIGRATIONS", MIGRATIONS[:at])
+    MetaDB(path)
+    rebuild = MIGRATIONS[migration - 1]
+    assert callable(rebuild)
+    schema = "SELECT type, name, sql FROM sqlite_master ORDER BY 1, 2"
+    with sqlite3.connect(path) as con:
+        before = con.execute(schema).fetchall()
+        with pytest.raises(sqlite3.DatabaseError, match=f"^{error}$"):
+            rebuild(con)
+        assert con.execute(schema).fetchall() == before  # nothing was rebuilt

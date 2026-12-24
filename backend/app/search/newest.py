@@ -36,7 +36,8 @@ import structlog
 from app.core import clock
 from app.core.errors import AppError, QueryFailedError, QueryTimeoutError
 from app.core.times import utc
-from app.engine.duckdb import NO_TIME, QueryEngine, QueryResult, QueryScope
+from app.engine.duckdb import QueryEngine, QueryResult, QueryScope
+from app.engine.reads import NO_TIME
 from app.search.simple import RESULT_COLUMNS, compile_search
 
 log = structlog.get_logger()

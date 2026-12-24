@@ -4,8 +4,10 @@ import {
   Bell,
   Building2,
   Cpu,
+  FileText,
   LayoutGrid,
   MessageCircleQuestion,
+  Radio,
   Search,
   Settings,
   Users,
@@ -62,12 +64,14 @@ function go(page: PageId | undefined, tab?: string) {
 const ICONS: Record<string, LucideIcon> = {
   dashboard: LayoutGrid,
   alerts: Bell,
+  live: Radio,
   logs: Search,
   ask: MessageCircleQuestion,
   people: Users,
   m365: Building2,
   ai: Cpu,
   health: Activity,
+  reports: FileText,
 };
 
 /** Where you are (DESIGN.md 5): a 2px bar in the accent text color on the row's left edge
@@ -281,7 +285,7 @@ interface Row {
 }
 
 /** The rail (ADR-0052 section 3.2, D268, DESIGN.md 5): pages in three labeled groups, with
- * Health and Settings pinned at the bottom under a hairline at a lower weight, and between
+ * Health, Reports, and Settings pinned at the bottom under a hairline at a lower weight, and between
  * them the viewer's Pinned and Recent in regions of their own (D258, D259). Counts that ask
  * for action (open alerts, AI items to review) on the solid High pair; Health a status dot
  * only. The current page lists its own tabs under it; nothing else expands. Each entry has a
@@ -383,9 +387,10 @@ export function SideNav({
     // groups and its bottom cluster as a region of its own (D258), never one of its links.
     <div
       id="primary-nav"
+      data-chrome=""
       className={cn(
         // From md up the rail stays in view under the top bar; it fits without scrolling.
-        "w-full shrink-0 grid-cols-1 grid-rows-[auto_auto_1fr_auto] border-b border-border bg-nav px-2 py-3 md:sticky md:top-12 md:h-[calc(100dvh-3rem)] md:w-14 md:self-start md:overflow-y-auto md:border-b-0 md:border-r min-[1100px]:w-52",
+        "w-full shrink-0 grid-cols-1 print:hidden grid-rows-[auto_auto_1fr_auto] border-b border-border bg-nav px-2 py-3 md:sticky md:top-12 md:h-[calc(100dvh-3rem)] md:w-14 md:self-start md:overflow-y-auto md:border-b-0 md:border-r min-[1100px]:w-52",
         open ? "grid" : "hidden md:grid",
       )}
     >
@@ -406,7 +411,7 @@ export function SideNav({
         </div>
         {pinned.length || firstSetting ? (
           <ul
-            aria-label="Health and settings"
+            aria-label="Health, reports, and settings"
             className="row-start-4 flex flex-col gap-px border-t border-border pt-2"
           >
             {pinned.map(link)}

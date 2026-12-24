@@ -24,6 +24,8 @@ export interface HeaderAction {
   title?: string;
   /** For a toggle such as "Edit layout". */
   pressed?: boolean;
+  /** The id of the text that says why the button is off, read as its description. */
+  describedBy?: string;
 }
 
 interface PageHeaderProps {
@@ -284,6 +286,7 @@ export function PageHeader({
               onClick={primary.onClick}
               disabled={primary.disabled}
               title={primary.title}
+              aria-describedby={primary.describedBy}
               className="h-8 whitespace-nowrap rounded bg-accent px-3 font-medium text-on-accent hover:opacity-90 disabled:cursor-default disabled:opacity-40"
             >
               {primary.label}

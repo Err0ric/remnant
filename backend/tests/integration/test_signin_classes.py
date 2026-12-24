@@ -15,7 +15,8 @@ from app.core.errors import ConfigError
 from app.engine import signin_classes
 from app.engine.duckdb import QueryScope
 from app.enrich.networks import Places
-from app.search.dashboard import _identity, _Run
+from app.search.dashboard_run import _Run
+from app.search.dashboard_sections import _identity
 from app.search.m365 import overview, to_dict
 from tests.integration.test_m365_area import NOW, SOURCES
 from tests.integration.test_m365_consents import _row, _write
@@ -269,7 +270,7 @@ def test_the_entity_pages_sign_in_rule_reads_the_code_as_the_plain_conditions(
     the summary's counts, the person record) reads the error code only on Microsoft 365
     sign-ins; on every row it agrees with `REAL_FAILURE_SQL` and `class_sql`, with the code
     from the record (no column) and with other sources' sign-ins too."""
-    from app.search import entities as en
+    from app.search import entity_graph as en
 
     engine = make_lab(tmp_path)["app"].state.engine  # Windows and Linux sign-ins as well
     rows = _signins(datetime(2026, 10, 28, 10, tzinfo=UTC))

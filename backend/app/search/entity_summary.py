@@ -12,25 +12,24 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from app.ai import drill
+from app.ai.addresses import address_sql
+from app.ai.identity import IdentityMap, by_person, people, person_match, shown
 from app.core.timing import in_context
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.signin_classes import ACCESS_OUTCOME
-from app.search.addresses import address_sql
-from app.search.entities import (
-    CLASS_NAMES,
+from app.engine.sqltext import inline
+from app.search.entities import WHERE, search_sql
+from app.search.entity_graph import (
     FAILED_SIGNIN,
-    NOT_BY_OUTCOME,
+    NEWEST,
     RECORD_LIKE,
     SIGNIN,
-    WHERE,
+    class_name,
     failed_class,
-    quote,
-    search_sql,
+    not_by_outcome,
     signin_outcome,
-    user_filter_sql,
-    user_where,
 )
-from app.search.identity import IdentityMap, by_person, people, shown
 
 TIMEOUT_S = 20
 Kind = Literal["user", "ip", "host"]
@@ -59,7 +58,7 @@ SELECT count(*),
        list(DISTINCT source_id),
        count(DISTINCT {{addr}}) FILTER (WHERE {{service}}),
        {SLICE_COUNTS},
-       count(*) FILTER (WHERE {signin_outcome("succeeded")} AND {NOT_BY_OUTCOME})
+       count(*) FILTER (WHERE {signin_outcome("succeeded")} AND {{not_by_outcome}})
 FROM {{rows}}
 WHERE {{where}}"""  # noqa: S608  # fixed SQL text
 
@@ -90,21 +89,21 @@ ACTIVITIES_SQL = """
 SELECT {outcome} AS outcome, coalesce(class_uid, 0) AS class_uid,
        {who} AS who, {target} AS target,
        count(*) AS n, min(coalesce(time, time_observed)) AS first,
-       max(coalesce(time, time_observed)) AS last, {example} AS example
+       max(coalesce(time, time_observed)) AS last, {example} AS example,
+       count({named}) > 0 AS named
 FROM {rows}
 WHERE {where}
 GROUP BY 1, 2, 3, 4
 ORDER BY CASE outcome WHEN 'succeeded' THEN 0 WHEN 'failed' THEN 1 ELSE 2 END, n DESC,
-         last DESC, who, target
+         last DESC, who, target, outcome, class_uid
 LIMIT 20"""
 
 # The example line: one that names the entity when there is one (a real value, not the
 # Windows text "An account failed to log on."), else the newest. Deterministic.
 EXAMPLE_NAMED = (
-    "arg_max(message, (CASE WHEN contains(coalesce(message, ''), $v) THEN 1 ELSE 0 END)"
-    " * 1e13 + epoch_ms(coalesce(time, time_observed)))"
+    "arg_max(message, ((CASE WHEN contains(coalesce(message, ''), $v) THEN 1 ELSE 0 END)"
+    " * 1e13 + epoch_ms(coalesce(time, time_observed)), message))"
 )
-EXAMPLE_NEWEST = "arg_max(message, coalesce(time, time_observed))"
 
 # An example line that is a whole delimited record (a vendor CSV payload standing in for a
 # message, as Palo Alto USERID lines stored before #425 have) reads instead as a summary of
@@ -204,19 +203,25 @@ class Summary:
     read: list[str] = field(default_factory=list)
     service_addresses: int = 0  # Microsoft 365's own, on server-side records
     # Of `succeeded`, those the lane shows on a card named by their own line ("User-ID
-    # login", SPEC), not on Sign-in succeeded: the rest of Succeeded (BY_OUTCOME).
+    # login", SPEC) or their template, not on Sign-in succeeded (`not_by_outcome`).
     succeeded_by_line: int = 0
+    # The lane names cards by their lines: False on an address's or a host's page without
+    # View people in AI usage (`activity_card`), where those are only template cards.
+    lines_named: bool = True
     # This entity's sign-ins by outcome, each opening its rows in Search (D158).
     sign_in_slices: list[SignInSlice] = field(default_factory=list)
+    # Without View people in AI usage on an address's or a host's page: names were left out
+    # (a user on no activity, no user among the targets); the counts are as for every viewer.
+    names_hidden: bool = False
 
 
-def drill_sql(where: str) -> str:
-    """A sign-in list for Search: who, the app, the outcome and its code, interactive or not,
-    the reason, and the address, newest first."""
+def drill_sql(where: str, named: bool = True) -> str:
+    """A sign-in list for Search: who (not `named`: no one, `drill.columns`), the app, the
+    outcome and its code, interactive or not, the reason, and the address, newest first."""
     from app.search.m365 import SIGNIN_COLUMNS
 
     return (
-        f"SELECT {SIGNIN_COLUMNS}, source_id\nFROM events\nWHERE {where}\n"
+        f"SELECT {drill.columns(SIGNIN_COLUMNS, named)}, source_id\nFROM events\nWHERE {where}\n"
         "ORDER BY coalesce(time, time_observed) DESC"
     )
 
@@ -232,28 +237,35 @@ def entity_summary(
     value: str,
     ident: IdentityMap | None = None,
     template_names: dict[str, str] | None = None,
+    named: bool = True,
 ) -> Summary:
-    """`template_names` (id to name) names a summary that stands in for a record line."""
+    """`template_names` (id to name) names a summary that stands in for a record line.
+    Not `named` (an address's or a host's page without View people in AI usage): no
+    activity is by a user, so rows of one outcome, kind, and target are one, and their Logs
+    links name no one; no user is a target."""
     ident = ident or IdentityMap()
     params: dict[str, object]
     if kind == "user":
         keys = ident.keys_for(value)
-        where = user_where(keys)
-        params = {"keys": keys, **ident.params()}
-        literal = user_filter_sql(ident, keys)
+        where, params = person_match(ident, keys)
+        literal = inline(where, params)
         rows = "events"
     else:
         rows, where = either_rows(kind), "true"
         params = {"v": value}
-        literal = WHERE[kind].replace("$v", quote(value))
-    totals_sql = TOTALS_SQL.format(rows=rows, where=where, addr=ADDR, service=SERVICE)
+        literal = WHERE[kind].replace("$v", drill.lit(value))
+    # Of Succeeded, those not on Sign-in succeeded: by the lane's rule for this viewer.
+    totals_sql = TOTALS_SQL.format(
+        rows=rows, where=where, addr=ADDR, service=SERVICE, not_by_outcome=not_by_outcome(named)
+    )
     acts_sql = ACTIVITIES_SQL.format(
         rows=rows,
         where=where,
         outcome=OUTCOME,
-        who=WHO,
+        who=WHO if named else "CAST(NULL AS VARCHAR)",
+        named=WHO,
         target=TARGET,
-        example=EXAMPLE_NEWEST if kind == "user" else EXAMPLE_NAMED,
+        example=NEWEST if kind == "user" else EXAMPLE_NAMED,
     )
     # The three run together (owner re-time, 2026-11-01: they ran one after another).
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -262,19 +274,18 @@ def entity_summary(
                 in_context(engine.run),
                 sql,
                 scope,
-                params,
+                bound,
                 timeout_s=TIMEOUT_S,
                 name=name,
                 page=True,
             )
-            for name, sql in (
-                ("summary.totals", totals_sql),
-                ("summary.activities", acts_sql),
+            for name, sql, bound in (
+                ("summary.totals", totals_sql, params),
+                ("summary.activities", acts_sql, params),
                 (
                     "summary.targets",
-                    TARGETS_SQL.format(
-                        rows=rows, where=where, target=TARGET, own=quote(value.lower())
-                    ),
+                    TARGETS_SQL.format(rows=rows, where=where, target=TARGET, own="$own"),
+                    {**params, "own": value.lower()},
                 ),
             )
         ]
@@ -283,24 +294,29 @@ def entity_summary(
         list(totals.rows[0]) if totals.rows else [0] * 8 + [[], 0] + [0] * (len(SLICES) + 1)
     )
     activities = []
-    for outcome, class_uid, who, target, n, first, last, example in acts.rows:
+    hidden = False
+    for outcome, class_uid, who, target, n, first, last, example, by in acts.rows:
+        hidden |= not named and bool(by)
         # Exactly the row's events: its class and the same outcome rule that grouped it.
         cond = [literal, f"coalesce(class_uid, 0) = {int(class_uid or 0)}"]
-        cond.append(f"{OUTCOME} = {quote(str(outcome))}")
+        cond.append(f"{OUTCOME} = {drill.lit(str(outcome))}")
         # No user or no target is a group of its own: the link opens only those rows.
-        cond.append(f"trim(actor_user_name) = {quote(str(who))}" if who else f"{WHO} IS NULL")
-        cond.append(f"{TARGET} = {quote(str(target))}" if target else f"{TARGET} IS NULL")
+        if named:
+            cond.append(
+                f"trim(actor_user_name) = {drill.lit(str(who))}" if who else f"{WHO} IS NULL"
+            )
+        cond.append(f"{TARGET} = {drill.lit(str(target))}" if target else f"{TARGET} IS NULL")
         activities.append(
             Activity(
                 outcome=str(outcome).replace(" ", "_"),  # the API's spelling: not_counted
-                kind=CLASS_NAMES.get(int(class_uid or 0), f"Class {class_uid}"),
+                kind=class_name(class_uid),
                 user=str(who) if who else None,
                 target=str(target) if target else None,
                 events=int(n),
                 first=_iso(first),
                 last=_iso(last),
                 example=str(example or ""),
-                search_sql=search_sql(" AND ".join(cond)),
+                search_sql=search_sql(" AND ".join(cond), named),
             )
         )
     records = sorted({a.example for a in activities if a.example and is_record(a.example)})
@@ -314,7 +330,9 @@ def entity_summary(
             page=True,
         )
         plain = {
-            str(msg): record_summary((template_names or {}).get(str(tpl or ""), ""), w, a, ls)
+            str(msg): record_summary(
+                (template_names or {}).get(str(tpl or ""), ""), w if named else None, a, ls
+            )
             for msg, tpl, w, a, ls in found.rows
         }
         for act in activities:
@@ -330,7 +348,9 @@ def entity_summary(
         (Target("user", shown(ns), sum(signins[x] for x in ns)) for ns in persons.values()),
         key=lambda x: (-x.events, x.value),
     )
-    targets = [Target("host", str(v), int(n)) for v, n, _ in tgts.rows] + users[:LISTED]
+    hidden |= not named and bool(users)
+    targets = [Target("host", str(v), int(n)) for v, n, _ in tgts.rows]
+    targets += users[:LISTED] if named else []
     return Summary(
         kind=kind,
         value=value,
@@ -348,15 +368,17 @@ def entity_summary(
         succeeded_by_line=int(t[10 + len(SLICES)] or 0),
         activities=activities,
         targets=targets,
-        search_sql=search_sql(literal),
+        search_sql=search_sql(literal, named),
         sign_in_slices=[
             SignInSlice(
                 key,
                 label,
                 int(t[10 + i] or 0),
-                drill_sql(f"{literal} AND {cond}"),
+                drill_sql(f"{literal} AND {cond}", named),
             )
             for i, (key, label, cond) in enumerate(SLICES)
         ],
         read=sorted(set(totals.sources) | set(acts.sources) | set(tgts.sources)),
+        names_hidden=hidden,
+        lines_named=named,
     )

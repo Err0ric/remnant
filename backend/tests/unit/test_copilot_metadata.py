@@ -3,6 +3,10 @@ allowlist of CopilotEventData fields and drops everything else, so no prompt, an
 other text reaches the lake. This test fails if any text field gets through."""
 
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
 from app.ingest.connectors.copilot import metadata_only
@@ -118,3 +122,32 @@ def test_other_records_are_unchanged() -> None:
     # A Copilot record with no event data keeps its top level as it came.
     bare = {"Operation": "CopilotInteraction", "UserId": "bob@example.com"}
     assert metadata_only(bare) == bare
+
+
+def test_keys_keep_the_order_they_came_in_on_every_start() -> None:
+    """CLAUDE.md rule 5: the stored line is this record serialized, so its key order must
+    not depend on the process (it once followed a frozenset's order, which the hash seed
+    of each server start changes)."""
+    code = (
+        "import json; from tests.unit.test_copilot_metadata import _record;"
+        "from app.ingest.connectors.copilot import metadata_only;"
+        "print(json.dumps(metadata_only(_record())))"
+    )
+    lines = {
+        subprocess.run(
+            [sys.executable, "-c", code],
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+            cwd=Path(__file__).parents[2],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for seed in range(6)
+    }
+    assert len(lines) == 1
+    out = json.loads(lines.pop())
+    assert list(out) == [k for k in _record() if k not in ("Prompt", "ObjectId")]
+    assert list(out["CopilotEventData"]) == [
+        "AppHost", "ThreadId", "Contexts", "Messages", "AccessedResources", "AISystemPlugin",
+        "ModelTransparencyDetails",
+    ]  # fmt: skip

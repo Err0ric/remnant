@@ -15,10 +15,10 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from app.search.drill import lits
-from app.search.identity import IdentityMap
+from app.ai.drill import lits
+from app.ai.identity import IdentityMap
+from app.core.clock import zone
 from app.search.library import Library, LibraryQuery, Pack
 
 Kind = Literal["user", "ip", "host", "service"]
@@ -101,13 +101,6 @@ class Span:
     start: datetime
     end: datetime
     label: str  # the phrase as understood: "today", "the last 6 hours"
-
-
-def zone(tz: str | None) -> ZoneInfo:
-    try:
-        return ZoneInfo(tz or "UTC")
-    except (ZoneInfoNotFoundError, ValueError):
-        return ZoneInfo("UTC")
 
 
 def parse_time(text: str, now: datetime, tz: str | None = None) -> Span | None:

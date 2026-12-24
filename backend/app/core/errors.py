@@ -120,6 +120,30 @@ class ParamInvalidError(AppError):
     """A saved-search parameter is unknown, missing, or the wrong type."""
 
 
+class ReportZoneError(AppError):
+    """The install's time zone is not on the hour (+05:30, say), so a month's edge half
+    hours would fall in two months: no Monthly report there (ADR-0058 question 18)."""
+
+
+class ReportNotOpenError(AppError):
+    """A month's report opens 40 hours after the month ends, so late data is in (ADR-0058
+    decision row 19)."""
+
+
+class ReportNotWholeError(AppError):
+    """A source the report reads no longer keeps the whole month (ADR-0058 decision row 3)."""
+
+
+class ReportNoSourceError(AppError):
+    """No source of the author's view was set up before the month ended, so a report of it
+    would read nothing and, with no source in scope, pass every reader's read rule."""
+
+
+class ReportBusyError(AppError):
+    """A report is being generated (one at a time per install, ADR-0058 decision row 20), or
+    the AI rollup is recalculating (D294)."""
+
+
 class TemplateInvalidError(AppError):
     """A template or draft does not validate, fails its tests, or cannot be approved."""
 

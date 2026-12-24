@@ -5,31 +5,49 @@ alice@example.com (and the bare `alice`) on ws-0042: Claude telemetry, an MCP in
 hooks plugin records, and an AI watch alert. No route may give her a seeded name. The
 administrator, who always has the permission, sees them on every route, so the guard is
 never vacuous.
+
+The guard's routes are the app's own (owner, 2026-12-05): a route that masks people from AI
+usage carries `masks_ai_people` in the route table, and the walk at the end of this file
+reads that table. A marked route with no case here fails it, and so does any other route a
+caller without the permission can reach that names a seeded person (under any value of a
+query parameter that is a choice), cannot be asked, has an optional query parameter named
+nowhere, or answers a write, unless `EXEMPT` or `UNASKED` names it with the reason.
 """
 
+import importlib
 import json
+import re
 import sqlite3
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any
+from enum import Enum
+from pathlib import Path
+from typing import Annotated, Any, Literal, get_args, get_origin
 
 import pytest
+from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
 
 from app.ai import people_view
 from app.ai.agents import AgentMachine, AgentStatus, masked
+from app.ai.identity import IdentityMap
+from app.api.access import CurrentUser, MasksAiPeople, masks_ai_people, sql_user
 from app.ingest.writer import LakeWriter
-from app.search.entities import _Builder, _places
-from app.search.identity import IdentityMap
+from app.search import live_tab
+from app.search.ai_graph import _places
+from app.search.entity_graph import _Builder
+from tests.integration.test_addresses import add_source, logon_line
 from tests.integration.test_ai_usage import lab  # noqa: F401  # the fixture
 from tests.integration.test_m365_consents import _row
-from tests.integration.test_schedules import NOW
+from tests.integration.test_schedules import NOW, run_now, schedule
 
 NAME = "alice"  # in every seeded form: alice@example.com, the os_user alice, card ids
 PERSON = "alice@example.com"
 HOOK = "a failed tool call from the Windows plugin names the Claude account"
 
 # Routes that answer with person-level AI data, by the surface name their audit row uses.
+# The walk at the end of this file fails for a marked route that is in none of these lists.
 ROUTES = {
     "ai.activity": "/api/ai/activity",
     "ai.sessions": "/api/ai/sessions",
@@ -220,6 +238,48 @@ def test_a_named_activity_answer_is_never_served_masked_from_the_cache(
         body = ai_lab["ana"].get("/api/ai/activity", params=q).json()
         assert body["rows"] and all(r["masked"] for r in body["rows"])
         assert NAME not in json.dumps(body)
+
+
+def test_possible_people_are_counted_not_named_without_the_permission(
+    ai_lab: dict[str, Any], tmp_path: Path
+) -> None:
+    """ADR-0048 C1: alice logs on from 10.20.1.5 at 10:50 and bob at 11:00:30, inside the
+    row of its ChatGPT lookups (11:00 to 11:01), and ana reads those logons. The admin's row
+    lists both; ana's keeps the count and how it was found, and no name (G2). An answer
+    whose only names are possible people is a named answer (G3)."""
+    lines = [logon_line("alice", "10.20.1.5", "10:50:00"),
+             logon_line("bob", "10.20.1.5", "11:00:30")]  # fmt: skip
+    add_source(ai_lab, tmp_path, "logons", "windows_nxlog_json", lines)
+    admin, h = ai_lab["admin"], ai_lab["h"]
+    body = {"source_ids": ["dns", "claude", "logons"]}
+    assert (
+        admin.put(f"/api/groups/{ai_lab['gid']}/sources", json=body, headers=h).status_code == 200
+    )
+
+    def possible(who: str, **q: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        ai_lab["app"].state.page_cache.clear()
+        res = ai_lab[who].get(ROUTES["ai.activity"], params=q)
+        assert res.status_code == 200, res.text
+        (row,) = [r for r in res.json()["rows"] if r["level"] == "possible"]
+        return res.json(), row
+
+    named, row = possible("admin")
+    assert (row["possible"], row["possible_count"]) == (["alice", "bob"], 2)
+    masked, row = possible("ana")
+    assert (row["possible"], row["possible_count"], row["reason"]) == ([], 2, "handover")
+    assert masked["possible_rows"] == named["possible_rows"] == 1
+    assert NAME not in json.dumps(masked)
+    # The lookups' minutes only: no row has a person, so the possible names alone name.
+    only = {"start": "2026-10-10T10:55:00+00:00", "end": "2026-10-10T11:10:00+00:00"}
+    for who in ("admin", "ana"):
+        assert all(r["person"] is None for r in possible(who, **only)[0]["rows"])
+    with sqlite3.connect(ai_lab["db"]) as con:
+        views = con.execute(
+            "SELECT action, detail FROM audit_log WHERE action IN ('ai.view', 'ai.view_people')"
+            " ORDER BY audit_id"
+        ).fetchall()
+    shown = [a for a, d in views if json.loads(d)["surface"] == "ai.activity"]
+    assert shown == ["ai.view_people", "ai.view", "ai.view_people", "ai.view"]
 
 
 # Sessions and Claude accounts: machines in place of names (D242).
@@ -838,3 +898,359 @@ def test_an_ai_watch_alert_counted_on_an_account_is_a_named_answer(ai_lab: dict[
     assert [(a["value"], a["alerts"]) for a in res.json()["accounts"]] == [("svc_build", 1)]
     named = [d for d in _audit(ai_lab, "ai.view_people") if d["surface"] == "investigate.risk"]
     assert len(named) == 1 and not _audit(ai_lab, "investigate.risk")
+
+
+# The walk (owner, 2026-12-05): the guard covers the app's own route table, so a new route
+# is in it from the moment it is registered, whatever router, tag, or path it has.
+
+# Marked routes whose proof is a test of their own: what they mask is not a name in a GET
+# answer's text (a write, a file, flags on a named row, rows another request stored), or
+# whose names this lab does not hold.
+OWN_TEST = {
+    "GET /api/ai/inventory/export": "test_inventory_export_shows_machines_without_the_permission",
+    "GET /api/alerts/mutes": "test_alert_mutes_and_decisions_without_the_permission",
+    "POST /api/alerts/{item_id}/close": "test_close_reopen_and_mute_answers_are_audited_views",
+    "POST /api/alerts/{item_id}/reopen": "test_close_reopen_and_mute_answers_are_audited_views",
+    "GET /api/entities/risk": (
+        "test_people_and_devices_keeps_ai_watch_flags_from_people_without_the_permission"
+    ),
+    "GET /api/people/{person}/record": (
+        "tests.integration.test_person_record:test_names_are_hidden_without_view_people"
+    ),
+    "GET /api/audit/events": "tests.integration.test_audit_ai_names:test_no_names_without_the_permission",
+    "GET /api/audit/{log}/export": "tests.integration.test_audit_ai_names:test_no_names_without_the_permission",
+    "GET /api/addresses/{ip}": (  # this lab has no logon, User-ID, or sign-in to name anyone
+        "tests.integration.test_addresses:"
+        "test_the_lookup_names_people_only_with_view_people_in_ai_usage"
+    ),
+    "GET /api/addresses/{ip}/sections/{name}": (  # this lab has no VPN tunnel naming anyone
+        "tests.integration.test_address_page_names:"
+        "test_vpn_history_names_no_person_without_view_people"
+    ),
+}
+
+LOGS = "the caller's own events, as Logs shows them: raw log access, outside G2 (D242)"
+PAGE = "the page of the person the caller named; not an AI surface (D242)"
+OPEN = (
+    "Investigate reads the caller's own events, as Logs does (D242: raw log access); whether"
+    " names from AI sources are masked here is not decided: reported to the owner 2026-12-05"
+)
+STORED = "the caller's saved object as stored (SQL text and settings): no rows, no people"
+SIGN_IN = "before sign-in: answers about the caller's own account only"
+RECEIVER = "takes records in; answers with counts only"
+# Unmarked routes that may name a person, or answer a write, to a caller without View people
+# in AI usage. One list, reviewed, each with its reason. A stale entry fails the walk.
+EXEMPT = {
+    "GET /api/openapi.json": "the API's description: no data",
+    "GET /api/library": "shipped example questions use the reserved name alice; no events",
+    "GET /api/people/{person}/signins": PAGE,
+    "GET /api/people/{person}/m365": PAGE,
+    "GET /api/people/{person}/hosts": OPEN,
+    # An address's and a host's page name nobody (test_address_page_names,
+    # test_host_page_names); a person's is the page of the person the caller named.
+    "GET /api/entities/summary": PAGE,
+    "GET /api/entities/lookup": OPEN,
+    "GET /api/events/{event_id}/around": "the events around one the caller opened: " + LOGS,
+    "POST /api/setup": SIGN_IN,
+    "POST /api/auth/login": SIGN_IN,
+    "POST /api/auth/sso/start": SIGN_IN,
+    "POST /api/otlp/v1/logs": RECEIVER,
+    "POST /api/otlp/v1/metrics": RECEIVER,
+    "POST /api/alerts/close": "answers with item ids and why one was skipped, never an item",
+    "POST /api/search/compile": "search text to SQL: reads no events",
+    "POST /api/query/refine": "search text to SQL: reads no events",
+    "DELETE /api/mcp": "ends the caller's MCP session: no body",
+    "POST /api/tokens": "the caller's new API token",
+    "POST /api/searches": STORED,
+    "PUT /api/searches/{search_id}": STORED,
+    "POST /api/searches/import": STORED,
+    "POST /api/schedules": STORED,
+    "PATCH /api/schedules/{schedule_id}": STORED,
+    "DELETE /api/schedules/{schedule_id}": STORED,
+    "POST /api/dashboards": STORED,
+    "PATCH /api/dashboards/{dashboard_id}": STORED,
+    "PUT /api/dashboards/{dashboard_id}/panels/{schedule_id}": STORED,
+    "PUT /api/dashboards/{dashboard_id}/order": STORED,
+    "PUT /api/dashboards/{dashboard_id}/layout": STORED,
+    "PATCH /api/dashboards/{dashboard_id}/sections": STORED,
+    "PUT /api/pins/{kind}/{target_id}": "the caller's pins: what the caller pinned",
+    "POST /api/library/{pack_id}/{query_id}/copy": STORED,
+    "POST /api/library/{pack_id}/{query_id}/replace": STORED,
+    "POST /api/library/{pack_id}/dashboard": STORED,
+    "POST /api/rules/{rule_id}/run": "a rule run's counts; its matches are events (" + LOGS + ")",
+    "POST /api/handoff": "the evidence note of events the caller chose (" + LOGS + ")",
+    "POST /api/reports": "the new Monthly report's row: month, author, and the sources it read",
+    "POST /api/reports/{report_id}/print": "an audit row only: answers 204 with no body",
+}
+# Unmarked GET routes this lab cannot ask (no 200 for ana or aud), each with why and what
+# the route answers with. A stale entry fails the walk.
+UNASKED = {
+    "GET /api/auth/sso/callback": "needs an identity provider's answer; signs the caller in",
+    "GET /api/mcp": "405: the MCP endpoint keeps no stream open",
+    "GET /api/alerts/{item_id}/events": (
+        "only another product's alerts have events, and the lab has none: " + LOGS
+    ),
+    "GET /api/rules/runs/{run_id}": "the lab's rule reads no source ana or aud reads: counts",
+    "GET /api/rules/runs/{run_id}/matches": "the same: " + LOGS,
+    "GET /api/rules/{rule_id}": "the same: a rule's text and settings",
+    "GET /api/events/{event_id}/admin-change": "the lab has no admin change: " + LOGS,
+    "GET /api/reports/{report_id}": (
+        "the lab has no whole month to report on: a stored report's figures and sentences,"
+        " which hold no person (test_report_equals_pages, ADR-0058 row 10)"
+    ),
+}
+# What to ask the unmarked GET routes for: a value per path parameter name, and query
+# parameters where a route requires them. `_values` adds what the lab makes.
+VALUES = {
+    "person": PERSON, "session_id": "s-0042", "ip": "10.20.1.5", "name": "ai",
+    "search_id": "failed_ssh", "rule_id": "none", "report_id": "none",
+}  # fmt: skip
+DAY = {
+    "start": (NOW - timedelta(days=1)).isoformat(),
+    "end": (NOW + timedelta(hours=1)).isoformat(),
+}
+QUERY: dict[str, dict[str, Any]] = {
+    "GET /api/people/{person}/m365": {"name": "sign_ins"},
+    "GET /api/m365/list": {"name": "sign_ins", **DAY},
+    "GET /api/live/seconds": {
+        "start": (NOW + timedelta(minutes=55)).isoformat(),
+        "end": (NOW + timedelta(minutes=58)).isoformat(),
+    },
+    "GET /api/ai/activity/drill": {
+        "service_id": "chatgpt",
+        "first": DAY["start"],
+        "last": DAY["end"],
+        "machine": "ws-0042",
+    },
+    "GET /api/entities/summary": {"kind": "host", "value": "ws-0042"},
+    "GET /api/entities/lookup": {"q": NAME},
+    "GET /api/inventory/matches": {"value": "ws-0042"},
+    "GET /api/inventory/coverage": {"value": "10.20.1.5"},
+    "GET /api/events/{event_id}/around": {"at": NOW.isoformat()},
+    "GET /api/events/{event_id}/admin-change": {"at": NOW.isoformat()},
+}
+# Every value of a query parameter that is a choice (a Literal, an Enum, a bool) is asked
+# too, read from the route. Any other optional query parameter must be named: here when it
+# only narrows or pages the answer the walk already asked for, or in `ALSO` with a value,
+# which is asked on top of the route's `QUERY`. One that is named nowhere fails the walk.
+NARROWS = {"days", "start", "end", "at", "since", "until", "tz", "limit", "offset", "before_id",
+           "before_ts"}  # fmt: skip
+ALSO: dict[str, dict[str, Any]] = {
+    "GET /api/m365/list": {"cls": "failed", "mode": "interactive"},
+    "GET /api/ai/activity/drill": {"address": "10.20.1.5", "thread": "t-1", "app": "Word"},
+    "GET /api/events/{event_id}/admin-change": {"ids": "none"},
+    "GET /api/rules/runs": {"rule_id": "none"},
+    "GET /api/searches": {"tag": "ai"},
+    "GET /api/audit/llm-calls": {"action": "ask", "user_id": "none"},
+}
+
+
+def _dependants(dependant: Any) -> list[Any]:
+    return [x for d in dependant.dependencies for x in (d, *_dependants(d))]
+
+
+def _calls(dependant: Any) -> list[Any]:
+    return [d.call for d in _dependants(dependant)]
+
+
+def _table(app: FastAPI) -> dict[str, Any]:
+    """The app's routes in matching order, as "METHOD /path" -> the route."""
+    return {
+        f"{m} {c.path}": c
+        for c in iter_route_contexts(app.routes)
+        for m in sorted((c.methods or set()) - {"HEAD"})
+    }
+
+
+def _stance(route: Any) -> str | None:
+    """How a route stands to the guard, read from its dependencies: it masks; only an
+    administrator reaches it (G1: always has the permission); it runs the caller's SQL (raw
+    log access, outside G2, D242); or None: the walk asks it, or wants it exempted."""
+    calls = _calls(route.dependant) if hasattr(route, "dependant") else []
+    if masks_ai_people in calls:
+        return "masks"
+    if any(getattr(c, "roles", None) == ("admin",) for c in calls):
+        return "admin"
+    return "sql" if sql_user in calls else None
+
+
+def _choices(annotation: Any) -> list[Any]:
+    """The values of a choice: a Literal's, an Enum's, a bool's, through Optional and
+    Annotated. Empty for any other type."""
+    if annotation is bool:
+        return [True, False]
+    if isinstance(annotation, type):
+        return [m.value for m in annotation] if issubclass(annotation, Enum) else []
+    if get_origin(annotation) is Literal:
+        return list(get_args(annotation))
+    inner = (
+        get_args(annotation)[:1] if get_origin(annotation) is Annotated else get_args(annotation)
+    )
+    return [v for a in inner for v in _choices(a)]
+
+
+def _asks(key: str, route: Any) -> tuple[list[dict[str, Any]], list[str]]:
+    """What to ask an unmarked GET route for: its `QUERY`, then one request more per value
+    of each choice and per `ALSO` entry; and the optional query parameters nobody named."""
+    base = QUERY.get(key, {})
+    asks, unnamed = [base], []
+    params = [] if not hasattr(route, "dependant") else [
+        p for d in (route.dependant, *_dependants(route.dependant)) for p in d.query_params
+    ]  # fmt: skip
+    for p in params:
+        choices = _choices(p.field_info.annotation)
+        asks += [{**base, p.name: v} for v in choices if base.get(p.name) != v]
+        named = p.name in base or p.name in ALSO.get(key, {}) or p.name in NARROWS
+        if not choices and not named and not p.field_info.is_required():
+            unnamed.append(p.name)
+    return asks + [{**base, n: v} for n, v in ALSO.get(key, {}).items()], unnamed
+
+
+def _route_of(table: dict[str, Any], method: str, url: str) -> str | None:
+    """The first route that takes this request, as the router picks it."""
+    path = url.split("?")[0]
+    for key in table:
+        m, template = key.split(" ", 1)
+        if m == method and re.fullmatch(re.sub(r"{\w+}", "[^/]+", template), path):
+            return key
+    return None
+
+
+def _unproved(app: FastAPI) -> list[str]:
+    """Marked routes with no case in this file, and cases whose route is not marked."""
+    table = _table(app)
+    marked = {k for k, r in table.items() if _stance(r) == "masks"}
+    cases = {
+        _route_of(table, "GET", u.format(item="i")) for u in (*ROUTES.values(), *REFUSED.values())
+    }
+    out = [f"{k}: marked, with no masking case" for k in sorted(marked - cases - set(OWN_TEST))]
+    out += [
+        f"{k}: a masking case, but not marked"
+        for k in sorted((cases | set(OWN_TEST)) - marked, key=str)
+    ]
+    for key, name in OWN_TEST.items():
+        module, _, test = name.rpartition(":")
+        if not hasattr(importlib.import_module(module or __name__), test):
+            out.append(f"{key}: no test {name}")
+    return out
+
+
+def _values(ai_lab: dict[str, Any]) -> dict[str, str]:
+    """`VALUES` plus what this lab holds: its AI Watch item, a schedule of ana's with a run,
+    an event of the claude source, and the browser extension once an administrator built it."""
+    sid = schedule(ai_lab["ana"]).json()["schedule_id"]
+    run = run_now(ai_lab, ai_lab["ana"], sid).json()["run_id"]
+    sql = "SELECT event_id FROM events WHERE source_id = 'claude' LIMIT 1"
+    event = ai_lab["admin"].post("/api/query", json={"sql": sql}, headers=ai_lab["h"]).json()
+    version = ai_lab["admin"].get("/api/browser-extension").json()["version"]
+    return {**VALUES, "item_id": ai_lab["item"], "schedule_id": sid, "run_id": run,
+            "source_id": "claude", "event_id": event["rows"][0][0], "version": version}  # fmt: skip
+
+
+def _unguarded(ai_lab: dict[str, Any], only: set[str] | None = None) -> list[str]:
+    """Every route the guard does not mark and a caller without the permission can reach:
+    a GET is asked as ana and as aud, once more for every value of each query parameter
+    that is a choice (`_asks`), and must answer (or be in `UNASKED`), name no seeded person
+    in any answer (or be in `EXEMPT`), and have no optional query parameter left unnamed; a
+    write that answers with a body must be in `EXEMPT`."""
+    table = {k: r for k, r in _table(ai_lab["app"]).items() if _stance(r) is None}
+    out = [
+        f"{k}: listed, but not an unmarked route"
+        for k in {*EXEMPT, *UNASKED, *QUERY, *ALSO} - set(table)
+    ]
+    values = _values(ai_lab)
+    for key, route in table.items():
+        method, template = key.split(" ", 1)
+        if only is not None and key not in only:
+            continue
+        if method != "GET":
+            if route.status_code != 204 and key not in EXEMPT:
+                out.append(f"{key}: a write that answers, neither marked nor exempt")
+            continue
+        try:
+            path = re.sub(r"{(\w+)}", lambda m: values[m.group(1)], template)
+        except KeyError as exc:
+            out.append(f"{key}: no value for the path parameter {exc}")
+            continue
+        asks, unnamed = _asks(key, route)
+        out += [f"{key}: the optional query parameter {n!r} is named nowhere" for n in unnamed]
+        answers = [ai_lab[who].get(path, params=asks[0]) for who in ("ana", "aud")]
+        more = [ai_lab[who].get(path, params=q) for q in asks[1:] for who in ("ana", "aud")]
+        if any(NAME in a.text for a in (*answers, *more)) and key not in EXEMPT:
+            out.append(f"{key}: names a person, neither marked nor exempt")
+        if (key in UNASKED) == any(a.status_code == 200 for a in answers):
+            codes = [a.status_code for a in answers]
+            out.append(f"{key}: answered {codes}; give it parameters, or fix UNASKED")
+    return out
+
+
+def test_every_marked_route_has_a_masking_case(ai_lab: dict[str, Any]) -> None:
+    assert not (found := _unproved(ai_lab["app"])), "\n".join(found)
+
+
+@pytest.fixture
+def live_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Live page's stream has no end of its own: here it ends at its third check, so the
+    walk reads the counts and the summary it sent."""
+    check = live_tab.Board.check
+
+    def two(board: live_tab.Board, *args: Any) -> None:
+        check(board, *args)
+        if board.seq == 3:
+            board.error = "walked"
+
+    monkeypatch.setattr(live_tab.Board, "check", two)
+
+
+def test_no_other_route_names_people_without_the_permission(
+    ai_lab: dict[str, Any], live_ends: None
+) -> None:
+    assert not (found := _unguarded(ai_lab)), "\n".join(found)
+
+
+def test_the_walk_fails_for_a_route_on_no_list(ai_lab: dict[str, Any]) -> None:
+    """Throwaway routes on the real app, on no list: one that names a person, one that needs
+    a parameter nobody gave, a write that answers, a marked one with no case, one that
+    names a person only under another value of a choice (the review of PR 812), and one
+    with an optional parameter named nowhere."""
+    app = ai_lab["app"]
+
+    @app.get("/api/ai/leak")
+    async def leak(_: CurrentUser) -> dict[str, str]:
+        return {"person": PERSON}
+
+    @app.get("/api/ai/leak/{thing}")
+    async def leak_one(thing: str, _: CurrentUser) -> dict[str, str]:
+        return {"person": PERSON}
+
+    @app.get("/api/walk/people")
+    async def unasked(month: str, _: CurrentUser) -> dict[str, str]:
+        return {"person": PERSON}
+
+    @app.post("/api/walk/people")
+    async def write(_: CurrentUser) -> dict[str, str]:
+        return {"person": PERSON}
+
+    @app.get("/api/ai/modal")
+    async def modal(_: CurrentUser, mode: Literal["plain", "ai"] = "plain") -> dict[str, str]:
+        return {"person": PERSON if mode == "ai" else "ws-0042"}
+
+    @app.get("/api/ai/view")
+    async def view(_: CurrentUser, view: str = "list") -> dict[str, str]:
+        return {"person": PERSON if view == "people" else "ws-0042"}
+
+    @app.get("/api/ai/masked", dependencies=[MasksAiPeople])
+    async def marked(_: CurrentUser) -> dict[str, str]:
+        return {"person": "ws-0042"}
+
+    added = {"GET /api/ai/leak", "GET /api/ai/leak/{thing}", "GET /api/walk/people",
+             "POST /api/walk/people", "GET /api/ai/modal", "GET /api/ai/view"}  # fmt: skip
+    assert _unguarded(ai_lab, added) == [
+        "GET /api/ai/leak: names a person, neither marked nor exempt",
+        "GET /api/ai/leak/{thing}: no value for the path parameter 'thing'",
+        "GET /api/walk/people: answered [422, 422]; give it parameters, or fix UNASKED",
+        "POST /api/walk/people: a write that answers, neither marked nor exempt",
+        "GET /api/ai/modal: names a person, neither marked nor exempt",
+        "GET /api/ai/view: the optional query parameter 'view' is named nowhere",
+    ]
+    assert _unproved(app) == ["GET /api/ai/masked: marked, with no masking case"]

@@ -1,0 +1,70 @@
+# ADR-0059: Two live views: Flow on Logs, and a Live page
+
+Status: **Accepted** 2026-12-23 by the owner (D301), with the owner's answers of that day written into rows 7, 9, 11, and 13. Proposed 2026-12-22: the owner ordered both views and gave the design (the Live-flow plan and its two mockups, 2026-12) and the limits marked "owner" below.
+
+Amends: ADR-0036 row 5 (a flood is counted instead of stopping the stream, for Flow only), ADR-0036 as built part 4 ("Start with the last 5 min" on a busy search), and ADR-0052 section 3.2 and D246 (the rail: 11 entries instead of 10, with **Live** under Monitor after Alerts; owner, 2026-12-22). The Dashboard does not change.
+
+## Context
+
+Live on Logs (ADR-0036) shows new rows as they arrive. It answers "what does the next event say", not "what is going on": at 50 events a second the table is a blur, and above 1,000 events in one check it stops. There is also no page to leave open that shows the whole install at work.
+
+Both needs are one picture: **source, what happened, person or device**. Each event is a dash that travels across and leaves a mark that fades after 60 seconds. Failed and denied events are amber and go on to the person they hit.
+
+Two facts about today's stream shape the design:
+
+- Its cursor is the newest `time_observed` it sent. A line gets that time when it is parsed and can be read when its batch is written, so a slower source's lines can land behind the cursor. For a table that loses a row now and then; for a count it is a wrong number.
+- Loki is read every 30 seconds and stops 30 seconds short of now, so its lines are up to a minute old when they arrive, and arrive together. Drawn on arrival, the picture would be still for 30 seconds and then jump.
+- "Start with the last 5 min" stops at once with "More than 1,000 new events in 2 seconds" when that window holds more than 1,000 events (confirmed by a test before the fix). Only Resume had the newest-1,000 fallback.
+
+## Decision
+
+| # | Question | Decision | Why | Alternative |
+|---|---|---|---|---|
+| 1 | Where on Logs | A **Table / Flow** switch on the Live panel, for the events the search matches. Table is what it is today and stays the default | Same search, same scope, two readings | Only the page of row 2 (it is not a search) |
+| 2 | Where the picture of everything is | A page and rail entry of its own, **Live** at `/live`, for every source the viewer can read. Full screen from it. The Dashboard stays as it is and stays the landing page. The rail's height thresholds rise by its one row, so it still never scrolls | Owner, 2026-12-22: the main page must not be animated, and an 11th entry is fine | A tab on the Dashboard (built first; the owner did not want it there); a tab under Logs (kept 10 entries) |
+| 3 | What the server sends | A `counts` event at each check: per second, events by source, kind, outcome, High or not, who, and address. No message text and no raw line. With counts on, each row of a `rows` event also says which group it belongs to, so a click on the picture shows its newest rows | The picture needs nothing else; the answer stays small in a flood | Sending rows and counting in the browser (stops being possible at the flood it is for) |
+| 4 | When an event is, and how counts stay exact | A second is when the event **happened** if its line arrived within 70 seconds of that, else when it arrived. The page plays **75 seconds behind** the clock, at the pace it happened, and says so. A second's numbers are **totals, never increments**: each check counts again every second the page can still show (the last 135) and sends only those that changed; the page replaces what it holds for them | Every source is on time at 75 seconds, so bursts from a pull play as they happened. A late line is counted once and in its own second; a repeated message cannot count twice | Arrival time (a jump every 30 seconds); a cursor (misses late lines) |
+| 5 | A flood | With Flow on, a check that finds more than 1,000 new rows **does not end the stream**: the counts carry on, exact, and the table keeps the newest 500 and says it left some out. With Flow off, ADR-0036 row 5 stands: the stream stops and says why. Flow always draws from counts, so nothing changes hands at 1,000 | Owner: counting instead of stopping. The number on screen is the same rule at 5 and at 50,000 events | Sampling (a made-up number) |
+| 6 | Bounds in a flood | Per second, the 40 busiest (source, kind, outcome, who) groups keep their who; the rest fold into the same source, kind, and outcome with no name and the number folded. The 12 busiest names and addresses of every minute the page can show, and the 12 with the most failed or denied, never fold, so the number beside a name on screen is all of its events; accounts linked to one person rank as one. The one exception is a second with more than 200 groups after that: its smallest fold too. Totals by source, kind, and outcome are never cut | An address scan can bring thousands of addresses a second | No bound (a flood becomes a large answer) |
+| 7 | Lanes and outcome | One definition each: a lane is the event's class name, as the entity pages name it, at most 7 with the rest in "Other activity"; the outcome is `access_outcome` (D279), shown inside the lane. Amber is `failed` or `denied`; an interrupted or expired Microsoft 365 sign-in is neither (D158). High and Critical severity is marked in its own color. A dash keeps that color also when its event failed or was denied (owner, 2026-12-23); the mark a failure leaves is amber, and the lane says how many were High. A failure never depends on color: its dash is two short pieces, its mark is below the lane's line instead of above it, and each row says it in words ("15 failed") | Same words and counts as the address and host pages | A second list for this view |
+| 8 | Who | With View people in AI usage (D242, D300): the person (`person_name`, D292), joined by Identities links as other pages do; else the machine. Without it: the machine or address, "Hidden" where an event has a person and no machine. Decided in the server's SQL, so a name never reaches the browser | Owner. Logs access stays its own permission: the Table beside it shows raw lines as today | Masking in the page |
+| 9 | Guard and access | Counts run through the same guard, on the caller's own `events` view, with the same shape check, which now also refuses `events` with its columns renamed or pivoted: a typed name would be read as one seen, and answered with its Identities link (D219). The server's own columns come before the caller's and are read by position, so no name a search gives a column stands in for them. Every check reads the sign-in and the account again: signing out, an ended session, a disabled account, a lost role or source, View people taken away, or an account that may no longer run SQL (D220) ends the stream. It is read after the check's query and right before sending, so when a source is taken away nothing from it goes out after that moment, not even what that check had already read (owner, 2026-12-23). What was sent before, and waits on its way to a reader that is slow to take it, still arrives | ADR-0036 row 8; names make the last one necessary | Trusting the account as it was at the start |
+| 10 | Audit | As Live today: one start row and one stop row. The start row says whether counts were on and whether names were shown, the stop row how many events were counted | Rule 14 without a row per check | |
+| 11 | The Live page's check | Server-built SQL, no text from the client. Viewers with the same source access **share one check every 2 seconds** (owner); it starts with the first viewer and ends with the last. The key is the sources and whether names are shown, so a check never holds names for someone who may not see them: at most two checks per source access. It has no 30-minute limit: it runs while the tab is on screen and stops when it is hidden. **At most 5 live views a person** (owner, 2026-12-23, D302): open Live pages and live searches on Logs, in the browser, `tail -f`, and the TUI, counted together, set by `server.live_per_user`. Of the 5, at most 2 can be live searches, as before (ADR-0036 row 5). One more is refused with a message that says what is open, and a place is free again once its page is left or hidden, or its search paused or stopped. Any change of access, also a source added, stops the page with **Retry** (owner, 2026-12-23): it then starts again on the check for the new access | Ten people watching cost one query | One check per viewer |
+| 12 | The 30-minute strip | Events and failures in 10-second bars, read again every 10 seconds. A click on a spike **replays** it from the start of its 10 seconds: the page asks for its seconds in the shape of row 3 and draws them with the same code. The header says it is playing that time again, and Back to live is one click away. One replay reads at most 3 minutes | One shape for live and replay, so both show the same number for the same second | A recording kept in the browser (empty for someone who just arrived) |
+| 13 | Cards | **Standing out**: a person, device, or address whose failed and denied events of one kind in the last minute are at least 5 and at least 5 times their own usual, the median of their last 30 minutes (never less than 1); the four with the most. **Alerts just raised**: the alert queue. **Quiet sources**: a source with nothing for 10 minutes (owner, 2026-12-23: the default for every source; a value per source is issue 929, not in this plan) keeps its row, greyed, with how long it has been quiet, and the tile counts the same sources. Those the Health page calls quiet are the warning: they turn the tile amber and are listed under Standing out when there is room. Nothing here repeats Needs you | The plan's rule. One source per number: alerts and the quiet warning call the rule their page already uses | A fixed threshold (a busy service account would always stand out) |
+| 14 | Drawing limits | At most 70 dashes at once on Logs and 90 on the Live page (owner); past that one longer dash stands for many. Drawing stops while the tab is hidden and catches up by count, not by replaying. With reduced motion there are marks and numbers and no travel. A failed or denied dash is two short pieces as well as amber, so it does not depend on color. The numbers are also there as text for a screen reader | Owner. A flood must not slow the analyst's machine | |
+| 15 | Library and model | No new library. No model call | Owner; rule 1 | |
+
+## The `counts` event
+
+```json
+{"seconds": [{"t": "2026-12-22T14:02:07+00:00", "n": 3, "groups": [
+  {"source": "vpn", "kind": "Authentication", "outcome": "failed", "high": false,
+   "who": "alice", "who_kind": "person", "address": "192.0.2.7", "n": 2, "folded": 0},
+  {"source": "dns-core", "kind": "DNS activity", "outcome": null, "high": false,
+   "who": "192.0.2.9", "who_kind": "address", "address": "192.0.2.9", "n": 1, "folded": 0}]}]}
+```
+
+`who_kind` is `person`, `device`, `address`, `hidden`, `others` (a folded group, `folded` says how many), or `none`. The `start` event says the server's time and how far behind the page plays, so a wrong clock on the viewer's machine changes nothing.
+
+## Limits of this design
+
+- A line that arrives more than 70 seconds after it happened counts when it arrived. One written more than 15 seconds after it was read can miss its place in the picture; reading a very large file for the first time can do that. The strip reads the lake again and does count it.
+- As in Live today, an event whose own time is more than a day before the stream began is not followed.
+- A connector that pulls every few minutes still shows as a burst, when it arrived. The freshness line already says so.
+- The app speaks HTTP/1.1, where a browser keeps about 6 connections to one site for all its windows, and each Live page on screen and each Live search on Logs holds one (the search also in a background tab). With 6 held in one browser its other pages wait; the limit of 5 for both together stays under that. HTTP/2 at a reverse proxy, then a higher `server.live_per_user`, is the way to have more (`docs/install/tls.md`; not tested yet).
+- A page or search whose computer drops off the network without closing its connection holds its place for about a minute on Linux (measured: 63 s; about 950 s before D302), Docker included. Elsewhere, and behind a reverse proxy that keeps its own connection to the app open, until that system or proxy gives the connection up. A reader that is there but takes nothing for a minute, such as `tail -f` piped into a paused pager once the buffers are full, is given up the same way.
+- Everything is 75 seconds old by design. An alert is on the page when it is raised, which can be before its events are drawn.
+
+## Build
+
+Six steps, each one or more pull requests of about 400 lines: (1) server counts on the Live stream and the "last 5 min" fix; (2) `frontend/src/lib/flow.ts`, the 60-second window, pace, folding, and ranking, with no drawing; (3) FlowStage and the switch on Logs; (4) the shared check, the last 30 minutes, and standing out; (5) the Live page; (6) full screen.
+
+## Open questions for the owner
+
+1. **A screen on a wall signs out.** Full screen follows the normal session, which ends after 12 hours unless an administrator changes it (`session_hours`), and the picture stops with it. A read-only sign-in for a wall screen is a change to sign-in and is not in this plan. Recommendation: use it as it is first.
+
+## ATLAS / ATT&CK
+
+No model reads or writes anything here, so no ATLAS technique applies. Many open streams are an endpoint denial of service risk (ATT&CK T1499), bounded by the 5 live views a person, of which 2 live searches with their time limit (row 11), the shared check of the Live page, the 3 minutes of one replay (row 12), and the bounds of row 6. An attacker can send a flood to bury one event: totals stay exact, failed and denied stay amber and keep their own count, and the alert queue does not depend on this view (T1562, impair defenses).

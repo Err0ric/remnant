@@ -14,8 +14,8 @@ from datetime import datetime
 from app.auth.oidc import Identity, OidcClient
 from app.auth.ratelimit import LoginLimiter
 from app.auth.users import User
-from app.core.config import SsoConfig
-from app.core.errors import LinkInvalidError, RateLimitedError, SsoRefusedError
+from app.core.config import AppConfig, SsoConfig, is_loopback_host, public_url
+from app.core.errors import ConfigError, LinkInvalidError, RateLimitedError, SsoRefusedError
 from app.meta.audit import AuditLog
 from app.meta.db import MetaDB
 
@@ -24,6 +24,19 @@ from app.meta.db import MetaDB
 STARTS_PER_WINDOW = 60
 REFUSALS_AUDITED_PER_WINDOW = 30
 WINDOW_S = 300
+
+
+def sso_redirect_uri(config: AppConfig) -> str:
+    """Where the identity provider sends the browser back (ADR-0013)."""
+    base = public_url(config)
+    if base is None:
+        if not is_loopback_host(config.server.host):
+            raise ConfigError(
+                "Single sign-on needs the address people open: set APP__SERVER__PUBLIC_URL"
+                " or APP__SERVER__PUBLIC_NAMES"
+            )
+        base = f"http://localhost:{config.server.port}"
+    return f"{base}/api/auth/sso/callback"
 
 
 def _digest(token: str) -> str:

@@ -3,14 +3,14 @@
 import duckdb
 import pytest
 
-from app.engine import persons
-from app.search.identity import (
+from app.ai.identity import (
     IdentityMap,
     is_person,
     key_of,
     key_sql,
     named_person,
 )
+from app.engine import persons
 
 DOMAINS = ["example.com", "corp.example"]
 CASES = [

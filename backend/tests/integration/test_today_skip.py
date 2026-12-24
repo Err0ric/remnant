@@ -13,7 +13,8 @@ import pytest
 import structlog
 
 from app.ai.rollup import TODAY_EVERY_S, TODAY_MARGIN_S, AiRollup
-from app.engine.duckdb import TODAY_DIR, QueryScope
+from app.engine.duckdb import QueryScope
+from app.engine.reads import TODAY_DIR
 from tests.integration.test_schedules import make_lab
 from tests.scale_lake import write_dns, write_identity
 

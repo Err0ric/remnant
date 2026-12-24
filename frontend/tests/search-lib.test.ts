@@ -83,6 +83,24 @@ describe("drill-through SQL for Search (owner, 2026-10-31)", () => {
       "SELECT * FROM events WHERE x = 1\n  AND t >= {{start}} AND t < {{end}}",
     );
   });
+
+  it("fills only the bounds, never a value that holds {from} (T104)", async () => {
+    const { drillSql, placeholderSql } = await import("@/lib/drill");
+    const sql =
+      "SELECT * FROM events WHERE actor_user_name = 'x{from}y''{to}'\n" +
+      "  AND t >= TIMESTAMPTZ '{from}' AND t < TIMESTAMPTZ '{to}'";
+    expect(
+      drillSql({ sql, from: "2026-10-01T00:00:00.000Z", to: "2026-10-02T00:00:00.000Z" }),
+    ).toBe(
+      "SELECT * FROM events WHERE actor_user_name = 'x{from}y''{to}'\n" +
+        "  AND t >= TIMESTAMPTZ '2026-10-01T00:00:00+00:00'" +
+        " AND t < TIMESTAMPTZ '2026-10-02T00:00:00+00:00'",
+    );
+    expect(placeholderSql(sql)).toBe(
+      "SELECT * FROM events WHERE actor_user_name = 'x{from}y''{to}'\n" +
+        "  AND t >= {{start}} AND t < {{end}}",
+    );
+  });
 });
 
 describe("Column labels (owner, 2026-11-19)", () => {

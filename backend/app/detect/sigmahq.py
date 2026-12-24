@@ -23,7 +23,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from app.alerts.net import egress
+from app.core.egress import egress
 from app.core.errors import RuleRejectedError
 
 # The pinned release: SigmaHQ/sigma `r2026-07-01`, asset `sigma_core.zip` (1,399,726 bytes).

@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from app.ingest.quiet import QuietWatch
-from app.ingest.watcher import SourceStatus
+from app.alerts.quiet import QuietWatch
+from app.ingest.status import SourceStatus
 from app.ingest.writer import LakeWriter
 from tests.integration.test_quiet_sources import actions, lab, tick, watch  # noqa: F401
 from tests.integration.test_schedules import NOW, _lake_rows

@@ -53,17 +53,26 @@ def metadata_only(item: dict[str, Any]) -> dict[str, Any]:
     as it came."""
     if item.get("Operation") != "CopilotInteraction" and "CopilotEventData" not in item:
         return item
-    out = {k: v for k, v in item.items() if k in TOP and k != "CopilotEventData" and _scalar(v)}
-    data = item.get("CopilotEventData")
-    if isinstance(data, dict):
-        kept: dict[str, Any] = {}
-        for key, fields in ALLOWED.items():
-            if key not in data:
-                continue
-            if fields is None:
-                if _scalar(data[key]):
-                    kept[key] = data[key]
-            else:
-                kept[key] = _items(data[key], fields)
-        out["CopilotEventData"] = kept
+    # In the order Microsoft sent the keys, top level and inside `CopilotEventData`: the
+    # stored line is this record serialized, and `raw` must not differ between starts.
+    out: dict[str, Any] = {}
+    for key, value in item.items():
+        if key == "CopilotEventData":
+            if isinstance(value, dict):
+                out[key] = _event_data(value)
+        elif key in TOP and _scalar(value):
+            out[key] = value
     return out
+
+
+def _event_data(data: dict[str, Any]) -> dict[str, Any]:
+    kept: dict[str, Any] = {}
+    for key, value in data.items():
+        if key not in ALLOWED:
+            continue
+        fields = ALLOWED[key]
+        if fields is not None:
+            kept[key] = _items(value, fields)
+        elif _scalar(value):
+            kept[key] = value
+    return kept

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from app.alerts.net import Destination, egress
+from app.core.egress import Destination, egress
 
 TIMEOUT = httpx.Timeout(10.0)
 MAX_REPLY = 64 * 1024

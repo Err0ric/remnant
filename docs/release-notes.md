@@ -6,6 +6,638 @@
 
 <!-- unreleased:end -->
 
+## v0.5.0 (2026-12-23)
+
+### What you will notice
+
+**Live**
+- **A page of its own.** Live, in the left menu, shows events from every source you may read as they arrive: the last 30 minutes with replay, who stands out, alerts just raised, and a full screen button.
+- **Flow beside Table in Logs.** With Live on, Logs can draw the results as they move between people, devices, and services. Live also works on busy searches and on searches opened from a link.
+- **Up to 5 live views each.** Live pages and live searches on Logs count together, over all your browsers and command lines, with at most 2 live searches as before. A browser window, `tail -f`, or the terminal app has one live search at a time: starting again there replaces the one before.
+
+**Reports and AI usage**
+- **Monthly report.** A Reports page makes, shows, and prints last month's report. A switch makes it each month; it starts off.
+- **AI usage says how each person was found,** and an address page says who had the address at the time.
+- **First seen remembers** services older than the days you keep.
+
+**Who sees what**
+- **Security fix.** When someone's access was taken away, work they already had under way could still give them events: a live search on Logs, an Ask AI answer or question, Explain, an AI parser draft, or an MCP request with several queries. Access is now read again before anything is given. The security advisory published with this version lists each case and the versions affected.
+- **Names read "Hidden" in more places** for anyone without View people in AI usage: host pages, address pages, and the "held by" lines of an event.
+
+**Numbers and speed**
+- **Some counts change because they were wrong.** AI usage, People & devices, person pages, and sessions agree on who a person is; Detections counts past 5,000 matches; a session's list holds every session, and tool call, file, and failure counts agree on every page.
+- **A copied data folder** no longer stores its last hour twice, and AI Watch checks no longer time out on busy DNS sources.
+- **The Dashboard no longer jumps** while it loads, lists and names keep their order on reload, and Health is right with more than about 520 sources.
+
+### Before you upgrade
+
+- **Back up first** (`docs/install/backup.md`), or take a VM or container snapshot.
+- **systemd install.** `sudo sh /opt/remnant/scripts/update-systemd.sh` (add `--aide` with AIDE). Then open Health and Logs and check that sources are flowing.
+- **Docker Compose.** Use the update command in `docs/install/team-vm.md`, Docker Compose.
+- **Database.** The first start adds tables and columns only. No setting has to change.
+- **Names.** Turn on View people in AI usage, per person on the Users page, for those who should see names.
+- **Reports already made** keep the figures they were made with.
+- **New optional setting:** `server.live_per_user` (5).
+
+### Rolling back
+
+- **systemd install.** `sudo sh /opt/remnant/scripts/update-systemd.sh --rollback` (add `--aide` with AIDE) goes back one update. The v0.4.0 script records what to go back to, so it works for this update.
+- **Before going back,** remove `live_per_user` from `config/app.yaml` and `APP__SERVER__LIVE_PER_USER` from the environment if you set them: v0.4.0 refuses to start with settings it does not know.
+- **Docker Compose and single user from source:** `docs/install/team-vm.md` and `docs/install/single-user.md`, rolling back.
+- **What stays.** The added tables and columns stay, unused by v0.4.0, and are used again after the next update. A backup made on v0.5.0 is refused by v0.4.0's restore. Going back also brings back the access problem above: restart the server after you take away someone's access.
+
+### All changes since v0.4.0
+
+Each note below as it was written when its change was merged, newest first.
+
+### Live pages and live searches count together (2026-12-23)
+
+- One person can have 5 live views open at once: Live pages and live searches on Logs, in the browser and on the command line, together. At most 2 of them can be live searches, as before. One more is refused with a message that says what is open. `server.live_per_user` in the configuration changes the number.
+- On Linux, Docker included, a live view whose computer dropped off the network gives its place back after about a minute, not 15. A quiet live view is never cut, and downloads are not affected.
+- What you will notice: with several Live pages open, starting a live search on Logs can say that 5 live views are open.
+- What changes for existing installs: nothing to do; no data, settings, or update steps change.
+
+### Ask AI answers follow the access you have now (2026-12-23)
+
+- An Ask AI answer was checked against the asker's sources when it was made, not when it was opened. For up to 30 minutes, someone who had lost a source, or been moved to a role that reads less, could still open an answer made from it, or have its rows summarized.
+- Access is now read again when an answer is opened, before each step of a question that is still being worked on, and right before the answer to a call that waited on a model is sent. The same check covers Explain, parser drafts written by a model, and requests from MCP clients, where a batch of queries can take minutes.
+- A server restart clears every kept answer, as before.
+- What you will notice: nothing, unless your access changed after you asked; then the answer says to ask again.
+- What changes for existing installs: nothing to do; no setting or stored data changes.
+
+### Full screen for the Live page (2026-12-22)
+
+- Live has a Full screen button, for a screen on the wall: the top bar and the menu go, and the picture and its text get larger. Exit full screen, or Esc, goes back.
+- It stops when your sign-in ends (12 hours), as every page does.
+- What you will notice: a Full screen button on Live.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### The Live page's strip and cards (2026-12-22)
+
+- The 30-minute strip, Standing out, Alerts just raised, and the rows of a click, for the coming Live page (ADR-0059). No page uses them yet.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### The Live page's data in the web app (2026-12-22)
+
+- The page side of the coming Live page (ADR-0059): one stream while its tab is on screen, a moment played again, the same counts narrowed to failures or one source, and a row that stays for a quiet source. No page uses it yet.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### Live: a page that shows every source as it happens (2026-12-22)
+
+- A new Live entry in the menu, under Monitor (ADR-0059). It shows events from every source you can read as they happened, about 75 seconds behind: source, what happened, and the person or device. Failed and denied events are amber. The Dashboard is as it was.
+- Under it: the last 30 minutes, where a click on a spike plays it again; who is far above their own usual; and the alerts just raised. A source that went quiet stays on screen.
+- Click anything in the picture to list its events. Names show only to people who may see them today.
+- What you will notice: a new Live page in the menu. On short windows, the menu's Recent and Pinned lists shorten a little sooner to make room.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### Replay and rows for the Live page (2026-12-22)
+
+- Two more addresses for the coming Live page (ADR-0059): `/api/live/seconds` gives up to 3 minutes of the last 30 as they were counted live, and `/api/live/rows` the newest 50 events of what was clicked, for people who may search Logs. No page uses them yet. Both are in the audit log.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### The shared stream of the Live page (2026-12-22)
+
+- `/api/live/stream` is for the coming Live page (ADR-0059): exact counts per second from every source the caller can read, and every 10 seconds the last 30 minutes and who is far above their own usual. No page uses it yet.
+- People with the same source access share one check every 2 seconds. Names are left out by the server for anyone without View people in AI usage. Opening and leaving are in the audit log.
+- One person can have 5 Live pages open at once; one more says so and offers Retry. A page that is closed or in the background holds no place.
+- When a source is taken away from someone, nothing from it is sent after that moment.
+- Stopping or restarting the server first closes open Live pages, so they never hold it up.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### The paths and marks of the live picture (2026-12-22)
+
+- `frontend/src/features/flow/` holds where Flow draws and how (ADR-0059): the paths between the columns, the dashes, and the marks that fade. No page uses it yet.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### Flow: watch a live search as a picture (2026-12-22)
+
+- Live on Logs has a **Table**, **Flow** switch. Flow draws the last 60 seconds of your search from source, to what happened, to person or device. Failed and denied events are amber and go on to who they hit.
+- Click a source, a kind of event, a person, or one second to see its newest rows. Above 1,000 events between two checks, Flow counts them exactly and keeps going, where the table stops.
+- People without View people in AI usage see devices and addresses, never names.
+- What you will notice: a Table, Flow switch when Live is on. The table is as it was.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### The live picture itself (2026-12-22)
+
+- `FlowStage` draws sources, what happened, and people or devices, with every row and number as text a screen reader and the keyboard can reach (ADR-0059). It stops while its tab is hidden and does not move for people who ask for reduced motion. No page uses it yet.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### Live on Logs reads a caller's access once, right before it sends (2026-12-23)
+
+- Security: the sign-in, account, sources, and an Auditor's SQL setting are read together on the sign-in threads after each check. Before, part of it could wait for a query slot, and what had been read earlier in that wait could be out of date when the events went out.
+- A check whose sources line could not be read ends the stream with its reason and Resume, instead of only breaking the connection.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### The arithmetic of the coming live views (2026-12-22)
+
+- `frontend/src/lib/flow.ts` holds the numbers behind Flow and the Live page (ADR-0059): the last 60 seconds, which events are due as the playhead moves, at most 70 or 90 dashes with every event in one of them, and the rows with their counts. No page uses it yet.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### Live works on busy searches and on searches over the time range (2026-12-22)
+
+- "Start with the last 5 min" stopped at once with "More than 1,000 new events in 2 seconds" when those minutes held more than 1,000 events. It now shows the newest 1,000, says so, and goes on, as Resume already did.
+- Live failed with an error on any search that names the time range with `{{start}}` or `{{end}}`, as Logs links do. It now follows them.
+- Live ends when the person signs out, their session ends, or their account is disabled or loses its role. Before, it read the account once, at the start. When a source is taken away from them, nothing from it is sent after that moment, not even what the last check had already read.
+- For the coming Flow view (ADR-0059), the Live stream can also send exact event counts per second by source, what happened, and who. Names are left out by the server for anyone without View people in AI usage. No page uses it yet.
+- What you will notice: Live works on busy searches with "Start with the last 5 min", and on searches opened from a link.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### The Monthly report's Sources card describes the month (2026-12-09)
+
+- The Sources card opens with the month: "During November, 8 of 12 sources sent data all month; 4 were silent (see Top risks)." How many sources are sending normally now is a small "As of" note under it, never the headline.
+- Each silence is said once, in Top risks. The Sources card no longer repeats it below its table, and the numbers a silent source feeds carry one short note that names it and points to Top risks.
+- ADR-0058 is amended to match.
+- What you will notice: a shorter Monthly report; the Sources card leads with what happened in the month, and silences are described only in Top risks.
+- What changes for existing installs: nothing to do. Stored reports keep their numbers and read with the new wording. To go back, use `update-systemd.sh --rollback` as `docs/install/` describes.
+
+### Monthly report wording follows the owner's choices (2026-12-09)
+
+- Top risks says every source that sent nothing in one sentence, grouped by what happened ("9 sources went silent in November: 4 sent nothing all of November (...) and 5 sent nothing until November 22 (...)"), with the sources quiet now and a removed source in the same sentence, so the list keeps to five sentences. The Sources section still says each source's silences in full.
+- When some open alerts were raised before or after the month, the first card says so: "6 alerts raised outside November are open as of December 7", or "10 alerts are open as of December 7, 2 of them overdue: 4 raised in November and 6 raised outside it".
+- AI usage judges "Needs a source that shows AI use" and its note about silent sources by what each source's template can show: DNS, proxy, and firewall sources; Claude Code hooks and telemetry, the MCP inventory, the browser extension, and the Microsoft 365 activity feed that Copilot conversations come from; and any template, custom ones included, that maps a destination host, writes DNS lookups, or is a CEF, LEEF, JSON, or key=value feed that is not sign-ins only. A Linux sign-in source no longer counts.
+- ADR-0058 states what was built: Generate report is for last month only, the foot line prints once at the end, and the funnel example gives a percentage.
+- What you will notice: on a Monthly report, Top risks names all silent sources in one sentence, grouped by what happened, and the open-alerts line says when they were raised outside the month.
+- What changes for existing installs: nothing to do. Stored reports keep their numbers and read with the new wording; a report made after this change can list fewer sources under AI usage. To go back, use `update-systemd.sh --rollback` as `docs/install/` describes.
+
+### AI Watch checks keep up with busy DNS sources (2026-12-08)
+
+- A DNS answer counts only when its source logged no client query that day (D294). That rule used to look for a query once per answer, so its cost grew with the answers checked times that day's queries. On a DNS server that logs both at a busy site, AI Watch's hourly check of new events ran past its 30-second limit, failed every hour, and its window kept growing.
+- The rule now reads each source's days with a client query once and checks every row against that list. It counts the same rows as before, rows without a time included. AI Watch, AI usage, the AI flow, Logs links, and the built-in DNS queries (packs dns_ai 1.1.2 and addresses 1.0.3) all use it.
+- What you will notice: AI Watch checks no longer time out on busy DNS sources, and AI pages that count DNS lookups may load faster.
+- What changes for existing installs: nothing; no data, settings, or update steps change. A failing AI Watch check catches up on its next run.
+
+### The architecture check keeps the frontend's shared helpers below its pages (2026-12-08)
+
+- Development tooling only. `scripts/check-architecture.sh` now fails when a file in `frontend/src/lib` imports from `components` or `features`, so the import direction the frontend moves of #901 set up cannot slip back.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; this changes a development script only.
+
+### A name read from the logs never changes how a query reads (2026-12-08)
+
+- The person page, its timeline, sign-ins, Microsoft 365 lists, hosts and AI activity, the Sessions list's person filter, Investigate, the entity summaries, and Around now pass every name and address to the database as a bound value, never as SQL text (owner, 2026-12-08; SPEC T104).
+- Logs links still show names written in, with quotes doubled, and nothing that fills a query (its placeholders, the window's `{from}` and `{to}`, Show events) looks inside a quoted value any more. Before, a name holding `$id_org`, `{{person:...}}`, or `{from}` was rewritten inside the query, so that person's page could read differently from AI usage, show nothing, or fail, and their Logs links could open other rows.
+- What you will notice: a person, host, or link whose name holds characters such as `$id_org`, `{from}`, or `{{...}}` now shows the same rows as any other name; nothing else changes.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### The sessions list finds every session of a person, as the person page does (2026-12-08)
+
+- Asking the sessions list (`/api/ai/sessions?person=`) for one person now picks that person's sessions from the whole time chosen, by the same rule as the person page: every form of the name, and Identities links. Before, it looked only among the newest 100 sessions of everyone, and judged each session by one of its names.
+- The rows it returns name the person as the person page names them, and a session that carries records of two people counts only the asked person's records, as that person's page line does; the session's own page still shows every step.
+- What you will notice: a person's session list now holds the same sessions as their person page, including older ones that were missing before.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### AI usage code no longer depends on search code, no change in behavior (2026-12-08)
+
+- The person matching, address resolution, and Logs link helpers that AI usage and the search pages share moved into the AI package, so search code uses AI code and never the reverse; an architecture check keeps it that way.
+- The page windows and the rule for when the window before can be compared moved to the core package, and two copies of the same person key and time helpers became one.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### Shared screen pieces moved out of single pages, no change in behavior (2026-12-08)
+
+- The time helpers, the form field, and the form error message that many pages use now live with the app's shared pieces instead of inside the sign-in and overview folders, so pages no longer reach into each other's folders for them.
+- The time presets that every time control offers now live with the rest of the time window code.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### Ingest no longer depends on alerting code, no change in behavior (2026-12-08)
+
+- Ingest now reports a source or job that stops working, and a source storing events without its parser, through two small interfaces of its own; the server connects the alerting code to them when it starts, as before.
+- The outbound address checks that connectors, alerts, and feed updates share moved to the core package, and the quiet-source alerts moved into the alerts package, where they belong.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### Cleaner module layering, no change in behavior (2026-12-08)
+
+- The query engine's access scope now takes a small caller type from the core package instead of the sign-in package's user type, so the engine no longer depends on sign-in code.
+- Group suggestions moved next to the groups API they serve; the single sign-on return address moved next to the rest of single sign-on, and the Dashboard's sections moved to their own module, which removes three import cycles that were hidden inside functions.
+- The overdue days for an open alert are read from the one mapping that Handling and the monthly report show.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### Tool calls, files, domains, and failed calls agree on every page (2026-12-08)
+
+- One rule now decides what counts as a tool call, a failed call, and the name a call is listed under, on the Sessions list, the session summary, and a person's page. A call whose record names no tool counts as a call on its session line, is listed under no name, and, as before, adds nothing to the person page's Tools, MCP servers, Domains, or MCP servers first used in this range.
+- A person's session lines are now the Sessions list's own rows for that person: prompts, tool calls and the top tools, files and domains (from any record of the session, not only tool calls), failed calls, first and last times, and the machine. Records with no session id no longer make a line of their own.
+- "Blocked or failed call" is one count, made on the server: failed calls, plus calls with no result once the session is not open. The Sessions list, the session summary, a person's amber session lines (whose text now says "N blocked or failed" instead of "N failed"), and the person's "Blocked or failed tool calls" flag all show it. The flag now lists machines as its examples (for example "ws-0042: 2") instead of tool names, and a failure in a record with no session id no longer counts, as on the Sessions list.
+- The session summary and People and devices now read the first use of each MCP server through the same query as the Sessions list, which leaves out a resent copy of a record and the plugin's test records.
+- What you will notice: a person's session lines and "Blocked or failed tool calls" flag can show different counts than before (tool calls, failed or blocked calls, files, domains), always matching the Sessions list; the flag's examples name machines; and a New MCP server flag on People and devices or in the session summary no longer appears for a server seen only in a test record or dated by a resent copy.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### One rule for counted tool calls and first MCP use on the person page (2026-12-07)
+
+- The person page's AI section now reads the first use of each MCP server and Claude Code's own bookkeeping calls through the same code as the Sessions list, instead of its own copies. The numbers do not change.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; no data, settings, or update steps change.
+
+### Make the Monthly report each month (2026-12-07)
+
+- Reports has a switch for Admins, **Make the report each month**. When on, the server makes last month's report on the 2nd at 16:00 (the install's time zone), as the Admin who switched it on, with that person's access checked again at each run. It waits while a report is being made or the AI usage numbers are being recalculated.
+- Reports shows who the run is as and how last month's run stands: waiting and why, made with a link to the report, or failed with the reason. A failed run (for example its Admin was disabled) also shows on Health under Background checks failing, tries again each hour, and stops only when a source no longer keeps the whole month.
+- Switching it on or off writes `report.monthly_run_change` to the audit log; each run writes `report.generate` as its Admin. Nothing is sent to any alert target.
+- What you will notice: a "Make the report each month" switch on Reports for Admins, and a Health line if the run cannot make the report.
+- What changes for existing installs: one column is added to the install settings, off by default. To go back, use `update-systemd.sh --rollback` as `docs/install/` describes; the older version leaves the stored switch unused and makes no report by itself.
+
+### Print a Monthly report (2026-12-07)
+
+- A stored Monthly report has a **Print** button. It opens the browser's own print, where Save as PDF makes a file; the printed copy has no top bar, side menu, or buttons, is always in light colors, keeps a card's figures together on one page, and ends with the report id and the first 12 characters of its hash so a paper copy can be matched to the stored report.
+- Every print of a report, from the button, the browser's menu, or the keyboard, writes one `report.print` row to the audit log.
+- What you will notice: a Print button on a Monthly report, a clean light printout or PDF, and the report id and hash line at the end of the report.
+- What changes for existing installs: nothing to do; no setting, data, or update step changes.
+
+### The merge queue waits for the real CI run (2026-12-07)
+
+- Development tooling only. The merge queue now waits up to about an hour for a pull request's CI run instead of about 30 minutes, since the backend job alone can take longer. It also keeps waiting while the newest run it sees is a draft run whose jobs were all skipped, so it no longer stops with "no CI run since ready" before the real run starts.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; this changes a development script only.
+
+### Reports in the rail, the list, and Generate report (2026-12-07)
+
+- The rail has a Reports entry in its bottom cluster, between Health and Settings, for every role. It opens a list of the Monthly reports you may read, each listed under its month with when it was generated, by whom, and the sources it read; a row opens the report. Reports that read a source you cannot read are not listed, and one line says some exist, never how many.
+- Admins and Analysts get Generate report for last month. When it cannot be made now the button is off and a line says why, in the server's words (for example when it opens: 40 hours after the month ends). When any of your sources keeps fewer than 38 days, a line names them with a link to Sources. A report that is generated opens at once. Auditors read reports and do not generate them.
+- On short windows the rail's Pinned and Recent rows now give way 20px sooner (5 rows from 720px tall, 3 from 640px), so the rail still never scrolls with its tenth entry.
+- What you will notice: a Reports entry in the rail, and a Reports page where Admins and Analysts can generate last month's report.
+- What changes for existing installs: nothing changes in data or settings. To go back, `update-systemd.sh --rollback` (see `docs/install/`); reports generated in between stay stored and open on the older version from their address.
+
+### The Monthly report says from when First seen was judged with the right day (2026-12-07)
+
+- The first-seen record behind First seen now begins with the oldest day it holds. On a new install it began on the day of its first fill, and older days loaded after that never moved it back, so a Monthly report could say "First seen is judged against a record that began on December 7" for November, while the First seen flags themselves were right.
+- What you will notice: in a new Monthly report, the First seen note names the record's real first day, which is on or before the month it reports on.
+- What changes for existing installs: the update moves the record's start back to the day of its earliest entry, once; reports made before the update keep the day they were made with. To go back, `update-systemd.sh --rollback` (see `docs/install/`); the older version reads the moved start as it is.
+
+### Monthly report Detections notes name only the sources the matched rules read (2026-12-07)
+
+- In a Monthly report, the note that a silent source may make numbers low now appears under Detections only for the sources the matched rules read (each source whose kind a rule that matched in the month applies to, as the rule runs). Before, every silent source was repeated there. The Sources section, AI usage, and Top risks list silent sources as before, and the month before is still compared over the report's sources.
+- A source marked "Quiet is normal for up to N days" now says so in the Sources table ("Quiet up to 3 days is normal") instead of "None", and in a sentence under it, as a source where quiet is expected already did. A source with no event in the month reads "Sent nothing in October" in the table, as the sentence says, instead of its hours (such as "744 hours") when its silence was judged, or "Sent events in only 0 hours" when it could not be.
+- What you will notice: fewer repeated notes under Detections in a new Monthly report, and the Sources table says where quiet is normal for some days.
+- What changes for existing installs: reports made before this change keep their figures as they were made, so their Detections notes still repeat every silent source and their Sources table still reads "None" for those sources; reports made after it carry the new figures. No setting or data changes. To go back, `update-systemd.sh --rollback` (see `docs/install/`); reports made in between still open on the older version.
+
+### A stored Monthly report opens as a document (2026-12-07)
+
+- A stored Monthly report opens at `/reports/<id>` as one printable column: the month, when its numbers were taken, who made it, and five cards (From events to open alerts, Detections by severity, AI usage, Top risks, Sources) with their figures, simple charts, and the report's own sentences (ADR-0058). It names no person or device.
+- Figures link to the page that takes a range, opened on the month: Logs, Alerts > Handling, and AI usage (each of the five highest-scoring sessions opens AI usage on its day). A link says until when that day's events are kept, and gives way to that line once they are gone. A reader who may not open the report sees Page not found.
+- Reports are not yet in the rail; the list and Generate report come next.
+- What you will notice: nothing yet, unless you open a report's address; the Reports page that lists them comes in a later change.
+- What changes for existing installs: nothing to do; no data or setting changes. To go back, `update-systemd.sh --rollback` (see `docs/install/`).
+
+### Monthly reports can be generated, stored, listed, and read through the API (2026-12-07)
+
+- `POST /api/reports` makes the Monthly report for one whole month over the caller's own sources and stores its figures; `GET /api/reports` lists the reports the caller may read and says whether last month's can be made now, or why not; `GET /api/reports/{id}` opens a stored report with its sentences (ADR-0058). No page calls them yet.
+- Admins and Analysts generate; Auditors read only. A report opens for an Admin or for anyone who may read every source it read; any other is left out of the list (which then says some are hidden, never how many) and is not found.
+- A month's report can be made from 40 hours after the month ends, one at a time, and not while AI usage is being recalculated; it is refused while any source no longer keeps the whole month, naming those sources. Each source needs at least 38 days of retention for that (the default is 30); the install guide says how to raise it, and that a raise brings no removed day back.
+- A stored report never changes: its numbers are compared with the stored report of the month before, never recounted, and the row keeps a SHA-256 of its figures. Generating and opening a report are audited (`report.generate`, `report.view`).
+- What you will notice: nothing visible.
+- What changes for existing installs: one new table in the settings database (`reports`), added at start. To go back, `update-systemd.sh --rollback` (see `docs/install/`) leaves the table in place and unread; reports stored before the rollback open again after rolling forward.
+
+### The coming Monthly report's sentences, from one versioned file of words (2026-12-07)
+
+- Every sentence the Monthly report will print, with no page or route yet (ADR-0058 decision row 9): the five sections' sentences with their forms for one and many, each empty state, each "How this is counted" line, and the notes under a number a silent source may have made low. The words live in one file the server checks whole when it starts, and a stored report keeps the version of the words it was made with.
+- A change from the month before is a percentage only when that month had at least 20 ("up 12% from 1,146 in September"), otherwise both numbers; a figure with no stored month before says "No comparison yet" and why. A cut count or list says "at least", and a number read when the report is made says on which day.
+- Sentences take numbers, days, and names from lists an administrator controls (source ids, catalog services, rule titles) only, never text read from an event. An alert with no severity is never called High.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### The coming Monthly report's figures, each from its page's own rule (2026-12-07)
+
+- The figures the Monthly report will print, with no page or route yet (ADR-0058): events stored and the hours each source sent nothing, Detections (matched events, rule matches, rules that matched, by level, the five busiest rules, "at least" when a run kept only part of its matches), alerts raised in the month by kind and severity and those still open, closed, open now, and overdue now (shared and system-raised alerts only), AI usage (people, services and their status, use per day, sensitive-data signals, the five highest-scoring sessions, the Inventory's counts now), Health's "N of M sources" now, and the top risks.
+- Each figure is read by the function its page calls, over the author's own sources: over the Dashboard's 30 days, every figure equals what Detections, Alerts > Handling, AI usage Activity, the Inventory count, and Health answer, for an Admin and for an Analyst with fewer sources.
+- The figures hold no person, device, address, or row key, whoever makes the report: people are counts, and the five sessions are service, kind, flags with their points, score, and day. When AI usage lists only the newest 5,000 rows, the figures say so with the number of rows in the month; every count covers them all.
+- A source added after the month ended is in no figure of that month, nor in its whole-month check or its silent sources, even when it holds events dated in the month.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### Dashboard says "approved countries not set" one way (2026-12-07)
+
+- With no approved countries set, the Dashboard's top tile "Sign-ins outside approved countries" now shows the same line as the Identity card below it, in place of a number: "Set approved countries", which opens Enrichment, for an administrator, and "Approved countries not set" as plain words for everyone else.
+- The tile no longer links to Enrichment for people who cannot open it, and it keeps its height from the first paint.
+- What you will notice: on the Dashboard, the tile and the Identity card say the same thing when approved countries are not set; only administrators get a link.
+- What changes for existing installs: nothing to do; no setting or stored data changes.
+
+### The host page hides names from viewers without View people in AI usage (2026-12-06)
+
+- On a host's page, a viewer without View people in AI usage no longer sees person names: "What it did" lists each activity without its user (rows that differed only by user are one row, with every event counted), "Users" keeps its number and reads "Hidden", and a record line's summary leaves its user out. The names are left out by the server, so they never reach the browser.
+- On the address and host pages, every "Open in Logs" and "View in Logs" link such a viewer follows filters by addresses and devices, never by a name, and opens the events without their User column.
+- For such a viewer, How it connects names each activity by its outcome or its kind (such as "Sign-out" or "Connection denied"), never by the words of a log line, so its cards count what "What it did" counts.
+- Raw log lines (the example under each activity, the newest line a sign-in or connection card shows on hover) are shown as Logs shows them, and the Logs page's own User filter is unchanged: Logs access is its own permission.
+- Admins and viewers with View people in AI usage see the pages and links as before.
+- What you will notice: without View people in AI usage, names on a host's page read "Hidden", with "Names are hidden. An admin can turn on View people in AI usage for you.", How it connects shows activities by outcome or kind, and Logs opened from either page shows no User column; nothing changes for anyone who has the permission.
+- What changes for existing installs: nothing to do; no setting or stored data changes.
+
+### Volume outlier wording follows the owner's per-row rule (2026-12-06)
+
+- Records the owner's choice of 2026-12-06 that Volume outlier is judged on each row's own days (ADR-0058, D295 amended to the O4 split); the per-row behavior and its wording on the page ship with the note for #853 in this release.
+- What you will notice: nothing visible beyond what the #853 note describes.
+- What changes for existing installs: nothing to do; no setting or stored data changes.
+
+### Every page reads the same time before a range to find who had an address (2026-12-06)
+
+- AI usage's Activity rows, the Inventory, People & devices, the person page and timeline, the AI flow, and the address page's AI services now read the 24 hours before their range for who had an address, as AI usage's panels and AI Watch already did. A use early in a range by someone who signed in shortly before it is named alike on every page; the Activity row used to say "possible", and the person page, timeline, and AI flow left it out.
+- Use is still counted only inside the range. A sign-in more than 24 hours before the range still reaches nobody in it, since no sign-in is assumed to last longer.
+- A range read from the daily AI rollup takes the day before from that day's identity file, so it opens no more events than before.
+- The library's "AI services in use", run from Logs or Ask AI, still reads who had an address only inside its own time range; its description now says so.
+- What you will notice: a person whose sign-in shortly before a range covers AI use in it is named on every page, with the same count everywhere.
+- What changes for existing installs: nothing to do; no setting or stored data changes.
+
+### Two names linked in Identities are one person behind an address (2026-12-06)
+
+- When two names an administrator linked in Settings > Identities (for example `jdoe` and `jordan.doe@example.com`) both held one address during an hour of AI use, or both signed in on the machine that had it, AI pages showed that use as possible with two names. They now name the person, as they already counted that person once. A third person on the address still makes it possible.
+- The link only decides whether names already on your own rows are one person: a viewer who cannot read one of the linked accounts gets nothing from it, and the Logs searches behind AI Watch's numbers and the library's "Which AI services are people using?" hold no Identities value and count the same as the page.
+- What you will notice: on AI usage, AI Watch, People & devices, and the person page, use from an address that two linked names held names that person instead of showing it as possible, so the people counts can rise by one there and the devices without a person fall by one.
+- What changes for existing installs: nothing to do; nothing stored changes and no day is built again.
+
+### The Dashboard's tiles no longer jump or blink while it loads (2026-12-06)
+
+- With no approved countries set, the "Sign-ins outside approved countries" tile now says Not set from the first paint. It used to wait for the sign-ins answer and then grow by two lines, which pushed the whole strip and every section below it down about four seconds after the page opened. The Overview now says whether approved countries are set.
+- Attacks and access is now known to be empty from the first paint when every source it counts that can hold a sign-in went quiet before the window before. A source whose template cannot write a sign-in (a DNS log) no longer counts, so a busy DNS log no longer makes the section draw KPI placeholders that the empty answer then replaced. The Sources list now says which sources can hold sign-ins.
+- Sources that went quiet only during the window before no longer make the section start as its short empty card and then grow into the full section: the section counts that window too, so it now loads as Detections does, by the same rule.
+- What you will notice: the Dashboard's key numbers and sections stay where they first appear while it loads.
+- What changes for existing installs: nothing to do; no setting or stored data changes.
+
+### The address page hides names from viewers without View people in AI usage (2026-12-06)
+
+- On an address's page, a viewer without View people in AI usage no longer sees person names: "What it did" lists each activity without its user (rows that differed only by user are one row, with every event counted), "Users tried" keeps its number and reads "Hidden", the DHCP and VPN history shows "Hidden" for a VPN tunnel's person, and How it connects names the machine that had the address but not the person. The names are left out by the server, so they never reach the browser. Raw log lines (the example under each activity, the newest line under Sign-ins and access) are shown as Logs shows them.
+- Admins and viewers with View people in AI usage see the page as before.
+- What you will notice: without View people in AI usage, names on the address page read "Hidden", with "Names are hidden. An admin can turn on View people in AI usage for you."; nothing changes for anyone who has the permission.
+- What changes for existing installs: nothing to do; no setting or stored data changes.
+
+### A source added late in a day is kept from that day (2026-12-06)
+
+- A source added late in a UTC day that sent nothing until after midnight got its first retention mark a day late, so the monthly report would have called its first month not whole. When retention has removed nothing from the source and its folder holds no older day, the first mark is now no later than the UTC day the source was added (D298, amended by the owner on 2026-12-06).
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing to do; a source that already has its mark keeps it.
+
+### AI usage counts cover the whole range, and the table says when it lists only the newest rows (2026-12-06)
+
+- On a range with more than 5,000 rows, AI usage Activity counted its flagged line and its "rows possible" over the 5,000 newest rows the table lists, so older days read as having nothing flagged. Every count on the page now covers every row of the range. The table still lists the newest 5,000, and its note says so: "Top risks are from the newest 5,000 of N rows" (ADR-0058, the owner's choice of 2026-12-06).
+- How this is counted now says how Volume outlier is judged. A row can get this flag only if that person used that service on at least 7 days in the 30 days before, and those days are still stored.
+- What you will notice: How this is counted says each row is judged on its own for Volume outlier; on a range with more than 5,000 rows, the table's note says how many rows the range holds, and the flagged line covers every day.
+- What changes for existing installs: nothing to do; no setting or stored data changes.
+
+### AI usage Activity reads the kept address observations once (2026-12-06)
+
+- The AI use counts (AI usage Activity, the Dashboard's AI Watch, People & devices, and the person page) read the closed days' address observations from the AI rollup twice in each query: once to find the names that are no person's, once for the rows themselves. They now read them once. Every number, row, and match is the same.
+- What you will notice: AI usage Activity opens a little faster.
+- What changes for existing installs: nothing.
+
+### The coming Monthly report's month, whole-month check, silent sources, and top risks (2026-12-06)
+
+- The rules the Monthly report will be built on, with no page or route yet (ADR-0058): a month is one calendar month in the install's time zone, from midnight on the 1st up to midnight on the next 1st, and a time zone that is not on the hour (+05:30, for example) is refused with "Monthly reports need a time zone on the hour". Last month's report can first be made at 16:00 on the 2nd, so late data is in.
+- A month counts as whole only when every source still holds the day before it (or the day the source was added, when later), judged by what retention really removed and never by the setting as it is now. A source not yet checked by retention, one that keeps fewer than 38 days, and one raised after a shorter setting removed its first days (with the day of that raise) are each named with their reason; any other source whose first days are not kept is named with that plain fact. Every event of the month counts, those dated before the source was added too.
+- The hours each source sent nothing are found over the month by the gap rule, each silence judged on the hours around it, read from 24 hours before the month to 24 hours after it. Sources where quiet is expected are not judged, and silences shorter than a source's "Quiet is normal" days are not counted.
+- Top risks: seven fixed checks in a fixed order on numbers the report prints, the first five that hold. Whether a source was removed during the month is read from the audit log as yes or no only, never a name, count, or day, and counts only on an Admin's report.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### First seen remembers services older than the days kept (2026-12-06)
+
+- First seen and New MCP server were judged against the days the lake still keeps, so a service or MCP server in use for months read as new again once its first days were removed, on AI usage, the Dashboard's AI Watch, People & devices, and the person page. When each AI service and MCP server was first seen, per source, is now kept in a small record in the settings database that outlives the lake day (ADR-0058). It starts from the days kept at the update, holds no person, device, or address, and goes with its source when the source is removed. When the AI service catalog changes which domains a service covers (a custom service added, removed, or added again, or a catalog update), the services that change touches are judged again from the days still kept.
+- What you will notice: nothing at first; from then on, a service or MCP server whose first days retention removes keeps its first-seen time, so it no longer reads First seen or New MCP server again.
+- What changes for existing installs: one small table and one setting are added and filled from the days kept at the first AI rollup run after the update; to go back, `update-systemd.sh --rollback` (see `docs/install/`) leaves them in place and unread, and First seen is judged against the kept days again.
+
+### Alert and AI usage numbers the monthly report will read (2026-12-06)
+
+- `GET /api/alerts/metrics` also gives the alerts raised in the range by kind (`opened_by_kind`) and by severity (`opened_by_severity`), each adding up to `opened`, and how many of them are open now (`opened_open`). Severity is as the store holds it: high, medium, or other.
+- `GET /api/ai/activity` also gives `people` and `devices` over every AI service in the window: a person who used two services counts once, by the same rule as the per-service counts and the AI Watch people tile.
+- The alert numbers can be counted for system-raised and shared alerts only, so a stored report shows every reader of its sources the same count (ADR-0058 decision row 12). No page passes this yet.
+- No existing field changes.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### Health's hourly read serves any range, and silences can be judged on the hours around them (2026-12-06)
+
+- Health's events per source and hour now come from one shared read that takes any range, from its start up to its end. The coming Monthly report reads its month through it, so its "events stored" are counted the way Health counts its 24 hours (ADR-0058). Health's reads of one row per source (events per hour, last received, and the current rate) now make room for every source the viewer reads: past 10,000 sources, the sources sorted last were left out with no sign.
+- The rule that finds hours a source sent nothing can now treat every hour as complete, for a past range, and judge each silence on the 24 hours before it (or after it, when it began before the range), passing over silences already found. Over a month, repeated silences then no longer hide each other. Health keeps its own rule for its 24 hours, so its gaps are the same.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing to do. Nothing stored changes.
+
+### Detections say when their counts are lower bounds (2026-12-06)
+
+- A rule run keeps its first 1,000 matched events. When a run over the Dashboard's window counted more than it kept, the Detections section showed the kept matches as if they were all. Its header now has a small "At least" tag that says on hover which window and rules, for example "In this window, 1 rule stopped at 1,000 matches: Any DNS query. Counts on this card are lower bounds.", and each such rule in Matches by rule says "stopped at 1,000 matches" under its name. A cut run in the window before, which the changes compare against, shows the tag too.
+- The Hosts and people involved table has a Kind column that is never cut ("Host" or "Person", where it showed "H..." and "U..."), and a long rule name in Matches by rule wraps to a second line before it is cut.
+- The section's numbers and its Matches by rule chart come from one count of the window, events dated from its start up to its end, so the chart's totals always equal the cards. A match on a day next to a clock change is now charted on its own day.
+- The Detections answer of the API also gives the matched events by the highest rule level that matched each, how many stored matches have no event time (they are in no count), and how many matches a run keeps. The page does not show the first two yet.
+- What you will notice: an "At least" tag on Detections and "stopped at 1,000 matches" under a rule, when a rule stopped at 1,000 matches; "Host" and "Person" in full in the Hosts and people involved table; long rule names on two lines.
+- What changes for existing installs: nothing to do. Nothing stored changes.
+
+### AI usage says how each person was found (2026-12-05)
+
+- On AI usage > Activity, an Activity by hour row says in a short word beside its person or device how the person was found: "User-ID", "GlobalProtect", "Logon", "Sign-in", "Firewall log", or "Log line". Its hover says it in full, with the source and the time, and when no sign-out was seen or the User-ID sign-in was more than an hour before. A row two people may have been behind says "Possible: 2 people", naming them on hover (only the count without View people in AI usage), and is counted on its own under Services ("4 rows possible"), which lists those rows in the table.
+- Each word opens the address page with a card "Who had this address at" the row's hour: everyone who held the address then, and how each was matched, in the same words.
+- The Logs event detail's "held by" lines say "no sign-out seen" for a GlobalProtect login, a User-ID mapping, or a logon whose end was not seen, where they said "no logout seen" (or "no end seen" for a logon); a DHCP lease still says "no end seen".
+- The demo install now has one User-ID, one GlobalProtect, and one firewall-named example, and a desk that changes hands while it reaches an AI service.
+- What you will notice: a short word beside the person or device on AI usage Activity rows matched through an address, and the "Who had this address at" card it opens.
+- What changes for existing installs: nothing to do. Nothing stored changes.
+
+### Retention records the first day it keeps (2026-12-05)
+
+- Each daily retention run now records, for every source, the first day it still keeps: the newest cutoff it has ever applied, so raising retention later never makes removed days look kept. The first record after the update is the start of the unbroken run of days a source's folder holds that reaches the day of that run (or the day before), else that day, and no earlier than the day after the newest day the integrity ledger saw retention remove, so it is never earlier than the truth. The coming Monthly report checks this record before it counts a month as whole (ADR-0058). A removed source's folder is recorded as it ages out, so a source added again under the same id never claims days it lost meanwhile.
+- What you will notice: nothing visible.
+- What changes for existing installs: one small table is added; to go back, `update-systemd.sh --rollback` (see `docs/install/`); the table is left alone.
+
+### Who had an address hides people without View people in AI usage (2026-12-05)
+
+- The "held by" lines in a log event's detail (who had the event's address at the time: logons, User-ID, GlobalProtect, DHCP leases, and company sign-ins) named people to every viewer. Without View people in AI usage they now show the machine, the kind of match, its times, and its source, and no person: company sign-ins, which are there only to name a person, are left out (ADR-0029 G6). Administrators, and viewers with the permission, see the same lines as before.
+- The address lookup is now one of the routes the View people guard checks.
+- What you will notice: without View people in AI usage, the "held by" lines in a log event's detail show the machine, not the person.
+- What changes for existing installs: nothing to do. Viewers who should keep seeing people on these lines need View people in AI usage, turned on per person on the Users page.
+
+### AI usage says how each person was found (2026-12-05)
+
+- Each Activity by hour row of AI usage now carries how its person was found: named on the firewall's own traffic row (Palo Alto, FortiGate) or on another source's log line, or matched through a GlobalProtect login, a User-ID mapping, a Windows logon, or a Microsoft 365 sign-in on the row's machine. A match carries its start, the source it came from, whether no logout was seen (and the time the hold is assumed to last until), and whether a User-ID mapping was more than an hour old (ADR-0048 L1, L2, L4).
+- A row that more than one person could have made, or that one person held for only part of the time, lists up to three of the people, how many there were, and why: the address changed hands, the mapping covers part of the row, or several people signed in on the machine. These rows are counted apart from people and devices (ADR-0048 C1, C6).
+- Without View people in AI usage the possible people are only counted, never named. An answer that shows their names is audited as a view of people's AI use, like any other name.
+- A device's hours are joined into one Activity by hour row only when they were matched the same way, so a row never mixes hours that name possible people with hours that match no one. The volume outlier and after hours flags, and so the scores, are judged as before, on the hours together.
+- The page shows these labels in a later release; this change adds them to the page's data.
+- What you will notice: on AI usage Activity, a device's Activity by hour row can split in two where some of its hours list possible people and the rest match no one.
+- What changes for existing installs: nothing to do. Nothing stored changes and nothing is built again.
+
+### Health, the Dashboard, and Overview in one order; adding a source twice at once (2026-12-05)
+
+- Health's agent list, the hooks plugin's queue depth and sequence gaps, and watched devices could come back in a different order from one load to the next when machines tied (the same last report time), and a queue reported twice at one instant could show either depth. Each of these queries now breaks ties by source and machine (and a queue by the larger depth), so the same rows come back in the same order every time.
+- The Overview's recent detections, the Dashboard's admin change lists behind the Role grants and Conditional Access tiles, and your saved dashboards break ties in time by an id or a key, so the first of two dashboards made at the same moment is always the same one.
+- Health's "N events never arrived" for the Claude hooks plugin counted only the gaps among the 500 newest across all machines, so a machine with many gaps showed too low a number, and a machine whose gaps were older could list none. The total now counts every gap over the 8 days, and each machine lists its own 5 newest.
+- Adding a source whose name another administrator added at the same moment, from a second server process on the same data folder, now answers "A source named ... already exists" instead of a server error.
+- What you will notice: Health's agent list and the lists above no longer change order when you reload the page, and a hooks plugin machine with many gaps can show a higher "never arrived" number than before (the right one).
+- What changes for existing installs: nothing to do; no data, config, or update step changes.
+
+### The server's own activity source is created once (2026-12-05)
+
+- On a new install, a refused sign-in or ingest token and the server's first write of its own activity could both try to create the built-in server activity source at the same moment. The second try failed, so that one refusal answered 400 in place of 401 and its record was lost. The source is now created by one writer at a time.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing; the built-in source already exists after the first start.
+
+### AI pages name the person behind an address only when one person had it the whole time (2026-12-05)
+
+- Firewall, DNS, and proxy logs often name only an address. The AI pages find who had the address at the time from GlobalProtect logins, User-ID, Windows logons, and sign-ins on the machine. Until now the newest person seen on the address in an hour was named for all of that hour's use, so a handover at 9:30 put the 9:10 use under the later person.
+- Now a person is named only when that one person held the address from the first to the last event of a row (one service, one address, one hour).
+- The main reason a name is kept: nobody else logged on to the address and the person did not log out. A workstation's own account (`WS-0042$`) and service accounts log on to an address many times an hour whoever sits at the machine; they are not people, so neither their logons nor their logouts ever end a person's hold. The person who logged on in the morning keeps the address until another person logs on, a logout is seen, or 12 hours pass (24 for a GlobalProtect login).
+- The main reason a name is lost: more than one person could have had the address during the row. That is a handover inside the row, two people mapped to the address at the same time, or a login or logout inside the row. The use then counts under the device or address, with no name (ADR-0048 rows C1, C2, T5).
+- An address that goes from one machine to another and back within an hour is neither machine's for that stretch, so a sign-in on one of them does not name its person for use that may have come from the other.
+- A stronger source still decides when sources disagree: a GlobalProtect login, then User-ID, then a Windows logon. One person under two forms of a name (`EXAMPLE\alice` and `alice@example.com`) is one person when the domain is an organization domain.
+- One rule on every page that reads it: AI usage, the Dashboard's AI Watch and the Logs queries behind its numbers, the Inventory, People & devices, a person's page and timeline, an address's AI services, the AI flow, and the AI watch check.
+- The "held by" lines in a log event's detail read every login as before; two logins on one address in the same second now both show, and a machine account's logon shows as the machine, not as the end of the person's line.
+- What you will notice: on the AI pages, use from a single-person workstation that had no name because the machine's own account logged on after the person now shows under that person. Use from an address that changed hands inside the hour shows under the device or address instead of the later person. A count of people can change either way.
+- What changes for existing installs: nothing to do. Nothing stored changes and nothing is built again.
+
+### Detections and People & devices count every stored rule match (2026-12-05)
+
+- The Dashboard's Detections section took its numbers from a list cut at 5,000 matches for the window and the window before together (3,000 and 3,000 showed 3,000 and 2,000), read from the install's newest 20,000 match rows before the viewer's sources were applied, so a viewer of a quiet source could see none of its matches. It now counts every stored match on the viewer's sources: matched events, rule matches, rules that matched, hosts and users involved, the chart by rule, and the involved table.
+- People & devices took its rule points from the install's newest 20,000 matches of any date. It now reads every match in the chosen range, and so do the rule match badges of a person's, host's, or address's graph. All three read matches through one function, so they cannot disagree.
+- The windows of the Dashboard sections and of Microsoft 365 > Overview end at the same clock as every other page's.
+- Not changed: a rule run still keeps its first 1,000 matched events, as its run page says ("first 1000 kept"), so the Dashboard counts the kept ones of such a run.
+- What you will notice: on an install with more than 5,000 rule matches in a window and the one before it, Detections shows the higher, correct numbers; elsewhere nothing changes.
+- What changes for existing installs: nothing.
+
+### For developers: the screenshot script waits for the list it shoots (2026-12-05)
+
+- `scripts/screenshots/capture.py` waits for the answer to its own Logs search and for the command palette's People group before it takes those two pictures. It could shoot the rows of the search the page ran first, or the palette before the People group had arrived.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### Health counts every source's hours on a very large install (2026-12-05)
+
+- Health, the Dashboard's sources section, and the Sources list read each source's hourly counts as one row per source. Before, the read was one row per source and hour with a limit of 100,000 rows, reached with about 520 sources that send every hour (192 hours are read); past it the sources last in name order lost their newest hours, so they could show a gap or a low 24-hour total that was not real, with no sign.
+- Measured on the full-size synthetic lake: the same numbers for every source and hour, and no slower.
+- What you will notice: nothing on an install with fewer than about 520 sources. On a larger one, the 24-hour totals and gaps of the last sources in the list are right.
+- What changes for existing installs: nothing.
+
+### For developers: the View people in AI usage guard reads the app's own routes (2026-12-05)
+
+- The test that keeps people's names from viewers without View people in AI usage listed the routes it checked by hand, so a new route that returned a person and was left off the list failed nothing. A route that masks now says so in the route table (`dependencies=[MasksAiPeople]`, `api/access.py`), and `test_ai_people_masking.py` walks the table the app builds: a marked route with no masking case fails, and every other route a viewer without the permission can reach is asked as an analyst and as an auditor and fails when it names a seeded person (it is asked once per value of every query parameter that is a choice), cannot be asked, has an optional query parameter named nowhere, or answers a write, unless the test's one exemption list names it with the reason.
+- The mark runs nothing per request, and no route answers differently: on the demo, every GET route and the two marked alert writes gave the same answers before and after as an administrator, an analyst without the permission, and an auditor.
+- The walk found no route that gives a name it was decided to hide. It lists three Investigate routes (the entity summary, the top bar search, a person's hosts) that show names from AI sources the caller reads, as Logs does; whether those are masked is the owner's to decide, and the exemption list says so beside each.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### The same answer on every run, and two alert item fixes (2026-12-05)
+
+- A person's, address's, or host's "How it connects" graph, a person's timeline, the likely cause beside an event, and the people and devices on an alert from a scheduled search or rule could differ from one load to the next: rows that tied (the same count, the same instant) came back in any order, and where a list is cut to its first rows, different rows made the cut. Each of these queries now breaks ties by name or id, so the same rows come back in the same order every time. The same was done for the refusal alert's address list, the entity page's activity list and example lines, and four lists that feed the Dashboard and People & devices.
+- A Claude session on a person's timeline that ran on two devices now always names the same one (the first by name).
+- AI Watch: when a burst alert's detail had no room left for "After a call to MCP server ...", the sentence was cut off and the MCP failure alert it stood for was still left out. Now the sentence is added whole or not at all, and when it does not fit, the MCP failure alert is raised as its own alert.
+- On upgrade, the check that retires alerts after a rule change and the step that groups older alerts now read an AI agent alert's reference the same way.
+- What you will notice: an entity's graph, a person's timeline, and the names on an alert no longer change when you reload the page.
+- What changes for existing installs: nothing to do; no data, config, or update step changes.
+
+### Fixed: a null in a source change, starting with `python -m app.main`, and one alert target limit (2026-12-05)
+
+- `PATCH /api/sources/{id}` answered 500 when the body held only a null for the label map, the time zone, the retention days, or the connector settings. Null is now refused with the usual 422 for every field that cannot be empty, alone or beside another change (which is then not made either; before, the null was dropped without a word). Null keeps its meaning for the two fields that have one: `template_id` (the generic parser) and `quiet_ok_days` (off). The web app never sends such a body. Every other PATCH and PUT body was checked the same way, each field null in turn: none answers with a server error.
+- A server started with `python -m app.main` ran, but its Microsoft 365 rollup failed on every pass. It now runs as `app-server` does, which stays the documented way to start.
+- For developers: the limit of 10 alert targets per setting is written once (it was in four modules and seven request bodies), and the Attacks and access address limit (100,000, D143) has its own name, apart from the Microsoft 365 sign-in limit (5,000).
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### A copied data folder no longer stores an hour twice; Copilot records keep one key order (2026-12-05)
+
+- A data folder restored by copying its files (a copied Docker volume, `rsync`, `cp -a`, a move to another disk or path) gave the spool files new inode numbers, and the next start read the current hour's received records again: every event of that hour from the syslog listener, OpenTelemetry sources, and the browser extension was stored twice. A spool file is now known by its source and file name and checked by its content, never by inode number or folder, so the copy reads on from where the original stopped.
+- All three kinds of spool file now have one reader and one rule. It also closes two more cases: a new syslog spool file that got the name and the inode number of a deleted one (possible after `app-admin restore` within the same hour) had its first records skipped and is now read from its start; and after the data folder was moved to another path, an OpenTelemetry or browser spool file that had been read was never removed once its hour was over.
+- Watched log files are identified as before (device and inode with content checks, for rotation), `.evtx` files by content, Loki and API connectors by time. `docs/install/backup.md` has a new section on copying the data folder.
+- A stored Microsoft 365 Copilot record's `raw` listed three of its keys (`AppHost`, `AppIdentity`, `ThreadId`) in an order that changed with each server start. The keys are now kept in the order Microsoft sent them, top level and inside `CopilotEventData`. The allowlist of kept fields is unchanged.
+- What you will notice: after restoring by copying the data folder, the last hour's events are no longer doubled. In the raw view of a Copilot record the keys always come in the same order.
+- What changes for existing installs: nothing to do. The read positions of spool files gain a content check the first time each is used after the update; no database change. Copilot records stored from now on may list `CopilotEventData` and its first keys in another order than older records; the fields and values are the same, and records already stored are not rewritten. To go back, `update-systemd.sh --rollback` (or the previous image) as in `docs/install/`: the positions the older version reads are still written, so it reads on. A copy of the data folder made before this update and restored later still reads its spool files again once (it has no content check recorded).
+
+### For developers: the AI usage API is one module per area (2026-12-04)
+
+- `backend/app/api/ai.py` was 1,413 lines before the split. It now holds AI usage Activity, the service catalog with its review status and data level, and MCP rules. AI Watch (the Dashboard summary, the watch settings, its status and Check now) is in `ai_watch.py`; Claude Code sessions, Claude accounts, and one person's AI activity are in `ai_agents.py`; the Inventory with its count, export, and exclusions is in `ai_inventory.py`. Every route keeps its address, method, place in the route table, sign-in rule, View people in AI usage masking, and audit row.
+- Second copies are gone: the ten written-out audit calls of these routers use the one helper in `api/access.py`; accounts, the Inventory, and a person's AI activity ask one function which telemetry and Microsoft 365 sources the caller may read; a session and its summary are masked by one function; the Inventory export takes the review statuses and the Inventory types from the lists the rest of the code uses. One tuple that nothing used is gone.
+- Across the API: "an analyst or an administrator" is one dependency in `api/access.py` (nine routers each defined their own), seven more routers (alert targets, dashboards, the library, live search, schedules, providers, saved searches) write their audit rows through the one helper in place of a copy each, the AI routes read the caller's sources through one function, and two sets in `core/schema.py` that nothing read are gone.
+- In `/api/openapi.json`, five schemas whose class name another router also uses are named by their new module: `app__api__ai__WatchIn`, `WatchOut`, `CardOut`, and `DayOut` are now `app__api__ai_watch__...`, and `app__api__ai__CountOut` is `app__api__ai_agents__CountOut`. Paths, fields, and `docs/api.md` are the same.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### For developers: AI Watch's hourly steps live in their own file (2026-12-04)
+
+- `backend/app/ai/watch.py` was 1,052 lines. It now holds the check itself (settings, new events, the hourly review); `watch_base.py` holds what the steps share (raising items and messages) and the hourly agents and detections steps, their text unchanged.
+- AI Watch tells a host name from an address with the function the other pages use instead of its own copy, the hourly review reads the catalog once, and AI Watch's summary reads times with the function Accounts already had.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### For developers: scheduled searches are two modules (2026-12-04)
+
+- `backend/app/search/schedules.py` (1,145 lines) now holds running a schedule: the checks before a run, the run, its flag, its alert item, and its messages. What a schedule and a run are (the stored records), and making, changing, listing, and deleting schedules and their alert targets (`ScheduleDefinitions`, which `ScheduleService` extends), are in `schedule_definitions.py`. Every method keeps its name, the moved ones keep their text, and callers still ask `ScheduleService` for all of it.
+- Second copies are gone: scheduled runs and the rules re-run after a reparse ask one function who and which devices their events are about (the same query was written out twice), and a panel's view (table or bars) is defined once, with the dashboards; a new schedule and a changed one check their parameters in one function; the Dashboard's list of paused schedules uses the schedules' own rule for who sees one.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### For developers: the Dashboard sections' file is under the size limit, with fewer second copies (2026-12-04)
+
+- `backend/app/search/dashboard.py` was 1,045 lines. How the sections read events (`_Run`, `fact_run`, `first_events`) moved, text unchanged, to `dashboard_run.py`; everything else stays where it was.
+- Two names nothing read are gone, and the Dashboard code now takes the event's host, its time, the VPN templates, and the Microsoft 365 audit templates from the one place that already defined each. Every query text is the same as before.
+- `app.core.clock` has the one `zone()` (a time zone by name, UTC when it is not one) that the Dashboard, Ask, and the alert items each wrote out, and `app.core.times` has `utc_of()`, which reads a result cell through the `utc()` already there, where the live tail, the events around a moment, and the admin change view each wrote the rule out again. `auth_facts` takes the event's time from `drill.TS` instead of a second definition.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### For developers: the query engine is split into focused modules (2026-12-04)
+
+- `backend/app/engine/duckdb.py` (1,496 lines) keeps the query connection: how it is opened and limited, the statement check, the lock, and the run of a query. What a query reads has a module of its own (`engine/reads.py`): its scope, the list of files that scope reads, and the views and tables a connection gets over them. The code is the same, moved; a connection is configured, given its macros and views, and locked in the same order with the same settings.
+- Removed on the way: two second copies of the rule for which source folders a scope may read (the lake, the rollups, and today's rollup folders now share one), a second copy of the list of sources a result names, three second copies of how a Parquet footer fact is kept per file version, a second copy of the day folders a time range touches, the extra reads of a query's profile (one for a normal query, two for a traced one), and a parameter nothing used.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### The entity search code is three modules (2026-12-04)
+
+- For developers: `backend/app/search/entities.py` (1,123 lines) is now `entities.py` (entity risk, the rule matches it reads, and the person filters), `entity_graph.py` (one entity's graph, the lane cards and their builder, and the sign-in rule of the entity pages), and `ai_graph.py` (the AI flow). No query text, answer, or audit row changes.
+- Second copies removed: the address test that this file and the alerts router each kept is `app.core.net.is_ip`; the SQL literal helpers `quote` and `lit_list` are `search.drill.lit` and `lits`, which already existed; the AI flow's Claude Code and MCP inventory rows are written once for the flow from events and the flow from the rollup. The unused type `GraphKind` and one assignment that was overwritten at once are gone.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### For developers: the app factory is one module per job (2026-12-04)
+
+- `backend/app/main.py` (1,273 lines) now holds the app factory and the server's start only. The background loops and the start and stop around them are in `background.py`, the status and code of each typed error and the handlers that write them in `http_errors.py`, the routers in their matching order in `routers.py`, and the serving of the built web UI in `web_ui.py`. Every start-up step, middleware, route, error answer, and shutdown step is in the same order as before.
+- The schedule loop wrote the same four lines out for each of its eight jobs; it is now one loop over the list of jobs, in the same order, with the same log names, every 30 seconds.
+- `scripts/bench_compare.py` turns off the background refresh of a timed server in the module that now holds the refresh loop, and still does so for a tree from before this change.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### For developers: the settings database's migrations live in their own files (2026-12-04)
+
+- `backend/app/meta/db.py` was 1,504 lines, most of them the list of migrations. It now holds the database class and the joined list; the migrations are in `migrations_1_to_58.py` (the schema as v0.3.0 released it) and `migrations_59_on.py`, their text unchanged, and the three that rebuild a table are in `table_rebuilds.py`, where one function now does the rebuild that was written out three times.
+- A new or updated install ends with the same database schema as before, step by step.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### For developers: the ingest watcher is split into focused modules (2026-12-04)
+
+- `backend/app/ingest/watcher.py` (1,349 lines) keeps the pass over the sources. What each kind of source needs has a module of its own: text files, one reader per file, Windows event log files, spool files, Loki and API sources, the source status, and what they all share. The code is the same, moved.
+- Removed on the way: ten second copies (the Loki position save, the wait for a short or gapped Windows event log file, the lookup of a file under another device number, a source's own record for an open file, the check whether a held file's name points elsewhere, the step that keeps a Loki line's labels, the column list of the read positions, the syslog message limit, the longest stored line, the time format of two connectors) and five functions and six constants nothing used.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### For developers: alert items are four modules (2026-12-04)
+
+- `backend/app/alerts/items.py` (1,127 lines) is now four modules: `item_records.py` (an alert, a line of its history, a mute, and how a stored row is read), `item_reading.py` (who may know an alert exists, the lists, and a single alert), `item_decisions.py` (close, reopen, mute), and `items.py` (raising, grouping, and the fixes run once at start). `AlertItems` is the same class with the same methods, and every alert, state, and audit row is written as before.
+- Second copies are one: the five places that wrote the `alert.close` audit row call one writer; closing every open alert about a subject is one function for a person's decision and the server's; the note of an alert closed as Superseded by rule change takes its words from the reason's label; and on Alerts, "not reviewed" is read from the status each alert shows. Four names that nothing used are gone.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### For developers: the sources API is one module per area (2026-12-04)
+
+- `backend/app/api/sources.py` (1,290 lines) now holds the source list and its changes only. What an OTLP source's senders install (the collector config, the hooks plugin, the ingest token) is in `source_senders.py`, connector tests and stored credentials in `source_connectors.py`, quiet and vendor alert settings in `source_alerts.py`, and reparse jobs in `source_reparse.py`. Every route keeps its address, method, sign-in rule, and audit row.
+- Second copies are gone: one helper writes a caller's audit row (it replaces 18 written-out calls in these routers and two identical helpers on other pages), the source store looks a source up by id in one place (it did so in seven, and the routers in three more), schedules and sources shape a delivery list with one function, the Claude plugins page and the plugin download ask one function whether the server serves its own certificate, and a source change no longer lists its fields twice.
+- In `/api/openapi.json`, the schemas `app__api__sources__WatchIn` and `app__api__sources__WatchOut` are now `app__api__source_alerts__WatchIn` and `app__api__source_alerts__WatchOut` (the document names a schema by its module when two share a name). Paths, fields, and `docs/api.md` are the same.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### For developers: the web app's API client is one module per area (2026-12-04)
+
+- `frontend/src/lib/api.ts` (3,828 lines) is now the folder `frontend/src/lib/api/`: the request core and eleven area modules (sign-in and users, sources, parser templates, Logs and search, Ask AI, alerts, rules and schedules, AI usage, people and devices, the Dashboard, the install's settings and health). Pages import from `@/lib/api` as before, and every request is the same.
+- Five calls that nothing used are gone, with the two types only they used, and so are second copies: the address location shape written out twice, a second way to write a time window into an address, a second "list or nothing" helper on the Dashboard, and the live search's own reading of an error answer.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### For developers: a code comment uses a documentation address (2026-11-28)
+
+- The example address in a comment of the component that keeps ids and addresses unbroken in a sentence is now `192.0.2.39`, from the range set aside for documentation.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
 ## v0.4.0 (2026-11-28)
 
 ### What you will notice

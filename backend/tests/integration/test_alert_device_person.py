@@ -116,3 +116,67 @@ def test_review_status_follows_the_catalog(lab: dict[str, Any]) -> None:  # noqa
     # Items that are not about a service or MCP server have no status.
     other = lab["app"].state.alert_items.raise_item("gap", "dns", "dns stopped sending")
     assert _get(lab["admin"], other.item_id)["review_status"] is None
+
+
+def test_the_not_reviewed_list_is_the_status_each_item_shows(
+    lab: dict[str, Any],  # noqa: F811
+) -> None:
+    """One reading of an item's review state: the "not reviewed" list and the review items
+    of the summary lines hold exactly the items whose shown status is unreviewed or unknown."""
+    cat, store = lab["app"].state.ai_catalog, lab["app"].state.alert_items
+    cat.set_status("chatgpt", "approved", "", "admin")
+    cat.set_status("deepseek", "not_approved", "", "admin")
+    cat.set_mcp_rule("wiki", "approved", "", "admin")
+    cat.set_mcp_rule("paste-*", "not_approved", "", "admin")
+    subjects = [
+        "service:gemini", "service:chatgpt", "service:deepseek", "service:no_such_service",
+        "mcp:files", "mcp:wiki", "mcp:paste-share", "agent:cc|ws-0101", "sensitive:ws-0101",
+    ]  # fmt: skip
+    for s in subjects:
+        store.raise_item("ai_watch", s, f"About {s}", ref_id=s, sources=["lin_auth"])
+    store.raise_item("gap", "service:gemini", "A gap with a service's words", sources=["lin_auth"])
+    a = lab["admin"]
+    listed = a.get("/api/alerts", params={"state": "all"}).json()["items"]
+    every = [i for i in listed if i["title"].startswith(("About ", "A gap with "))]
+    shown = {(i["kind"], i["subject"]): i["review_status"] for i in every}
+    assert shown == {
+        ("ai_watch", "service:gemini"): "unreviewed",
+        ("ai_watch", "service:chatgpt"): "approved",
+        ("ai_watch", "service:deepseek"): "not_approved",
+        ("ai_watch", "service:no_such_service"): "unknown",
+        ("ai_watch", "mcp:files"): "unreviewed",
+        ("ai_watch", "mcp:wiki"): "approved",
+        ("ai_watch", "mcp:paste-share"): "not_approved",
+        ("ai_watch", "agent:cc|ws-0101"): None,
+        ("ai_watch", "sensitive:ws-0101"): None,
+        ("gap", "service:gemini"): None,
+    }
+    waiting = {i["item_id"] for i in every if i["review_status"] in ("unreviewed", "unknown")}
+    assert len(waiting) == 3
+    review = a.get("/api/alerts", params={"state": "all", "unreviewed": True}).json()["items"]
+    assert {i["item_id"] for i in review} == waiting
+    assert set(a.get("/api/alerts/lines?limit=20").json()["review"]) == waiting
+
+
+def test_only_service_and_mcp_server_items_ask_who_was_on_the_device(
+    lab: dict[str, Any],  # noqa: F811
+) -> None:
+    LakeWriter(lab["app"].state.engine._lake).write([_hook("erin@example.com", HOST, 40)])
+    store = lab["app"].state.alert_items
+    span = {"range_start": (NOW - timedelta(days=7)).isoformat(), "range_end": NOW.isoformat()}
+
+    def people(kind: str, subject: str) -> list[Any]:
+        item = store.raise_item(
+            kind, subject, f"About {subject}", ref_id=subject, devices=[HOST],
+            sources=["lin_auth"], **span,
+        )  # fmt: skip
+        got: list[Any] = _get(lab["admin"], item.item_id)["device_people"]
+        return got
+
+    named = [{"device": HOST, "level": "attributed", "people": ["erin@example.com"], "count": 1,
+              "how": "hooks"}]  # fmt: skip
+    assert people("ai_watch", "service:gemini") == named
+    assert people("ai_watch", "mcp:files") == named
+    assert people("ai_watch", f"agent:cc|{HOST}") == []
+    assert people("ai_watch", f"sensitive:{HOST}") == []
+    assert people("rule", "service:gemini") == []  # the words alone do not make it one

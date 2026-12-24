@@ -592,6 +592,13 @@ describe("A person's AI activity (D189)", () => {
     expect(within(page).getByRole("region", { name: "Claude Code sessions" })).toHaveTextContent(
       "1 prompt; 5 tool calls (Bash, Edit, WebFetch)",
     );
+    // "Blocked or failed call" is the server's count (`blocked`), as on the Sessions list.
+    const lines = within(page).getByRole("region", { name: "Claude Code sessions" });
+    expect(within(lines).getByText(/WebFetch.*; 1 blocked or failed$/)).toHaveClass("text-warn");
+    expect(
+      within(lines).getByText("0 prompts; 1 tool call (Read); 1 blocked or failed"),
+    ).toHaveClass("text-warn");
+    expect(within(lines).getByText("0 prompts; 1 tool call (Grep)")).not.toHaveClass("text-warn");
     expect(within(page).getByRole("region", { name: "Commands" })).toHaveTextContent("git");
     expect(within(page).getByRole("region", { name: "MCP servers" })).toHaveTextContent(
       "No MCP servers",

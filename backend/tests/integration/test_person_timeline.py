@@ -4,8 +4,8 @@ opening its own events."""
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.ai.identity import IdentityMap
 from app.ingest.writer import LakeWriter
-from app.search.identity import IdentityMap
 from app.search.timeline import timeline
 from tests.integration.test_around_event import _signin
 from tests.integration.test_m365_consents import _write
@@ -28,7 +28,9 @@ def test_timeline_joins_forms_and_counts_m365_once(tmp_path: Path) -> None:
         ]
     )
     ident = IdentityMap(domains=["example.com"])
-    t = timeline(engine, None, ident, [], "erin@example.com", START, END)
+    t = timeline(
+        engine, None, ident, [], "erin@example.com", START, END, aliases=ident.alias_values()
+    )
     assert t.person == "erin"
     assert {"Erin@example.com", "EXAMPLE\\erin"} <= set(t.forms)
     kinds = [r.kind for r in t.rows]

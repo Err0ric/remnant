@@ -38,6 +38,7 @@ if ! uv run python "$ROOT/scripts/demo/load.py" --url "$URL" --logs "$DEMO/logs"
   echo "load failed; server log: $DEMO/server.log" >&2
   exit 1
 fi
+python3 "$ROOT/scripts/demo/report.py" "$DEMO/state" >/dev/null  # a stored Monthly report
 echo "demo ready: $URL  (server log: $DEMO/server.log)"
 echo "sign in as admin; the password for this run is in $DEMO/state/dev-account.json"
 if [ "${DEMO_DETACH:-0}" = 1 ]; then

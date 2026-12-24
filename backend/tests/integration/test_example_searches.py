@@ -2,17 +2,18 @@
 pass the guard, and answer on fixture data."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.ai.addresses import OBS_SQL, address_ctes, join_addr
+from app.ai.identity import IdentityMap
 from app.core.config import load_config
 from app.engine.duckdb import QueryScope
 from app.main import create_app
-from app.search.addresses import OBS_SQL
 from app.search.library import LIBRARY_DIR, load_dir
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -299,6 +300,40 @@ def test_built_in_resolution_names_what_the_example_search_names(client: TestCli
     found, _ = client.app.state.ai_usage.all_services(QueryScope(None, start, end))  # type: ignore[attr-defined]  # the app under test
     machines = {(u.service.id, m) for u in found for m in u.top_machines}
     assert {("chatgpt", "LAPTOP-A"), ("claude", "LAPTOP-B")} <= machines
+
+
+PERSON_SQL = f"""WITH need AS (
+  SELECT $ip::VARCHAR AS ip, $f::TIMESTAMPTZ AS t, $f::TIMESTAMPTZ AS first_t,
+         $l::TIMESTAMPTZ AS last_t
+),
+{address_ctes("need", org="['']")}
+SELECT coalesce(level, 'none'), addr_w.who, mnames FROM need {join_addr("need")}"""  # fixed text
+
+
+def test_built_in_never_names_another_person_than_who_had_ip(client: TestClient) -> None:
+    """ADR-0048 reference test, over who_had_ip's VPN tunnel rows: at any moment inside a
+    row the library gives a person, and for a use row inside it, the built-in names that
+    person; where the library has no row it names nobody; nobody else is ever named."""
+    engine = client.app.state.engine  # type: ignore[attr-defined]  # the test app
+    scope = QueryScope(["gp"], _at(RANGE["start"]), _at(RANGE["end"]))
+
+    def built_in(ip: str, first: datetime, last: datetime) -> tuple[str, str | None, Any]:
+        times = {"ip": ip, "f": first, "l": last, **IdentityMap().alias_values()}
+        (row,) = engine.run(PERSON_SQL, scope, times).rows
+        return str(row[0]), row[1], row[2]
+
+    tunnels = [r for r in rows(run(client, "who_had_ip", ip="10.30.0.9")) if r["person"]]
+    assert len(tunnels) == 2
+    for r in tunnels:
+        first, last = _at(r["first_seen"]), _at(r["last_seen"])
+        inside = first + (last - first) / 2
+        for f, la in ((first, first), (inside, inside), (first, inside)):
+            assert built_in("10.30.0.9", f, la)[:2] == ("attributed", r["person"]), (r, f, la)
+    # After the logout at 09:00 the library has no row and the built-in names nobody.
+    hour = datetime(2026, 10, 9, 9, tzinfo=UTC)
+    assert built_in("10.30.0.9", hour, hour + timedelta(minutes=10)) == ("none", None, None)
+    last_minutes = built_in("10.30.0.9", hour - timedelta(minutes=5), hour - timedelta(seconds=1))
+    assert last_minutes[:2] == ("attributed", "erin")
 
 
 def test_who_had_an_address_starts_a_new_row_after_an_end_line(client: TestClient) -> None:

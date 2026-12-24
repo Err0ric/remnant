@@ -32,4 +32,17 @@ describe("Users and Hosts cards on host and address pages", () => {
     );
     expect(finding({ ...host, succeeded_by_line: 0 }, "the last 7 days")).toContain("3 succeeded.");
   });
+
+  it("names no line-named card where How it connects names none (no View people)", () => {
+    const host = {
+      ...s,
+      kind: "host",
+      succeeded: 3,
+      succeeded_by_line: 1,
+      lines_named: false,
+    } as EntitySummary;
+    const said = finding(host, "the last 7 days");
+    expect(said).toContain("3 succeeded (1 of them on cards named by their template).");
+    expect(said).not.toContain("own line");
+  });
 });

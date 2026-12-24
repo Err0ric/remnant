@@ -12,6 +12,7 @@ from typing import Annotated
 
 import anyio
 from fastapi import Depends, Request
+from starlette.concurrency import run_in_threadpool
 
 from app.ai.people_view import can_view_people
 from app.auth import auditor_sql
@@ -26,6 +27,8 @@ from app.core.errors import (
     InteractiveRequiredError,
     SetupRequiredError,
 )
+from app.engine.views import covers, permitted_sources
+from app.meta.audit import Outcome
 
 SESSION_COOKIE = "session"
 CSRF_HEADER = "X-CSRF-Token"
@@ -114,6 +117,48 @@ async def current_user(request: Request) -> User:
     return await _off_pool(_current_user, request)
 
 
+def _access_now(request: Request, sql: bool) -> tuple[User, list[str] | None] | None:
+    try:
+        user = _current_user(request)
+    except AuthRequiredError:
+        return None
+    return _reads(request, user, sql)
+
+
+def _reads(request: Request, user: User, sql: bool) -> tuple[User, list[str] | None] | None:
+    meta = request.app.state.meta
+    if sql and user.role == "auditor" and not auditor_sql.enabled(meta):
+        return None
+    return user, permitted_sources(meta, user)
+
+
+def _account_now(request: Request, user_id: str) -> tuple[User, list[str] | None] | None:
+    user = request.app.state.auth.users.get(user_id)
+    return None if user is None or user.disabled else _reads(request, user, True)
+
+
+async def access_now(request: Request, sql: bool) -> tuple[User, list[str] | None] | None:
+    """Who a stream that is still open belongs to now, and the sources they may read (None:
+    every source). None once they signed out, the session ended, the account was disabled,
+    or (`sql`) an Auditor may no longer run SQL. One read on the sign-in threads, so no wait
+    for a query slot stands between it and what is sent on its word."""
+    return await anyio.to_thread.run_sync(_access_now, request, sql, limiter=_limiter())
+
+
+async def still_may(request: Request, held: list[str] | None, job_of: str | None = None) -> User:
+    """The caller as they are now, right before they are given what took a while to make (a
+    model's words, a batch of queries), or before its next step: refused once they may not
+    run SQL here or no longer read every source they could (`held`) when it began. A job
+    (`job_of`, its asker) goes by the account alone: it outlives the sign-in (D269)."""
+    if job_of is None:
+        now_may = await access_now(request, sql=True)
+    else:  # a job has an event loop of its own, and `_limiter` wakes no other than the server's
+        now_may = await anyio.to_thread.run_sync(_account_now, request, job_of)
+    if now_may is None or not covers(now_may[1], held):
+        raise ForbiddenError("Your access changed while this was running. Ask again.")
+    return now_may[0]
+
+
 def _interactive_user(request: Request) -> User:
     user = _current_user(request)
     if getattr(request.state, "via", None) == "bearer":
@@ -144,10 +189,22 @@ def require_role(*roles: Role) -> Callable[[Request], Awaitable[User]]:
     async def check(request: Request) -> User:
         return await _off_pool(_check, request)
 
+    setattr(check, "roles", roles)  # noqa: B010  # read from the route table: `masks_ai_people`
     return check
 
 
 NEEDS_AI_PEOPLE = "Needs View people in AI usage"
+
+
+async def masks_ai_people() -> None:
+    """On a route (`dependencies=[MasksAiPeople]`): its answers hold people from AI usage,
+    and it masks them, or refuses, for a caller without View people in AI usage (ADR-0029
+    G2, D242). It runs nothing. The route table carries it, so the guard's routes are the
+    app's own: `test_ai_people_masking.py` walks the table, proves each route that has it,
+    and asks every other route a caller without the permission can reach."""
+
+
+MasksAiPeople = Depends(masks_ai_people)
 
 
 def require_ai_people(request: Request, user: User) -> None:
@@ -200,7 +257,24 @@ def client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
+async def audit(
+    request: Request,
+    user: User,
+    action: str,
+    detail: dict[str, object],
+    outcome: Outcome = "success",
+) -> None:
+    """One audit row for what this caller did (CLAUDE.md rule 14), off the event loop. It is
+    written also when the caller has just left, which cancels a stream where it stands."""
+    auth: AuthService = request.app.state.auth
+    with anyio.CancelScope(shield=True):
+        await run_in_threadpool(
+            auth.audit.write, action, outcome, user.user_id, client_ip(request), detail
+        )
+
+
 CurrentUser = Annotated[User, Depends(current_user)]
 InteractiveUser = Annotated[User, Depends(interactive_user)]
 AdminUser = Annotated[User, Depends(require_role("admin"))]
+AnalystUser = Annotated[User, Depends(require_role("admin", "analyst"))]  # or an admin
 SqlUser = Annotated[User, Depends(sql_user)]

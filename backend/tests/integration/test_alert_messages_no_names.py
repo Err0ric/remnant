@@ -9,12 +9,13 @@ from typing import Any
 import pytest
 
 from app.ai import watch as watch_mod
+from app.ai import watch_base
 from app.ai.agents import AgentStatus
+from app.ai.identity import IdentityMap
 from app.alerts.items import AlertItems
 from app.alerts.render import Alert, email_parts, slack_payload, teams_payload, webhook_body
 from app.meta.audit import AuditLog
 from app.meta.db import MetaDB
-from app.search.identity import IdentityMap
 from tests.integration.test_ai_people_masking import _audit, ai_lab  # noqa: F401  # fixture
 from tests.integration.test_ai_usage import lab  # noqa: F401  # the fixture ai_lab uses
 from tests.integration.test_alert_grouping import NOW, Clock
@@ -66,7 +67,7 @@ def test_messages_to_targets_carry_only_a_reference(
         ],
         "claude_account_email": [("alice@example.org", "ws-alpha")],
     })  # fmt: skip
-    monkeypatch.setattr(watch_mod, "agents", lambda *a, **k: [_agent()])
+    monkeypatch.setattr(watch_base, "agents", lambda *a, **k: [_agent()])
     on = type("S", (), {"enabled": True, "agents": True, "target_ids": ["t1"]})()
     assert w._agents(on, NOW) == 1
     w._alert("ai_new", ["ChatGPT by alice@example.com", "MCP github by ALICELAPTOP"], ["t1"],
@@ -82,6 +83,7 @@ def test_messages_to_targets_carry_only_a_reference(
         assert alert.link == "https://siem.example.com/alerts"
         assert alert.title == "AI watch alert"
     agent, new, sens = dispatch.sent
+    assert (agent.kind, new.kind, sens.kind) == ("ai_agent", "ai_new", "ai_sensitive")
     assert agent.count == 5 and agent.severity == "high"  # a burst of blocked calls
     assert agent.detail == "5 new or changed items; open Alerts to see them"
     assert (new.count, new.severity) == (2, "medium")

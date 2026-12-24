@@ -7,9 +7,9 @@ from pydantic import BaseModel, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
 from app.api.access import AdminUser, client_ip
+from app.api.group_suggestions import Kind, Suggestion, accept, suggest
 from app.auth.groups import Group, GroupStore
 from app.auth.service import AuthService
-from app.auth.suggestions import Kind, Suggestion, accept, suggest
 from app.core.ids import AUTO_PARSER
 from app.engine.duckdb import QueryEngine
 from app.ingest.sources import SourceStore

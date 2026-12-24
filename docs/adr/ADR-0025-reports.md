@@ -2,6 +2,8 @@
 
 Status: **Accepted** 2026-10-20 (project owner: "monthly but being able to set custom range would be nice", "PDF should be fine", "just a good looking PDF with the high level metrics showing"). Recorded as SPEC D67; answers open question Q2; threat T56 added.
 
+Amended by ADR-0058 (accepted 2026-12-05, D295) for the Monthly report: rows 1, 2, 3, 4, 7, 8, 9, 10, and 11 (row 6 is left for its own ADR). The Detailed report, CSV, and custom ranges stay accepted and unbuilt.
+
 ## Context
 
 Owners of a small security program report upward every month and keep a fuller record for themselves and auditors. Today the product has the numbers spread across pages (Overview, Health, AI usage, Detections, Audit, Integrity) and one Markdown report draft from Explain. Nothing produces a single document for a period.

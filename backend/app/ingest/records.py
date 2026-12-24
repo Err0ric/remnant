@@ -4,6 +4,8 @@ from dataclasses import dataclass
 
 from app.ingest.envelope import Envelope
 
+MAX_LINE = 65_536  # the longest line or record stored; a longer one is cut there
+
 
 @dataclass(frozen=True, slots=True)
 class Frame:

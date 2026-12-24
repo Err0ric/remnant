@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.access import AdminUser, client_ip
 from app.auth.service import AuthService
+from app.auth.sso import sso_redirect_uri
 from app.core.errors import ConfigError, SsoRefusedError
 
 router = APIRouter(tags=["single sign-on"])
@@ -55,8 +56,6 @@ class SsoTest(BaseModel):
 
 
 def _redirect(request: Request) -> tuple[str | None, str | None]:
-    from app.main import sso_redirect_uri
-
     try:
         return sso_redirect_uri(request.app.state.config), None
     except ConfigError as exc:

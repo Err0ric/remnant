@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from app.ai.alert_mask import has_names, mask_item, mask_mute, names_in
-from app.alerts.items import AlertItem, ItemEvent, Mute
+from app.alerts.item_records import AlertItem, ItemEvent, Mute
 
 
 def _item(kind: str = "ai_watch", **kw: Any) -> AlertItem:
@@ -25,7 +25,7 @@ def _text(i: AlertItem) -> str:
     return json.dumps(asdict(i))
 
 
-# The shapes app.ai.watch writes, old items included.
+# The shapes app.ai.watch and app.ai.watch_base write, old items included.
 CASES = [
     # (subject, title, why, detail, people, changes, expected title, why, detail)
     pytest.param(

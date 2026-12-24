@@ -12,8 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from app.ai.catalog import Service
+from app.ai.identity import IdentityMap
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.identity import IdentityMap
 
 TIMEOUT_S = 5
 PER_KIND = 5

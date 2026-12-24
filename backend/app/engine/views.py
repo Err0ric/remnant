@@ -6,13 +6,13 @@ in their groups, and nothing when they have no groups. A client-supplied source 
 only ever a filter inside this scope, never a grant.
 """
 
-from app.auth.users import User
+from app.core.caller import Caller
 from app.core.ids import RESERVED_SOURCE_PREFIX
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.meta.db import MetaDB
 
 
-def permitted_sources(meta: MetaDB, user: User) -> list[str] | None:
+def permitted_sources(meta: MetaDB, user: Caller) -> list[str] | None:
     """None means every source (admins). A list, possibly empty, is the exact allowance."""
     if user.role == "admin":
         return None
@@ -25,6 +25,12 @@ def permitted_sources(meta: MetaDB, user: User) -> list[str] | None:
             (user.user_id,),
         ).fetchall()
     return [r[0] for r in rows]
+
+
+def covers(allowed: list[str] | None, held: list[str] | None) -> bool:
+    """Whether someone who may read `allowed` now may be given what was made when `held` was
+    allowed (None: every source). What one lost source fed is not told apart: it is refused."""
+    return allowed is None or (held is not None and set(held) <= set(allowed))
 
 
 def scope_sources(allowed: list[str] | None, requested: list[str] | None) -> list[str] | None:

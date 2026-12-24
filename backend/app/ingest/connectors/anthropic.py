@@ -28,7 +28,7 @@ from urllib.parse import urlencode
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.ingest.connectors.base import ConnectorError, Https, Pull, Record, RetryLaterError
+from app.ingest.connectors.base import ConnectorError, Https, Pull, Record, RetryLaterError, iso
 
 Feed = Literal["usage", "cost", "claude_code", "analytics_users", "compliance_activities"]
 HOST = "api.anthropic.com"
@@ -76,10 +76,6 @@ class AnthropicClient:
         if reply.status != 200:
             raise ConnectorError(f"Anthropic answered HTTP {reply.status} for {path}")
         return reply.json()
-
-
-def _iso(t: datetime) -> str:
-    return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _parse(text: Any) -> datetime | None:
@@ -143,7 +139,7 @@ class AnthropicConnector:
             end = now.replace(hour=0, minute=0, second=0, microsecond=0)
         if end <= start:
             return []
-        params = [("starting_at", _iso(start)), ("ending_at", _iso(end)), ("bucket_width", width)]
+        params = [("starting_at", iso(start)), ("ending_at", iso(end)), ("bucket_width", width)]
         params += [("group_by[]", g) for g in group]
         out: list[Record] = []
         page: str | None = None
@@ -250,7 +246,7 @@ class AnthropicConnector:
         its newest instant to skip them next time."""
         since = self._start(state, now)
         seen = set(state.get("seen", []))
-        params = [("created_at.gte", _iso(since)), ("limit", "1000")]
+        params = [("created_at.gte", iso(since)), ("limit", "1000")]
         items: list[dict[str, Any]] = []
         after: str | None = None
         for _ in range(MAX_PAGES):
@@ -280,14 +276,14 @@ def test_connection(
         "usage": (
             "/v1/organizations/usage_report/messages",
             [
-                ("starting_at", _iso(now - timedelta(hours=2))),
+                ("starting_at", iso(now - timedelta(hours=2))),
                 ("bucket_width", "1h"),
                 ("limit", "1"),
             ],
         ),
         "cost": (
             "/v1/organizations/cost_report",
-            [("starting_at", _iso(now - timedelta(days=2))), ("limit", "1")],
+            [("starting_at", iso(now - timedelta(days=2))), ("limit", "1")],
         ),
         "claude_code": (
             "/v1/organizations/usage_report/claude_code",

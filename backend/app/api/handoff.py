@@ -1,20 +1,16 @@
 """/api/handoff: send selected events to an alert target (ADR-0024). Admins and analysts;
 the events are read again from the caller's own view. Router only."""
 
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.api.access import client_ip, require_role
-from app.auth.users import User
+from app.api.access import AnalystUser, client_ip
 from app.engine.duckdb import QueryScope
 from app.engine.views import permitted_sources
 from app.search.handoff import MAX_EVENTS, HandoffService
 
 router = APIRouter(tags=["handoff"])
-Sender = Annotated[User, Depends(require_role("admin", "analyst"))]
 
 
 class HandoffIn(BaseModel):
@@ -31,7 +27,7 @@ class HandoffOut(BaseModel):
 
 
 @router.post("/handoff")
-async def handoff(body: HandoffIn, request: Request, user: Sender) -> HandoffOut:
+async def handoff(body: HandoffIn, request: Request, user: AnalystUser) -> HandoffOut:
     """Queue the chosen events for one alert target, with a note. Events from local-only
     sources go only to targets on private addresses. Audited as handoff.send."""
     allowed = await run_in_threadpool(permitted_sources, request.app.state.meta, user)

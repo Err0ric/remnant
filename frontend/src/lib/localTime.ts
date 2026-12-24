@@ -66,6 +66,12 @@ export function localClock(d: Date, timeZone?: string): string {
   return hm + zoneIfRepeated(d, timeZone);
 }
 
+/** "3:01:07 PM": one second of the live views, as `When` shows a log row's time. */
+export function localSeconds(d: Date, timeZone?: string): string {
+  const parts = { hour: "numeric", minute: "2-digit", second: "2-digit" } as const;
+  return d.toLocaleTimeString("en-US", { ...parts, timeZone }) + zoneIfRepeated(d, timeZone);
+}
+
 /** How far the zone's wall clock is ahead of UTC at that moment, in ms. */
 function offsetAt(ms: number, timeZone?: string): number {
   const p: Record<string, number> = Object.fromEntries(

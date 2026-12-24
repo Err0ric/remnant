@@ -32,8 +32,7 @@ describe("Dashboard drill-through (ADR-0039)", () => {
       expect(cards.length, name).toBeGreaterThan(0);
       for (const card of cards) {
         // A card waiting on a setting ("Set approved countries") has no number to open.
-        const needs =
-          card.querySelector("button:not([data-drill])") && !card.querySelector("[data-drill]");
+        const needs = card.querySelector("[data-kpi-empty]") && !card.querySelector("[data-drill]");
         if (
           needs ||
           /Needs a GeoIP file|No VPN logs|not set|Restricted|Needs a /i.test(card.textContent ?? "")

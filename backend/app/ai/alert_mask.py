@@ -14,11 +14,11 @@ from collections.abc import Iterable
 from dataclasses import replace
 
 from app.ai.detections import RULES as DETECTIONS
-from app.alerts.items import AlertItem, ItemEvent, Mute
+from app.alerts.item_records import AlertItem, ItemEvent, Mute
 
 A_PERSON = "a person"
 _NOT_NAMES = {"", "?", "unknown", "no person matched", A_PERSON}
-# People in the lines AI Watch writes (app.ai.watch, app.ai.agents._label), items stored
+# People in the lines AI Watch writes (app.ai.watch, watch_base, app.ai.agents._label), items stored
 # before people were kept apart (migration 57) included: owners of an agent, and who used a
 # service or MCP server ("2 people: x, y and more"; before 2026-10-22 "Used by 2: x, y",
 # people and machines in one list, so all of it).

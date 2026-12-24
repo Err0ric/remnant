@@ -1,6 +1,7 @@
 import { About } from "@/components/About";
 import { SeverityMark } from "@/components/SeverityMark";
 import { useQuery } from "@tanstack/react-query";
+import { NEEDS_VIEW_PEOPLE } from "@/features/alerts/kinds";
 import { api, type EntityRisk } from "@/lib/api";
 import { InventoryMatches } from "./InventoryLine";
 import { LEAD_COL, NAME_COL, restCol } from "./listColumns";
@@ -67,7 +68,7 @@ export function scoreTitle(r: EntityRisk): string {
 function Cell({ r, col, hidden }: { r: EntityRisk; col: Column; hidden: boolean }) {
   if (col === "ai_flags" && hidden) {
     return (
-      <span className="font-sans text-text-muted" title="Needs View people in AI usage">
+      <span className="font-sans text-text-muted" title={NEEDS_VIEW_PEOPLE}>
         Hidden
       </span>
     );

@@ -2,6 +2,8 @@
 
 Status: **Accepted** 2026-10-22 (project owner), with two conditions written into rows 4 and 11: the rollup respects source access and the `local_only` label exactly as events do, and the review queue actions are admin only and audited. From install findings F49 (and the rollup asked for in F46). Recorded as SPEC D97.
 
+Amended by ADR-0058 (accepted 2026-12-05, D295): row 7 (the AI rollup's retention); first-seen times of service and MCP server keys are also kept in `meta.sqlite`.
+
 ## Context
 
 On a real install the administrator watches the Dashboard for unsanctioned AI. Panels built from saved searches cannot look like a finished product: row-count headlines, generic tables, developer text ("Showing 3 of 5 columns"). The AI usage page has the data but is a workbench (tabs, tables, review settings), not a daily view.

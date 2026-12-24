@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from structlog.testing import capture_logs
 
-import app.alerts.net as net
+import app.core.egress as net
 from app.core.config import load_config
 from app.main import create_app
 from tests.fake_proxmox import SECRET, TOKEN_ID, TOKEN_SECRET, FakeProxmox

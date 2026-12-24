@@ -6,7 +6,7 @@ const MAX_PER_LOAD = 5;
 let sent = 0;
 let csrf: () => string | null = () => null;
 
-/** api.ts hands over its CSRF token getter (it owns the token). */
+/** The API client (api/core.ts) hands over its CSRF token getter (it owns the token). */
 export function setErrorCsrf(get: () => string | null): void {
   csrf = get;
 }

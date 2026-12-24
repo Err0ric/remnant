@@ -67,6 +67,9 @@ import devauth
 import runend
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "demo"))
+import report  # noqa: E402  # scripts/demo/report.py: a stored Monthly report
+
 # One zone per round, never repeated in a run (rounds 0 to 3n+1 for --rounds n up to 8).
 ZONES = tuple(f"Etc/GMT{h:+d}" for h in range(-14, 13) if h)
 PCT, FLOOR_MS, MS = 10.0, 100.0, 200.0
@@ -177,6 +180,11 @@ def pages() -> dict[str, list[Call]]:
             ("GET", "/api/ai/inventory/count", None),
         ],
         "Alerts": [("GET", "/api/alerts?state=open", None)],
+        # Reports (ADR-0058 row 17): the list with whether last month can be generated, and
+        # the stored report each side's data copy holds (`report.seed`). Both read
+        # meta.sqlite only.
+        "Reports": [("GET", "/api/reports", None)],
+        "Stored report": [("GET", f"/api/reports/{report.REPORT_ID}", None)],
         # An address's page at 7 days: what main's page asks for (the summary, the lanes,
         # and the inventory line), then its four sections (P4), each its own request, as
         # a row of their own.
@@ -302,10 +310,12 @@ if got != want:
 print(f"bench: app from {got}", file=sys.stderr, flush=True)
 if os.environ.get("REMNANT_BENCH_NO_REFRESH") == "1":
     import app.main
-    if not hasattr(app.main, "REFRESH_EVERY_S"):
-        print("bench: cannot turn off background refresh (app.main.REFRESH_EVERY_S)", file=sys.stderr)
+    # Where the refresh loop reads its interval: app.main in a tree from before the split.
+    home = sys.modules.get("app.background", app.main)
+    if not hasattr(home, "REFRESH_EVERY_S"):
+        print(f"bench: cannot turn off background refresh ({home.__name__}.REFRESH_EVERY_S)", file=sys.stderr)
         raise SystemExit(70)
-    app.main.REFRESH_EVERY_S = 10.0**9
+    home.REFRESH_EVERY_S = 10.0**9
 if os.environ.get("REMNANT_DEMO_M365"):  # the build's server only: Copilot from a fake
     sys.path.insert(0, str(want.parents[1] / "scripts" / "demo"))
     import m365_fake
@@ -818,6 +828,10 @@ def main() -> int:
         # Both copies settle (a copy picks up files whose checkpoint names the lake's own
         # data folder) and must hold the same events, or the two sides time different work.
         counts = {name: settle(api, name) for name, api in sides.items()}
+        # The same stored report on both sides, once each server has migrated its copy's
+        # meta.sqlite (a lake built before the reports table has none until then).
+        for name in sides:
+            report.seed(tmp / f"data-{name}")
         if counts["before"] != counts["after"]:
             raise RuntimeError(f"the two servers hold different events: {counts}")
         print(f"servers: {counts['after']:,} events each; load average {os.getloadavg()[0]:.2f}", file=sys.stderr)  # fmt: skip

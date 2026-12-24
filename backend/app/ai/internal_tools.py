@@ -12,7 +12,7 @@ _IN = "(" + ", ".join(f"'{n}'" for n in INTERNAL_TOOLS) + ")"
 
 def counted(expr: str) -> str:
     """SQL true when `expr` (a tool name) is a real tool call: not Claude Code bookkeeping.
-    NULL stays NULL-safe: a row with no tool name is not a tool call either way."""
+    A record with no tool name is still a tool call: true for NULL, as `is_counted(None)`."""
     return f"lower(coalesce({expr}, '')) NOT IN {_IN}"
 
 

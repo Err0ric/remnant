@@ -20,12 +20,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.alerts.items import SUPERSEDED_NOTE, AlertItem
+from app.alerts.item_records import AlertItem, agent_rule
 from app.meta.db import MetaDB
 
 # Bump when a rule change retires alerts, so the check runs again on that upgrade.
 RULES_REVISION = "2026-11-06"
-NOTE = SUPERSEDED_NOTE
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,11 +57,7 @@ def _built_in_change(line: str) -> bool | None:
 def _agent_change(item: AlertItem) -> bool:
     if item.kind != "ai_watch" or not item.subject.startswith("agent:"):
         return False
-    if item.rule == "agent_change":
-        return True
-    ref = item.ref_id or ""
-    what = ref[len(item.subject) + 1 :] if ref.startswith(item.subject + ":") else ""
-    return bool(what) and what != "agent" and not what.startswith("busy:")
+    return "agent_change" in (item.rule, agent_rule(item.subject, item.ref_id))
 
 
 def why_superseded(item: AlertItem, rules: Rules) -> str | None:
@@ -80,8 +75,3 @@ def why_superseded(item: AlertItem, rules: Rules) -> str | None:
         if item.subject not in rules.watched:
             return "quiet alerts off for this source"
     return None
-
-
-def still_raised(item: AlertItem, rules: Rules) -> bool:
-    """Would the current rules raise this alert now? True whenever unsure."""
-    return why_superseded(item, rules) is None

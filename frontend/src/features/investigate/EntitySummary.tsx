@@ -7,6 +7,7 @@ import { When } from "@/components/When";
 import { ApiError, api, type EntitySummary as Summary } from "@/lib/api";
 import { useSignInAbout } from "@/features/m365/signInCounting";
 import { OutcomeBadge } from "@/features/audit/OutcomeBadge";
+import { NAMES_HIDDEN, NEEDS_VIEW_PEOPLE } from "@/features/alerts/kinds";
 import { EmptyAddress } from "./EmptyAddress";
 import { InventoryLine } from "./InventoryLine";
 
@@ -21,6 +22,9 @@ interface EntitySummaryProps {
   /** "the last 7 days" */
   rangeWords: string;
   onSearch: (sql: string) => void;
+  /** First in the page's main column, under the KPI row and the sign-ins line (DESIGN.md
+   * 6.0): the "Who had this address at" card an AI usage label opens. */
+  children?: ReactNode;
 }
 
 function n(x: number): string {
@@ -44,10 +48,14 @@ export function listNote(s: Summary, k: "host" | "user", listed: number): string
 }
 
 /** Where Succeeded's sign-ins are in How it connects when some are not on Sign-in
- * succeeded: lines shown by their own words ("User-ID login"), so the numbers add up. */
+ * succeeded: lines shown by their own words ("User-ID login"), or, where no card is named by
+ * a line (no View people in AI usage), records on their template's card; so the numbers add up. */
 export function byLine(s: Summary): string {
   const m = s.succeeded_by_line ?? 0;
-  return m ? ` (${n(m)} of them on cards named by their own line, such as User-ID login)` : "";
+  if (!m) return "";
+  return s.lines_named === false
+    ? ` (${n(m)} of them on cards named by their template)`
+    : ` (${n(m)} of them on cards named by their own line, such as User-ID login)`;
 }
 
 /** The page's answer in one sentence (product pass, "lead with the answer"). */
@@ -222,6 +230,8 @@ export function Activities({
           </li>
         ))}
       </ul>
+      {/* An address's or a host's page without View people in AI usage: no user sent. */}
+      {s.names_hidden ? <p className="px-3 py-2 text-sm text-text-muted">{NAMES_HIDDEN}</p> : null}
     </Card>
   );
 }
@@ -236,6 +246,7 @@ export function EntitySummary({
   range,
   rangeWords,
   onSearch,
+  children,
 }: EntitySummaryProps) {
   const q = useQuery({
     queryKey: ["entity-summary", kind, value, range],
@@ -262,6 +273,9 @@ export function EntitySummary({
   const s = q.data;
   const hosts = s.targets.filter((t) => t.kind === "host");
   const users = s.targets.filter((t) => t.kind === "user");
+  // Users tried with their names left out by the server (owner, 2026-12-06): the number
+  // stays, each name reads "Hidden".
+  const usersHidden = Boolean(s.names_hidden) && s.users > 0 && !users.length;
   const kpis: ReactNode[] =
     kind === "ip"
       ? [
@@ -357,8 +371,9 @@ export function EntitySummary({
         </div>
       ) : null}
       <SignInSlices s={s} onSearch={onSearch} />
+      {children}
       <Activities s={s} kind={kind} onSearch={onSearch} />
-      {hosts.length || users.length ? (
+      {hosts.length || users.length || usersHidden ? (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {[
             // Each row's number with its unit (PL14): a host's events, a user's sign-ins.
@@ -375,7 +390,15 @@ export function EntitySummary({
               unit: ["sign-in", "sign-ins"] as const,
             },
           ].map((col) =>
-            col.list.length ? (
+            col.k === "user" && usersHidden ? (
+              <Card key={col.k} title={col.title} note={n(s.users)}>
+                <p className="px-3 py-1 text-sm">
+                  <span className="text-text-muted" title={NEEDS_VIEW_PEOPLE}>
+                    Hidden
+                  </span>
+                </p>
+              </Card>
+            ) : col.list.length ? (
               <Card key={col.k} title={col.title} note={listNote(s, col.k, col.list.length)}>
                 <ul className="px-3 py-1 text-sm">
                   {col.list.map((t) => (

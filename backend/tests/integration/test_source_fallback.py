@@ -173,7 +173,7 @@ def test_a_turned_off_source_is_forgotten_without_a_message(lab: dict[str, Any])
 def test_only_the_exact_fallback_text_skips_the_redaction() -> None:
     """Review on #497: a "Cannot read" error whose file name holds the phrase stays an
     error for administrators only."""
-    from app.alerts.fallback import fallback_error, is_fallback_error
+    from app.ingest.status import fallback_error, is_fallback_error
 
     assert is_fallback_error(fallback_error("lin_auth", "linux_sshd"))
     lookalike = (

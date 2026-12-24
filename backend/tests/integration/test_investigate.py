@@ -2,6 +2,7 @@
 scope per caller, lanes, AI flow, and attacker-controlled values kept as data."""
 
 import shutil
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -126,6 +127,32 @@ def test_risk_ranks_entities_by_weighted_rule_matches(lab: dict[str, Any]) -> No
     hosts = {r["value"] for r in body["hosts"]}
     assert hosts & {"bastion", "web-01", "db-01"}
     assert top_ip["search_sql"].startswith("SELECT") and top_ip["value"] in top_ip["search_sql"]
+
+
+def _root_matches(lab: dict[str, Any], ip: str) -> int:
+    """The rule matches on the entity graph's root card for an address."""
+    params = {"mode": "entity", "kind": "ip", "value": ip, **RANGE}
+    cards = lab["admin"].get("/api/entities/graph", params=params).json()["cards"]
+    return int(next(c for c in cards if c["lane"] == 0)["matches"])
+
+
+def test_risk_counts_every_match_in_the_range(lab: dict[str, Any]) -> None:
+    """Fix of 2026-12-05: the matches behind a score are the range's own, however many
+    newer ones the install holds. They were the install's newest 20,000 of any date, so
+    a noisy rule elsewhere emptied everyone's rule points."""
+    before = lab["admin"].get("/api/entities/risk", params=RANGE).json()["ips"][0]
+    assert before["high"] > 0
+    graph = _root_matches(lab, before["value"])
+    with lab["app"].state.meta.connect() as con:
+        run_id = con.execute("SELECT run_id FROM rule_runs LIMIT 1").fetchone()[0]
+        con.executemany(
+            "INSERT INTO rule_matches VALUES (?, ?, '2026-11-20 08:00:00+00', 'lin_auth')",
+            [(run_id, f"later-{i}") for i in range(20_001)],
+        )
+    lab["app"].state.page_cache.clear()
+    after = lab["admin"].get("/api/entities/risk", params=RANGE).json()["ips"][0]
+    assert (after["value"], after["high"]) == (before["value"], before["high"])
+    assert _root_matches(lab, before["value"]) == graph > 0  # the entity graph's badge too
 
 
 def test_risk_and_graph_only_count_the_callers_sources(lab: dict[str, Any]) -> None:
@@ -384,9 +411,10 @@ def test_lookup_finds_entities_only_in_the_callers_sources(lab: dict[str, Any]) 
 
 def test_dashboard_sections_follow_the_callers_sources_and_networks(
     lab: dict[str, Any],
+    pin_now: Callable[[datetime], None],
 ) -> None:
-    app, admin, ana, h = lab["app"], lab["admin"], lab["ana"], lab["h"]
-    app.state.ai_watch._clock = lambda: NOW
+    admin, ana, h = lab["admin"], lab["ana"], lab["h"]
+    pin_now(NOW)
     full = admin.get("/api/dashboard/sections", params={"window": "30d"})
     assert full.status_code == 200, full.text
     body = full.json()

@@ -16,24 +16,29 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.ai import drill
 from app.ai.internal_tools import counted
 from app.ai.person_ai import WRITE_TOOLS, outside
 from app.ai.sessions import (
+    _ONE_COPY,
     MAX_STEPS,
+    MCP_FIRST,
     STEP_TYPES,
     TIMEOUT_S,
     _a,
     _iso,
     _state,
+    blocked,
+    failed_call,
+    files_touched,
     first_used,
     has,
     one_copy,
     step_type,
+    tool_call,
 )
-from app.ai.test_records import NOT_TEST
 from app.core.errors import NotFoundError, ParamInvalidError
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search import drill
 
 # Token metrics are sent on an interval, so the last ones can arrive after the last hook
 # record: the token query reads this long past the session's last record.
@@ -41,7 +46,6 @@ TOKEN_SLACK = timedelta(minutes=15)
 
 _WRITES = "(" + ", ".join(f"'{t}'" for t in sorted(WRITE_TOOLS)) + ")"
 _CALL = "message = 'claude_hooks.pre_tool_use'"
-_FAIL = "message = 'claude_hooks.post_tool_use_failure'"
 
 SUMMARY_SQL = f"""
 WITH {one_copy("one", f"{_a('session_id')} = $session")},
@@ -55,12 +59,8 @@ s AS (
 ),
 -- When each MCP server was first used anywhere in the range, for "New MCP server";
 -- `sessions.first_used` then drops those the rollup's index saw earlier.
-mf AS (
-  SELECT {_a("mcp_server_name")} AS mcp, min(coalesce(time, time_observed)) AS first
-  FROM events
-  WHERE template_id = 'claude_hooks' AND {NOT_TEST} AND {_a("mcp_server_name")} IS NOT NULL
-  GROUP BY 1
-),
+{_ONE_COPY},
+mf AS ({MCP_FIRST}),
 -- The session's folder as known at each record: the first one reported up to it, as the
 -- person page's "Writes outside the session's working folder" reads it.
 w AS (
@@ -81,13 +81,13 @@ h AS (
          any_value(person) AS person, any_value(machine) AS machine,
          any_value(account) AS account,
          count(*) FILTER (WHERE message = 'claude_hooks.user_prompt_submit') AS prompts,
-         count(*) FILTER (WHERE {_CALL} AND {counted("tool")}) AS calls,
-         count(*) FILTER (WHERE {_FAIL} AND {counted("tool")}) AS failed,
+         count(*) FILTER (WHERE {tool_call("tool")}) AS calls,
+         count(*) FILTER (WHERE {failed_call("tool")}) AS failed,
          count(*) FILTER (
            WHERE message IN ('claude_hooks.post_tool_use', 'claude_hooks.post_tool_use_failure')
              AND {counted("tool")}
          ) AS results,
-         count(DISTINCT path) FILTER (WHERE path IS NOT NULL) AS files,
+         {files_touched("path")} AS files,
          bool_or(message = 'claude_hooks.session_end')
            OR (NOT bool_or(variant IS NOT NULL) AND bool_or(message = 'claude_hooks.stop'))
            AS stopped,
@@ -140,6 +140,7 @@ class SessionSummary:
     tool_calls: int  # Claude Code bookkeeping left out (D186)
     failed: int
     unanswered: int  # tool calls with no result: blocked, interrupted, or still running
+    blocked: int  # "Blocked or failed call": `sessions.blocked`
     tokens_in: int | None  # None: no token metrics arrived for this session
     tokens_out: int | None
     files: int  # distinct paths touched
@@ -199,6 +200,7 @@ def summary(
     )  # fmt: skip
     metered, out_t, in_t = tokens.rows[0] if tokens.rows else (0, None, None)
     away = {str(p) for p, cwd in (writes or []) if outside(str(p), cwd)}
+    state = _state(bool(stopped), last, now, idle_minutes)
     return SessionSummary(
         session_id=session_id,
         person=person,
@@ -207,11 +209,12 @@ def summary(
         started=_iso(started),
         last=_iso(last),
         length_s=max(0, int((end - first).total_seconds())),
-        state=_state(bool(stopped), last, now, idle_minutes),
+        state=state,
         prompts=int(prompts or 0),
         tool_calls=int(calls or 0),
         failed=int(failed or 0),
         unanswered=int(unanswered or 0),
+        blocked=blocked(int(failed or 0), int(unanswered or 0), state),
         tokens_in=int(in_t or 0) if metered else None,
         tokens_out=int(out_t or 0) if metered else None,
         files=int(files or 0),

@@ -6,12 +6,11 @@ mute. Items whose run read a source the viewer may not read are never described,
 counted: the viewer only learns that some exist (`restricted`, owner 2026-11-12).
 """
 
-import ipaddress
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -19,20 +18,22 @@ from app.ai.activity import drill_address, events_sql, quotable, thread_sql
 from app.ai.alert_mask import has_names, mask_item, mask_mute
 from app.ai.detections import COPILOT_RULES, PASTE_SITE, hit_where
 from app.ai.host_people import Asked, DevicePerson, for_alerts
+from app.ai.identity import page_map
 from app.ai.people_view import audit_ai_view, can_view_people
 from app.alerts.external import MAX_PAGE, SHOWN_IDS, alert_ids, is_external, item_events
-from app.alerts.items import MAX_NOTE, REASONS, AlertItem, AlertItems, Mute, label
+from app.alerts.item_decisions import MAX_NOTE, REASONS, label
+from app.alerts.item_records import AlertItem, Mute
+from app.alerts.items import AlertItems
 from app.alerts.metrics import Spread, Thresholds, handling
-from app.api.access import AdminUser, CurrentUser, client_ip, require_role
+from app.api.access import AdminUser, AnalystUser, CurrentUser, MasksAiPeople, client_ip
 from app.auth.users import User
 from app.core import clock
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError, ParamInvalidError
+from app.core.net import is_ip
 from app.core.times import UtcDateTime, zoned
 from app.engine.views import permitted_sources
-from app.search.identity import page_map
 
 router = APIRouter(tags=["alerts"])
-Decider = Annotated[User, Depends(require_role("admin", "analyst"))]
 State = Literal["open", "closed", "all"]
 Review = Literal["approved", "not_approved", "unreviewed", "unknown"]
 
@@ -249,10 +250,10 @@ def _device_people(
     """People on the hosts AI service and MCP server items name, from hooks sources the
     caller reads only (T70, D219); the whole Identities map for an administrator (D223)."""
     asked = [
-        Asked(i.item_id, [d for d in i.devices if not _is_ip(d)],
+        Asked(i.item_id, [d for d in i.devices if not is_ip(d)],
               datetime.fromisoformat(i.range_start), datetime.fromisoformat(i.range_end))
         for i in items
-        if _review_target_of(i) is not None and i.range_start and i.range_end
+        if _review_target(i) is not None and i.range_start and i.range_end
     ]  # fmt: skip
     if not any(a.hosts for a in asked):
         return {}
@@ -266,14 +267,6 @@ def _device_people(
         request.app.state.engine, mine, request.app.state.identities.load(),
         user.role == "admin", asked,
     )  # fmt: skip
-
-
-def _is_ip(value: str) -> bool:
-    try:
-        ipaddress.ip_address(value)
-    except ValueError:
-        return False
-    return True
 
 
 def _drill(i: AlertItem) -> str | None:
@@ -308,16 +301,10 @@ def _paste_drill(i: AlertItem) -> str | None:
     if i.rule != PASTE_SITE or not i.hosts:
         return None
     ips = [a for a in map(drill_address, i.devices) if a]
-    machines = [d for d in i.devices if not _is_ip(d)]
+    machines = [d for d in i.devices if not is_ip(d)]
     if not ips and not machines:
         return None
     return events_sql([(PASTE_SITE, d) for d in i.hosts], PASTE_SITE, ips, machines)
-
-
-def _review_target_of(i: AlertItem) -> str | None:
-    if i.kind != "ai_watch":
-        return None
-    return next((k for k in ("service", "mcp") if i.subject.startswith(f"{k}:")), None)
 
 
 def _out(
@@ -400,18 +387,9 @@ def _out(
 
 
 def _unreviewed(request: Request, item: AlertItem) -> bool:
-    """An AI Watch item whose service or MCP server is still not reviewed."""
-    if item.kind != "ai_watch":
-        return False
-    catalog = request.app.state.ai_catalog
-    if item.subject.startswith("service:"):
-        sid = item.subject.removeprefix("service:")
-        svc = next((s for s in catalog.services() if s.id == sid), None)
-        return svc is None or svc.status == "unreviewed"
-    if item.subject.startswith("mcp:"):
-        name = item.subject.removeprefix("mcp:")
-        return bool(catalog.mcp_status(name, catalog.mcp_rules()) == "unreviewed")
-    return False
+    """An AI Watch item whose service or MCP server is still not reviewed: unreviewed, or
+    a service the catalog does not list (`_review_status`, the status the item shows)."""
+    return _review_status(request, item) in ("unreviewed", "unknown")
 
 
 def _aware(at: datetime | None) -> datetime | None:
@@ -484,7 +462,7 @@ def _tally(opened: list[AlertItem], readable: Callable[[AlertItem], bool]) -> Co
     return CountOut(open=n, restricted=len(opened) > n, by_severity=sev)
 
 
-@router.get("/alerts")
+@router.get("/alerts", dependencies=[MasksAiPeople])
 async def list_alerts(
     request: Request,
     user: CurrentUser,
@@ -548,6 +526,9 @@ class MetricsOut(BaseModel):
     closed_not_timed: int
     days: list[DayOut]
     opened: int
+    opened_by_kind: dict[str, int]  # rule, schedule, ai_watch, gap: adds up to `opened`
+    opened_by_severity: dict[str, int]  # high, medium, other: adds up to `opened`
+    opened_open: int  # of `opened`, open now
     closed: int
     open: int
     open_by_severity: dict[str, int]
@@ -570,12 +551,8 @@ def _spread_out(s: Spread) -> SpreadOut:
 
 
 def _metrics(request: Request, user: User, start: datetime, end: datetime) -> MetricsOut:
-    cfg = request.app.state.config.alerts
     meta = request.app.state.meta
-    t = Thresholds(
-        cfg.overdue_days_critical, cfg.overdue_days_high, cfg.overdue_days_medium,
-        cfg.overdue_days_low,
-    )  # fmt: skip
+    t = Thresholds.of(request.app.state.config.alerts)
     store = _store(request)
     try:
         h = handling(
@@ -587,7 +564,7 @@ def _metrics(request: Request, user: User, start: datetime, end: datetime) -> Me
         start=h.start.astimezone(UTC).isoformat(),
         end=h.end.astimezone(UTC).isoformat(),
         timezone=request.app.state.config.schedules.timezone,
-        thresholds={"critical": t.critical, "high": t.high, "medium": t.medium, "low": t.low},
+        thresholds=t.by_severity(),
         time_to_close=_spread_out(h.time_to_close),
         time_to_close_by_severity={
             k: _spread_out(v) for k, v in h.time_to_close_by_severity.items()
@@ -595,6 +572,9 @@ def _metrics(request: Request, user: User, start: datetime, end: datetime) -> Me
         closed_not_timed=h.closed_not_timed,
         days=[DayOut(day=d, opened=o, closed=c) for d, o, c in h.days],
         opened=h.opened,
+        opened_by_kind=h.opened_by_kind,
+        opened_by_severity=h.opened_by_severity,
+        opened_open=h.opened_open,
         closed=h.closed,
         open=h.open,
         open_by_severity=h.open_by_severity,
@@ -619,7 +599,8 @@ async def alert_metrics(
     not read, whatever the range.
 
     - Alerts closed as Muted or Merged are left out of every number.
-    - `opened`: alerts first raised in the range (a grouped or reopened alert once).
+    - `opened`: alerts first raised in the range (a grouped or reopened alert once), also
+      by kind and by severity (high, medium, other); `opened_open`: of those, open now.
     - `closed`: alerts closed now whose latest close is in the range, by a person or by the
       server; one closed before close times were kept counts on the day it was raised.
     - `time_to_close`: first raised to latest close, for those closed by a person with a
@@ -696,7 +677,7 @@ def _lines(request: Request, user: User, limit: int, by: str) -> LinesOut:
     )
 
 
-@router.get("/alerts/lines")
+@router.get("/alerts/lines", dependencies=[MasksAiPeople])
 async def alert_lines(
     request: Request,
     user: CurrentUser,
@@ -762,7 +743,7 @@ def _audit_view(
     )  # fmt: skip
 
 
-@router.get("/alerts/mutes")
+@router.get("/alerts/mutes", dependencies=[MasksAiPeople])
 async def list_mutes(
     request: Request,
     user: CurrentUser,
@@ -793,7 +774,7 @@ async def list_mutes(
     ]
 
 
-@router.get("/alerts/{item_id}")
+@router.get("/alerts/{item_id}", dependencies=[MasksAiPeople])
 async def get_alert(item_id: str, request: Request, user: CurrentUser) -> ItemOut:
     """One alert. Without View people in AI usage, an AI Watch alert names no one (D242)."""
     return await run_in_threadpool(_one, request, user, item_id)
@@ -846,7 +827,7 @@ async def get_alert_events(
 
 
 @router.post("/alerts/close")
-async def close_alerts(body: BulkCloseIn, request: Request, user: Decider) -> BulkOut:
+async def close_alerts(body: BulkCloseIn, request: Request, user: AnalystUser) -> BulkOut:
     """Close several alerts with one reason (ADR-0043 row 19). Each is closed and audited on
     its own (alert.close with bulk true); one that cannot be closed is skipped and named."""
     closed: list[str] = []
@@ -860,8 +841,8 @@ async def close_alerts(body: BulkCloseIn, request: Request, user: Decider) -> Bu
     return BulkOut(closed=closed, skipped=skipped)
 
 
-@router.post("/alerts/{item_id}/close")
-async def close_alert(item_id: str, body: CloseIn, request: Request, user: Decider) -> ItemOut:
+@router.post("/alerts/{item_id}/close", dependencies=[MasksAiPeople])
+async def close_alert(item_id: str, body: CloseIn, request: Request, user: AnalystUser) -> ItemOut:
     """Close with a reason: Expected, Approved, False positive (note required), or Resolved.
     Audited as alert.close. Approved also marks what the alert is about as reviewed: the AI
     service or MCP server (admins), or the agent, whose open alerts all close (ADR-0043 row
@@ -940,8 +921,8 @@ def _set_review(request: Request, user: User, target: tuple[str, str], status: s
                     {"pattern": name, "to": status, "via": "alert.close"})  # fmt: skip
 
 
-@router.post("/alerts/{item_id}/reopen")
-async def reopen_alert(item_id: str, request: Request, user: Decider) -> ItemOut:
+@router.post("/alerts/{item_id}/reopen", dependencies=[MasksAiPeople])
+async def reopen_alert(item_id: str, request: Request, user: AnalystUser) -> ItemOut:
     """Audited as alert.reopen."""
     await run_in_threadpool(_readable_item, request, user, item_id)
     await run_in_threadpool(_store(request).reopen, item_id, user, client_ip(request))

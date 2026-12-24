@@ -6,9 +6,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.ai.identity import IdentityMap
 from app.engine.duckdb import QueryScope
+from app.engine.sqltext import inline
 from app.ingest.writer import LakeWriter
-from app.search.identity import IdentityMap
 from app.search.person_record import M365_LISTS, m365_sql, person_record
 from tests.integration.test_around_event import _signin
 from tests.integration.test_schedules import make_lab
@@ -83,8 +84,10 @@ def test_ai_telemetry_is_left_out_without_view_people(tmp_path: Path) -> None:
 
 def test_m365_lists_are_the_persons_only(tmp_path: Path) -> None:
     for name in M365_LISTS:
-        sql = m365_sql(IDENT, "erin", name)
-        assert "{from}" in sql and "{to}" in sql and "'erin'" in sql
+        sql, bound = m365_sql(IDENT, "erin", name)
+        assert "{from}" in sql and "{to}" in sql and "erin" not in sql
+        assert bound["keys"] == ["erin"]  # bound, never SQL text (T104)
+        assert "'erin'" in inline(sql, bound)  # the Logs link writes it in
 
 
 def test_api_runs_the_lists_with_the_callers_access(tmp_path: Path) -> None:

@@ -5,6 +5,7 @@ sign-in, and audit times read the real clock. Outside tests nothing pins it."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 _pinned: datetime | None = None
 
@@ -25,3 +26,11 @@ def pin(at: datetime | None) -> None:
 def utc_words(at: datetime) -> str:
     """'2026-10-27 09:00 UTC': a time in an alert's text and its messages."""
     return at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def zone(tz: str | None) -> ZoneInfo:
+    """A viewer's or the install's IANA time zone; UTC when it is not one."""
+    try:
+        return ZoneInfo(tz or "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        return ZoneInfo("UTC")

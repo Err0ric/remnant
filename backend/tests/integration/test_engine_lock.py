@@ -49,7 +49,7 @@ def eng(tmp_path: Path) -> QueryEngine:
     _load(
         lake, "linux_auth", b"<38>Oct  9 20:41:12 bastion sshd[1]: Accepted publickey for alice\n"
     )
-    _load(lake, "hr_vpn", b"<38>Oct  9 22:00:00 vpn01 vpnd[1]: user login bob\n")
+    _load(lake, "hr_vpn", b"<38>Oct  9 22:00:00 vpn.example.com vpnd[1]: user login bob\n")
     _rollup_file(tmp_path / "rollup" / "ai", "linux_auth")
     _rollup_file(tmp_path / "rollup" / "m365", "linux_auth")
     (tmp_path / "outside").mkdir()

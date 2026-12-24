@@ -10,8 +10,10 @@ queries:
     source that names a destination host (DNS, proxy, firewall, and the others the AI usage page
     reads), matched to the AI service catalog with its approvals and your own services. The SQL is
     built by the server from the catalog, so in Ask AI this list is the AI usage Services list for
-    the same time range and sources. A saved copy or a pack added to a dashboard keeps the service
-    list as it was when saved. Vendor ad and measurement hosts are left out.'
+    the same time range and sources, except that it reads who had an address only inside that
+    range (the AI usage page also reads the 24 hours before it). A saved copy or a pack added to
+    a dashboard keeps the service list as it was when saved. Vendor ad and measurement hosts are
+    left out.'
   tags:
   - ai
   builtin: ai_services

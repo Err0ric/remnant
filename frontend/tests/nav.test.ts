@@ -6,12 +6,14 @@ describe("Pages (ADR-0052 section 3.2)", () => {
     expect(AREAS.map((a) => a.label)).toEqual([
       "Dashboard",
       "Alerts",
+      "Live",
       "Logs",
       "Ask AI",
       "People & devices",
       "Microsoft 365",
       "AI usage",
       "Health",
+      "Reports",
     ]);
     const tabs = AREAS.flatMap((a) => a.tabs.map((t) => t.label));
     expect(tabs).toContain("Collectors"); // log collectors, apart from the AI agents
@@ -27,6 +29,9 @@ describe("Pages (ADR-0052 section 3.2)", () => {
     expect(areaOf("rules", "")?.area.id).toBe("alerts");
     expect(areaOf("schedules", "")?.area.id).toBe("alerts");
     // Agents is merged into AI usage (ADR-0054): two tabs, Activity and Inventory.
+    // A stored report is a page of Reports (ADR-0058 row 17).
+    expect(areaOf("report", "r-oct")?.area.id).toBe("reports");
+    expect(areaOf("reports", "")?.area.id).toBe("reports");
     expect(AREAS.find((a) => a.id === "ai")?.tabs.map((t) => t.label)).toEqual([
       "Activity",
       "Inventory",

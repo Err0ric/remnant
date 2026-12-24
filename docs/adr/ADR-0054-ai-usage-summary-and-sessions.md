@@ -2,6 +2,8 @@
 
 Status: **Accepted** 2026-11-21 by the owner (D283), with these answers: (1) Activity and Inventory tabs, the Agents rail entry removed; (2) windows from the hourly rollup, and the rows from DNS, proxy, firewall, and sign-in sources are labeled **Activity by hour**, not sessions, since a 30-minute gap inside an hour is not visible; (3) the weighted points, and hovering a score lists the flags that make it up with their points; (4) the volume outlier as proposed, firing only when the person has at least 7 earlier days of activity on that service in the 30 days before; the AI Watch busy-hour alert stays as it is; (5) working hours Monday to Friday, 08:00 to 18:00, in the install's time zone, editable in Settings; (6) MCP servers and Claude accounts become Inventory types and their tabs go. Proposed 2026-11-21. Item 1 of the owner's batch order of 2026-11-19 (shrink and AI usage rework), from the owner's note of 2026-11-18. Nothing is built until it is accepted. No model is called. It amends ADR-0052 sections 3.2 and 3.3 (the rail's AI group and the Agents tabs), ADR-0038 section 6 (the Agents area), D162 (Needs attention on AI usage and Agents), D188 (the session row and its flags), and D190 (the People columns); DESIGN.md 6.2b and 6.2g change with it. AI-facing (it watches AI use): threats T92 and T93 go to SPEC 7.1 with build PR 2, the first that serves the score (CLAUDE.md security rule 12).
 
+Amended by ADR-0058 (accepted 2026-12-05, D295): row 5 with T92 (the score is stored for the five sessions of a monthly report only). Row 3 stays as it is (owner, 2026-12-06, ADR-0058 question 14's alternative): the table lists the newest 5,000 rows and says so, and every total and count covers every row of the range.
+
 ## Context
 
 AI usage and Agents are one 1,125-line component (`features/ai/AiUsagePage.tsx`) behind two rail entries and six tabs (Services, People, Inventory; Sessions, MCP servers, Accounts). Their numbers come from rules that exist in several copies with different windows:
@@ -9,8 +11,8 @@ AI usage and Agents are one 1,125-line component (`features/ai/AiUsagePage.tsx`)
 | Rule | Copies today |
 |---|---|
 | First seen, and new MCP server | AI Watch `_firsts` (ever, from the rollup index); AI usage `Usage.compare` (against the period before); Sessions `SESSIONS_SQL.mfirst` (within the list's range); `entity_signals.NEW_MCP_SQL` (range plus 30 days); `person_ai` (within range) |
-| Personal account | `watch.PERSONAL_SQL`, `entity_signals` `seen_sql`, `accounts.py` tiers, the browser's `sessionFlags`, `person_ai` |
-| Blocked or failed calls | `watch.BLOCKED_SQL`, `entity_signals`, `SESSIONS_SQL`, `agents_overview`, `PEOPLE_SQL` |
+| Personal account | `watch_base.PERSONAL_SQL`, `entity_signals` `seen_sql`, `accounts.py` tiers, the browser's `sessionFlags`, `person_ai` |
+| Blocked or failed calls | `watch_base.BLOCKED_SQL`, `entity_signals`, `SESSIONS_SQL`, `agents_overview`, `PEOPLE_SQL` |
 | Not approved in use | AI Watch on the server over local days; AI usage in the browser over the page window |
 | Volume outlier | Only the AI Watch agent busy hour (`agents.py`, 3 times the usual busiest hour) |
 | After hours | Nowhere |

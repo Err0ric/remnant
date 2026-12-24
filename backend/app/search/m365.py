@@ -16,13 +16,16 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 
-from app.ai import consents
+from app.ai import consents, drill
+from app.ai.identity import IdentityMap, page_map, people
+from app.core.clock import zone
 from app.core.timing import in_context
+from app.core.windows import History, Window, bounds, history_of
 from app.engine.admin_changes import ADMIN_CHANGE, MAIL_SECURITY, OP, admin_change_key
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.signin_classes import BLOCKED_CODE, CODE_SQL, INTERACTIVE_SQL
 from app.enrich.networks import Places
-from app.search import drill, mail_rules
+from app.search import mail_rules
 from app.search.admin_changes import ADMIN_SQL
 from app.search.buckets import bucket_sql
 from app.search.dashboard import (
@@ -34,22 +37,15 @@ from app.search.dashboard import (
     MAX_IPS,
     NOT_COUNTED,
     OTHER_FAILURE,
-    History,
     Kpi,
     Row,
-    Window,
-    _history,
-    _Run,
     _utc,
-    bounds,
     changes_drill,
-    fact_run,
     outside_where,
     settle,
     trend_points,
-    zone,
 )
-from app.search.identity import IdentityMap, page_map, people
+from app.search.dashboard_run import _Run, fact_run
 
 TOP = 5
 PARALLEL = 4  # Overview queries running at once
@@ -371,7 +367,7 @@ _OK_BY_IP = f"""
 SELECT ip, coalesce(sum(n) FILTER (WHERE t >= $start), 0),
        coalesce(sum(n) FILTER (WHERE t < $start), 0)
 FROM f WHERE outcome = 'ok' AND nullif(ip, '') IS NOT NULL
-GROUP BY 1 ORDER BY 2 + 3 DESC LIMIT {MAX_IPS}"""  # noqa: S608  # fixed SQL text
+GROUP BY 1 ORDER BY 2 + 3 DESC, ip LIMIT {MAX_IPS}"""  # noqa: S608  # fixed SQL text
 # Per name: the card adds a person's names up (`dashboard.top_people`).
 _TOP_FAILING = f"""
 SELECT nullif(trim(who), '') AS who, sum(n) AS n, max(last_t) AS last FROM f
@@ -415,7 +411,7 @@ FED: dict[str, tuple[str, ...]] = {
 
 def _fed(rollup: bool, kinds: tuple[str, ...]) -> str:
     """The sources with a fact of one of `kinds`: only these say when a page's numbers can
-    be compared (`dashboard._history`), as Attacks and access takes only the sources of its
+    be compared (`windows.history_of`), as Attacks and access takes only the sources of its
     failures. A source of Copilot interactions alone feeds no Identity number."""
     ctes = ",\n".join(f"f_{k} AS (\n{facts(k, rollup)}\n)" for k in kinds)
     picks = "\nUNION\n".join(
@@ -464,7 +460,7 @@ ACTIVITY_COLUMNS = (
 )
 
 REGISTRATIONS = (
-    "template_id IN ('m365_directory_audit', 'm365_management_activity')\n"
+    f"{_M365_AUDIT}\n"
     f"  AND ({_OP} IN ('add application', 'update application', 'add service principal')"
     f" OR {_OP} LIKE 'update application%certificates and secrets management')"
 )
@@ -628,7 +624,7 @@ def overview(
     run, r = fact_run(base, m365, rollup)
     got = run_facts(run, m365, [n for n in OVERVIEW if n != "outside" or approved], r)
     first = {str(s): t for s, at in got["first"] if (t := _utc(at)) is not None}
-    out.history = _history(first, fed_sources(got["fed_overview"]), start, before)
+    out.history = history_of(first, fed_sources(got["fed_overview"]), start, before)
 
     total, total_b, failed, failed_b, risky, risky_b, apart, blocked, blocked_b, other = (
         got["signins"] or [[0] * 10]

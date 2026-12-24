@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { Field } from "@/features/auth/Field";
+import { Field } from "@/components/Field";
 import { ANTHROPIC_DEFAULTS, ApiSourceFields, M365_DEFAULTS } from "./ApiSourceFields";
 import { LokiFields } from "./LokiFields";
 import { PROXMOX_DEFAULTS, ProxmoxFields } from "./ProxmoxFields";
@@ -8,7 +8,7 @@ import { OtlpTokenPanel } from "./OtlpSetup";
 import { ParserSelect } from "./ParserSelect";
 import { AUTO_PARSER, parserHelp, parserName } from "@/lib/parsers";
 import { OptionalSection } from "@/components/forms/OptionalSection";
-import { FormError } from "@/features/auth/FormError";
+import { FormError } from "@/components/FormError";
 import {
   ApiError,
   api,

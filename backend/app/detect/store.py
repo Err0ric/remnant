@@ -29,6 +29,7 @@ from app.core import clock
 from app.core.errors import ConflictError, NotFoundError, RuleRejectedError, SourceRejectedError
 from app.core.ids import new_id
 from app.detect import sigmahq
+from app.detect.logsource import LogSource
 from app.detect.rules import MAX_RULE_BYTES, CompiledRule, compile_rule
 from app.ingest.sources import display_name, open_regular, resolve_source_path
 from app.meta.audit import AuditLog
@@ -343,6 +344,19 @@ class RuleStore:
         if r is None:
             raise NotFoundError("No such rule")
         return _row(r), str(r["yaml"])
+
+    def logsources(self, sha256s: list[str]) -> list[LogSource]:
+        """The logsource of each named rule version, once each."""
+        out: set[LogSource] = set()
+        with self._meta.connect() as con:
+            for i in range(0, len(sha256s), 500):
+                chunk = sha256s[i : i + 500]
+                marks = ", ".join("?" * len(chunk))
+                sql = "SELECT product, service, category FROM rule_versions WHERE sha256 IN "
+                sql += f"({marks})"  # placeholders only
+                rows = con.execute(sql, chunk).fetchall()
+                out.update(LogSource(r["product"], r["service"], r["category"]) for r in rows)
+        return list(out)
 
     def versions(self, sha256s: list[str]) -> dict[str, str]:
         """The stored YAML of each named rule version."""

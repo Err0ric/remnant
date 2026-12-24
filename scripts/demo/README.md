@@ -1,0 +1,3 @@
+# Demo fixtures
+
+`report.json`: one stored Monthly report row (ADR-0058): its month, sources in scope, figure sources, retention marks, comparisons, wording version, and figures, stored by `report.py` for the demo, the smoke test, and the speed check (O8). Synthetic: generated once on the demo install of this repository (`make demo`, 2026-12-07) for November 2026, with the demo's sources dated back to October 1, retention marks set, so the month counted as whole, and the claude source marked Quiet is normal for up to 3 days (D260). The demo holds its last 15 days only, so most sources read as silent before November 22, and the demo has no detection rule switched on. Product: this app's own Monthly report, wording version 1; collector: none.

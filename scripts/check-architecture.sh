@@ -17,6 +17,20 @@ if grep -rnE "(from|import) +app\.(engine|ingest|meta)" backend/app/cli --includ
   fail=1
 fi
 
+# Rule 8: the ingest pipeline reports through its own small interfaces (ingest/status.py)
+# and never imports alerting code; the app wires alerts in.
+if grep -rnE "(from|import) +app\.alerts" backend/app/ingest --include=*.py ; then
+  echo "error: backend/app/ingest must not import app.alerts (CLAUDE.md rule 8)" >&2
+  fail=1
+fi
+
+# AI usage code sits below search: search may import the ai package, never the reverse (one
+# direction, so the two packages form no import cycle).
+if grep -rnE "(from|import) +app\.search|from +app +import +search" backend/app/ai --include=*.py ; then
+  echo "error: backend/app/ai must not import app.search" >&2
+  fail=1
+fi
+
 # Rule 11: the product name lives in one constant. Keep it out of code elsewhere.
 name=$(sed -nE 's/^PRODUCT_NAME: Final\[str\] = "(.+)"$/\1/p' backend/app/core/branding.py)
 if [ -z "$name" ]; then
@@ -52,6 +66,14 @@ if grep -nE '^\s+image: ' docker-compose.yml | grep -vE '@sha256:|image: app:' ;
 fi
 if grep -nE '^\s+(- )?uses: ' .github/workflows/*.yml | grep -vE '@[0-9a-f]{40}( |$)' ; then
   echo "error: workflow action not pinned to a commit" >&2
+  fail=1
+fi
+
+# The frontend's shared helpers sit below its components and features: lib/ imports
+# neither (Archify rank 5, PR 901), so a shared piece never pulls in a page.
+if grep -rnE "(from|import)[^'\"\`]*['\"\`](@/|(\./)?(\.\./)+)(components|features)/" frontend/src/lib \
+    --include=*.ts --include=*.tsx ; then
+  echo "error: frontend/src/lib must not import components or features" >&2
   fail=1
 fi
 

@@ -12,9 +12,15 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.ai.catalog import Catalog
+from app.ai.identity import IdentityMap, IdentityStore
 from app.ai.people_view import audit_ai_view, can_view_people
-from app.api.access import CurrentUser, client_ip, require_ai_people
-from app.auth.service import AuthService
+from app.api.access import (
+    CurrentUser,
+    MasksAiPeople,
+    audit,
+    client_ip,
+    require_ai_people,
+)
 from app.auth.users import User
 from app.core import clock
 from app.core.errors import SearchInvalidError
@@ -25,9 +31,10 @@ from app.engine.views import permitted_sources
 from app.enrich.geoip import GeoIP
 from app.meta.db import MetaDB
 from app.search import entity_signals
-from app.search.entities import ai_graph, entity_graph, entity_risk, to_json
+from app.search.ai_graph import ai_graph
+from app.search.entities import entity_risk, to_json
+from app.search.entity_graph import entity_graph
 from app.search.entity_summary import entity_summary
-from app.search.identity import IdentityMap, IdentityStore
 from app.search.lookup import lookup
 from app.search.targeted import place
 
@@ -159,6 +166,9 @@ class SummaryOut(BaseModel):
     addresses: int
     service_addresses: int = 0
     succeeded_by_line: int = 0
+    # False where How it connects names no card by its line (no View people in AI usage on
+    # an address's or a host's page): the cards `succeeded_by_line` counts are templates'.
+    lines_named: bool = True
     first_seen: str | None
     last_seen: str | None
     sources: list[str]
@@ -168,6 +178,9 @@ class SummaryOut(BaseModel):
     # The page's Sign-ins by outcome filter (D158); never sent before the review of #723.
     sign_in_slices: list[SignInSliceOut] = []
     geo: GeoBrief | None = None
+    # An address's or a host's page without View people in AI usage: no activity names its
+    # user and no user is listed; true only when a name was left out (owner, 2026-12-06).
+    names_hidden: bool = False
 
 
 class LookupHit(BaseModel):
@@ -204,6 +217,13 @@ async def _scope(
     return allowed, QueryScope(sources=allowed, start=start, end=end)
 
 
+def page_names(kind: str | None, user: User) -> bool:
+    """Whether an entity page names people: an address's and a host's only with View people
+    in AI usage, and then their Logs links may filter by a name; without it no answer and no
+    link names one (owner, 2026-12-06). A person's page is the person the caller named."""
+    return kind == "user" or can_view_people(user)
+
+
 async def _identities(request: Request, scope: QueryScope, user: User) -> IdentityMap:
     """The part of Identities the caller's scope shows (T70, D219): a person's other
     accounts, from sources the caller cannot read, never reach a page or its search.
@@ -215,16 +235,7 @@ async def _identities(request: Request, scope: QueryScope, user: User) -> Identi
     )
 
 
-async def _audit(
-    request: Request, user: CurrentUser, action: str, detail: dict[str, object]
-) -> None:
-    auth: AuthService = request.app.state.auth
-    await run_in_threadpool(
-        auth.audit.write, action, "success", user.user_id, client_ip(request), detail
-    )
-
-
-@router.get("/entities/risk")
+@router.get("/entities/risk", dependencies=[MasksAiPeople])
 async def risk(
     request: Request,
     user: CurrentUser,
@@ -267,7 +278,7 @@ async def risk(
                 "investigate.risk", scope.start, scope.end, read, True,
             )  # fmt: skip
         else:
-            await _audit(
+            await audit(
                 request, user, "investigate.risk",
                 {"sources_in_scope": read, "ai_view": "no_names",
                  "start": scope.start.isoformat() if scope.start else None,
@@ -295,7 +306,7 @@ async def risk(
     )
 
 
-@router.get("/entities/graph")
+@router.get("/entities/graph", dependencies=[MasksAiPeople])
 async def graph(
     request: Request,
     user: CurrentUser,
@@ -308,7 +319,9 @@ async def graph(
     """Entity mode: Entity, Sources, Activities, Targets. AI flow: People, AI clients,
     Tools and MCP servers, Destinations; optionally for one person, MCP server, or service.
     Without View people in AI usage the AI flow shows machines for people, and a person
-    asked for is refused (D242); the AI flow is also audited ai.view_people or ai.view."""
+    asked for is refused (D242); the AI flow is also audited ai.view_people or ai.view. An
+    address's or a host's lanes then name no person and open Logs by no name (owner,
+    2026-12-06)."""
     named_ok = mode == "entity" or can_view_people(user)
     if mode == "ai" and kind == "user":
         await run_in_threadpool(require_ai_people, request, user)
@@ -321,23 +334,25 @@ async def graph(
         ident = await _identities(request, scope, user)
         names = {t.id: t.name for t in request.app.state.templates.all()}
         g = await run_in_threadpool(
-            entity_graph, engine, meta, allowed, scope, kind, value, ident, names
-        )
+            entity_graph, engine, meta, allowed, scope, kind, value, ident, names,
+            page_names(kind, user),
+        )  # fmt: skip
     else:
         if kind not in (None, "user", "mcp", "service") or (kind and not value):
             raise SearchInvalidError("AI flow is for a person, an MCP server, or an AI service")
         catalog: Catalog = request.app.state.ai_catalog
         ident = await _identities(request, scope, user)
+        aliases = await run_in_threadpool(request.app.state.identities.match_aliases)
         g = await run_in_threadpool(
             ai_graph, engine, catalog, scope, kind, value, ident, request.app.state.ai_rollup,
-            named_ok,
+            named_ok, aliases=aliases,
         )  # fmt: skip
         people = any(c.lane == 0 and c.group == "People" for c in g.cards)
         await run_in_threadpool(
             audit_ai_view, request.app.state.auth.audit, user, client_ip(request), "ai.flow", start,
             end, g.sources, named_ok and people, kind=kind, value=(value or "")[:200],
         )  # fmt: skip
-    await _audit(
+    await audit(
         request,
         user,
         "investigate.graph",
@@ -356,12 +371,14 @@ async def summary(
     end: UtcDateTime | None = None,
 ) -> SummaryOut:
     """The top of an entity's page: counts, sign-in outcomes, who and what it touched,
-    first and last seen, and activities by outcome with a real example line."""
+    first and last seen, and activities by outcome with a real example line. An address's
+    or a host's page names no user without View people in AI usage (owner, 2026-12-06)."""
     _allowed, scope = await _scope(request, user, start, end)
     engine: QueryEngine = request.app.state.engine
     ident = await _identities(request, scope, user)
     names = {t.id: t.name for t in request.app.state.templates.all()}
-    s = await run_in_threadpool(entity_summary, engine, scope, kind, value, ident, names)
+    named = page_names(kind, user)
+    s = await run_in_threadpool(entity_summary, engine, scope, kind, value, ident, names, named)
     geo = None
     if kind == "ip":
         geoip: GeoIP = request.app.state.geoip
@@ -374,7 +391,7 @@ async def summary(
                 asn=info.asn,
                 org=info.org,
             )
-    await _audit(
+    await audit(
         request,
         user,
         "investigate.summary",
@@ -410,7 +427,7 @@ async def entity_lookup(
     geoip: GeoIP = request.app.state.geoip
     ips = [h.value for h in found.hits if h.kind == "ip"]
     geo = await run_in_threadpool(geoip.enrich, ips) if ips else {}
-    await _audit(
+    await audit(
         request,
         user,
         "investigate.lookup",

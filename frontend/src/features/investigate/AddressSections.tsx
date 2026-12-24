@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Card } from "@/components/Card";
 import { OutcomeBadge } from "@/features/audit/OutcomeBadge";
+import { NAMES_HIDDEN, NEEDS_VIEW_PEOPLE } from "@/features/alerts/kinds";
 import { EntityLink } from "@/components/EntityLink";
 import { Skeleton } from "@/components/Skeleton";
 import { When } from "@/components/When";
@@ -108,8 +109,16 @@ function cell(
   key: string,
   link: string | null,
   onSearch: (sql: string) => void,
+  masked = false,
 ): ReactNode {
   const v = r[key];
+  // Without View people in AI usage the server sends "Hidden" for a person (owner, 2026-12-06).
+  if (how === "user" && masked && v)
+    return (
+      <span className="text-text-muted" title={NEEDS_VIEW_PEOPLE}>
+        Hidden
+      </span>
+    );
   if (how === "host" || how === "user")
     return v === null || v === undefined || v === "" ? (
       <span className="text-text-muted">·</span>
@@ -183,7 +192,7 @@ function Rows({ s, onSearch }: { s: AddressSection; onSearch: (sql: string) => v
                     key={label}
                     className={`px-3 py-1.5 align-top ${right(how)} ${how === "line" ? "max-w-0" : fit}`}
                   >
-                    {cell(how, r, key, s.links[i] ?? null, onSearch)}
+                    {cell(how, r, key, s.links[i] ?? null, onSearch, s.masked === true)}
                   </td>
                 ))}
               </tr>
@@ -254,6 +263,7 @@ function Section({
       ) : s && !empty ? (
         <>
           <Rows s={s} onSearch={onSearch} />
+          {s.masked ? <p className="px-3 py-1.5 text-sm text-text-muted">{NAMES_HIDDEN}</p> : null}
           <p
             title={checked}
             className="mt-auto border-t border-border px-3 py-1.5 text-xs text-text-muted"

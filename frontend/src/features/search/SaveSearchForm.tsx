@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { Field } from "@/features/auth/Field";
-import { FormError } from "@/features/auth/FormError";
+import { Field } from "@/components/Field";
+import { FormError } from "@/components/FormError";
 import { ApiError, api, type ParamDef, type ParamType, type SavedSearch } from "@/lib/api";
 import { slugify, sqlPlaceholders } from "@/lib/search";
 import { SectionTitle } from "@/components/SectionTitle";

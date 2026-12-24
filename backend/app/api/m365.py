@@ -15,10 +15,10 @@ from app.api.cache import STALE_MAX_S, PageCache, scope_key
 from app.auth.service import AuthService
 from app.auth.users import User
 from app.core import clock
+from app.core.windows import Window
 from app.engine import signin_classes
 from app.engine.views import permitted_sources
 from app.enrich import networks
-from app.search.dashboard import Window
 from app.search.m365 import overview, to_dict
 
 router = APIRouter(tags=["microsoft 365"])
@@ -46,7 +46,7 @@ async def m365_overview(
         places = networks.load(app.state.meta)
         srcs = [(s.source_id, s.kind or "file", s.template_id) for s in app.state.sources.list()]
         out = overview(
-            app.state.engine, scope, srcs, places, window, app.state.ai_watch.now(),
+            app.state.engine, scope, srcs, places, window, clock.now(),
             app.state.m365_rollup, tz, app.state.identities.load(), _viewer.role,
         )  # fmt: skip
         data = to_dict(out)

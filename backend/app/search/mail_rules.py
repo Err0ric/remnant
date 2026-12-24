@@ -164,17 +164,6 @@ def list_sql(cond: str | None = None) -> str:
     )
 
 
-def counts_sql() -> str:
-    """Risky rules now and before, and organizing rules now, from `$start`."""
-    return (
-        f"WITH {RULES_CTE.strip()}\n"  # fixed SQL text
-        "SELECT count(*) FILTER (WHERE risky AND time >= $start),\n"
-        "       count(*) FILTER (WHERE risky AND time < $start),\n"
-        "       count(*) FILTER (WHERE class = 'organizing' AND time >= $start)\n"
-        "FROM classed"
-    )
-
-
 def risky_by_person_sql() -> str:
     """Risky rules per person in the query's range (People and devices ranking, D195)."""
     return (

@@ -63,9 +63,10 @@ describe("Dashboard: Detections (ADR-0052, DESIGN.md 6.3, redesign build row 18)
       within(table)
         .getAllByRole("columnheader")
         .map((h) => h.textContent),
-    ).toEqual(["", "Name", "Rules", "Last match", "Matches"]);
+    ).toEqual(["Kind", "Name", "Rules", "Last match", "Matches"]);
     const row = within(table).getByRole("link", { name: "bastion" }).closest("tr") as HTMLElement;
     const cells = within(row).getAllByRole("cell");
+    expect(cells[0]).toHaveTextContent(/^Host$/);
     expect(cells[2]).toHaveTextContent(/^2$/);
     expect(cells[3]).toHaveTextContent("Oct 30, 9:58 AM"); // tests run in UTC
     expect(cells[4]).toHaveTextContent(/^9$/);
@@ -137,6 +138,85 @@ describe("Dashboard: Detections (ADR-0052, DESIGN.md 6.3, redesign build row 18)
     const hosts = section.querySelector('[data-kpi="Hosts involved"]') as HTMLElement;
     expect(within(hosts).getByText("0")).toBeVisible();
     expect(within(section).queryByRole("note")).toBeNull();
+  });
+
+  it("says At least in the header and marks each cut rule in Matches by rule", async () => {
+    const capped = ["Any DNS query", "SSH failed password"];
+    await renderDashboard((url, body) => {
+      if (url.endsWith("/api/overview")) return { ...body, paused: [] };
+      if (!isDetections(url)) return null;
+      return { ...body, detections: { ...(body.detections as object), capped } };
+    });
+    const section = await loadedRegion("Detections");
+    const tag = section.querySelector("[data-lower-bounds]") as HTMLElement;
+    // A small tag in the header, the sentence on hover and for a screen reader.
+    expect(tag.closest("[data-card-header]")).not.toBeNull();
+    const sentence =
+      "In this window, 2 rules stopped at 1,000 matches: Any DNS query, SSH failed password. " +
+      "Counts on this card are lower bounds.";
+    expect(tag).toHaveAttribute("title", sentence);
+    expect(tag).toHaveTextContent(`At least: ${sentence}`);
+    // The header's note keeps only the comparison; the tag is no action.
+    const note = section.querySelector("[data-card-note]") as HTMLElement;
+    expect(note).not.toHaveTextContent(/stopped|lower bounds|at least/i);
+    expect(within(tag).queryByRole("button")).toBeNull();
+    // The one line of why: the cut rule's row in Matches by rule; a rule outside the
+    // chart's rows is named only on hover.
+    const row = within(section)
+      .getByRole("button", { name: "SSH failed password" })
+      .closest("tr") as HTMLElement;
+    expect(row.querySelector("[data-cut]")).toHaveTextContent(/^stopped at 1,000 matches$/);
+    expect(section.querySelectorAll("[data-cut]")).toHaveLength(1);
+  });
+
+  it("says one rule in the singular, with the server's number of matches a run keeps", async () => {
+    await renderDashboard((url, body) =>
+      isDetections(url)
+        ? {
+            ...body,
+            detections: {
+              ...(body.detections as object),
+              capped: ["SSH failed password"],
+              kept_per_run: 2000,
+            },
+          }
+        : null,
+    );
+    const section = await loadedRegion("Detections");
+    expect(section.querySelector("[data-lower-bounds]")).toHaveAttribute(
+      "title",
+      "In this window, 1 rule stopped at 2,000 matches: SSH failed password. " +
+        "Counts on this card are lower bounds.",
+    );
+    expect(section.querySelector("[data-cut]")).toHaveTextContent(/^stopped at 2,000 matches$/);
+  });
+
+  it("says At least for a cut run in the window before only, and which window", async () => {
+    await renderDashboard((url, body) =>
+      isDetections(url)
+        ? {
+            ...body,
+            detections: { ...(body.detections as object), capped_before: ["SSH failed password"] },
+          }
+        : null,
+    );
+    const section = await loadedRegion("Detections");
+    const tag = section.querySelector("[data-lower-bounds]") as HTMLElement;
+    expect(tag).toHaveTextContent(/^At least/);
+    expect(tag).toHaveAttribute(
+      "title",
+      "In the previous 7 days, 1 rule stopped at 1,000 matches: SSH failed password. " +
+        "The changes compare against lower bounds.",
+    );
+    // This window's counts are whole: no row says it stopped.
+    expect(section.querySelector("[data-cut]")).toBeNull();
+  });
+
+  it("says nothing of a cut while every run kept all its matches", async () => {
+    await renderDashboard();
+    const section = await loadedRegion("Detections");
+    expect(section.querySelector("[data-lower-bounds]")).toBeNull();
+    expect(section.querySelector("[data-cut]")).toBeNull();
   });
 
   it("offers Enable rules to an administrator when no rule is enabled", async () => {

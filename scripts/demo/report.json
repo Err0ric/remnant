@@ -1,0 +1,793 @@
+{
+ "month": "2026-11",
+ "sources_in_scope": [
+  "claude",
+  "dns_bind",
+  "fw01_globalprotect",
+  "fw01_url",
+  "fw01_userid",
+  "linux_sshd",
+  "m365_copilot",
+  "m365_directory_audit",
+  "m365_management_activity",
+  "m365_signin",
+  "paloalto_traffic",
+  "server_events"
+ ],
+ "figure_sources": {
+  "events": [
+   "claude",
+   "dns_bind",
+   "fw01_globalprotect",
+   "fw01_url",
+   "fw01_userid",
+   "linux_sshd",
+   "m365_copilot",
+   "m365_directory_audit",
+   "m365_management_activity",
+   "m365_signin",
+   "paloalto_traffic",
+   "server_events"
+  ],
+  "matched": [
+   "claude",
+   "dns_bind",
+   "fw01_globalprotect",
+   "fw01_url",
+   "fw01_userid",
+   "linux_sshd",
+   "m365_copilot",
+   "m365_directory_audit",
+   "m365_management_activity",
+   "m365_signin",
+   "paloalto_traffic",
+   "server_events"
+  ],
+  "alerts": [
+   "claude",
+   "dns_bind",
+   "fw01_globalprotect",
+   "fw01_url",
+   "fw01_userid",
+   "linux_sshd",
+   "m365_copilot",
+   "m365_directory_audit",
+   "m365_management_activity",
+   "m365_signin",
+   "paloalto_traffic",
+   "server_events"
+  ],
+  "still_open": [
+   "claude",
+   "dns_bind",
+   "fw01_globalprotect",
+   "fw01_url",
+   "fw01_userid",
+   "linux_sshd",
+   "m365_copilot",
+   "m365_directory_audit",
+   "m365_management_activity",
+   "m365_signin",
+   "paloalto_traffic",
+   "server_events"
+  ],
+  "by_top_level": [
+   "claude",
+   "dns_bind",
+   "fw01_globalprotect",
+   "fw01_url",
+   "fw01_userid",
+   "linux_sshd",
+   "m365_copilot",
+   "m365_directory_audit",
+   "m365_management_activity",
+   "m365_signin",
+   "paloalto_traffic",
+   "server_events"
+  ]
+ },
+ "retention_marks": {
+  "claude": "2026-10-01",
+  "dns_bind": "2026-10-01",
+  "fw01_globalprotect": "2026-10-01",
+  "fw01_url": "2026-10-01",
+  "fw01_userid": "2026-10-01",
+  "linux_sshd": "2026-10-01",
+  "m365_copilot": "2026-10-01",
+  "m365_directory_audit": "2026-10-01",
+  "m365_management_activity": "2026-10-01",
+  "m365_signin": "2026-10-01",
+  "paloalto_traffic": "2026-10-01",
+  "server_events": "2026-10-01"
+ },
+ "compared_with": {
+  "events": {
+   "why": "no_report"
+  },
+  "matched": {
+   "why": "no_report"
+  },
+  "alerts": {
+   "why": "no_report"
+  },
+  "still_open": {
+   "why": "no_report"
+  },
+  "by_top_level": {
+   "why": "no_report"
+  }
+ },
+ "template_version": 1,
+ "figures": {
+  "start": "2026-11-01T00:00:00Z",
+  "next": "2026-12-01T00:00:00Z",
+  "timezone": "UTC",
+  "generated_at": "2026-12-07T19:24:56.060492Z",
+  "sources": [
+   "claude",
+   "dns_bind",
+   "fw01_globalprotect",
+   "fw01_url",
+   "fw01_userid",
+   "linux_sshd",
+   "m365_copilot",
+   "m365_directory_audit",
+   "m365_management_activity",
+   "m365_signin",
+   "paloalto_traffic",
+   "server_events"
+  ],
+  "restricted": false,
+  "detections": {
+   "events": 0,
+   "matches": 0,
+   "rules": 0,
+   "by_top_level": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "informational": 0,
+    "none": 0
+   },
+   "busiest": [],
+   "undated": 0,
+   "capped": [],
+   "kept_per_run": 1000,
+   "rules_on": 0,
+   "sources": []
+  },
+  "alerts": {
+   "opened": 0,
+   "opened_by_kind": {
+    "rule": 0,
+    "schedule": 0,
+    "ai_watch": 0,
+    "gap": 0
+   },
+   "opened_by_severity": {
+    "high": 0,
+    "medium": 0,
+    "other": 0
+   },
+   "opened_open": 0,
+   "closed": 0,
+   "closed_by_person": 0,
+   "median_s": null,
+   "closed_not_timed": 0,
+   "open": 6,
+   "open_by_severity": {
+    "high": 1,
+    "medium": 5,
+    "other": 0
+   },
+   "overdue": 0,
+   "overdue_by_severity": {
+    "high": 0,
+    "medium": 0,
+    "other": 0
+   },
+   "overdue_days": {
+    "critical": 1,
+    "high": 3,
+    "medium": 7,
+    "low": 30
+   },
+   "sources": [
+    "claude",
+    "dns_bind",
+    "fw01_globalprotect",
+    "fw01_url",
+    "fw01_userid",
+    "linux_sshd",
+    "m365_copilot",
+    "m365_directory_audit",
+    "m365_management_activity",
+    "m365_signin",
+    "paloalto_traffic",
+    "server_events"
+   ]
+  },
+  "ai": {
+   "people": 3,
+   "devices": 7,
+   "services": [
+    {
+     "service_id": "claude",
+     "name": "Claude",
+     "status": "approved",
+     "events": 193,
+     "people": 3,
+     "devices": 7
+    },
+    {
+     "service_id": "chatgpt",
+     "name": "ChatGPT",
+     "status": "approved",
+     "events": 126,
+     "people": 3,
+     "devices": 7
+    },
+    {
+     "service_id": "anthropic_api",
+     "name": "Anthropic API (Claude Code, apps)",
+     "status": "approved",
+     "events": 91,
+     "people": 3,
+     "devices": 7
+    },
+    {
+     "service_id": "microsoft_copilot",
+     "name": "Microsoft Copilot",
+     "status": "approved",
+     "events": 77,
+     "people": 3,
+     "devices": 7
+    },
+    {
+     "service_id": "gemini",
+     "name": "Gemini",
+     "status": "not_approved",
+     "events": 43,
+     "people": 3,
+     "devices": 7
+    },
+    {
+     "service_id": "deepseek",
+     "name": "DeepSeek",
+     "status": "unreviewed",
+     "events": 7,
+     "people": 0,
+     "devices": 2
+    }
+   ],
+   "approval": {
+    "approved": {
+     "services": 4,
+     "people": 3,
+     "devices": 7
+    },
+    "unreviewed": {
+     "services": 1,
+     "people": 0,
+     "devices": 2
+    },
+    "not_approved": {
+     "services": 1,
+     "people": 3,
+     "devices": 7
+    }
+   },
+   "days": [
+    {
+     "day": "2026-11-01",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-02",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-03",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-04",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-05",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-06",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-07",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-08",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-09",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-10",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-11",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-12",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-13",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-14",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-15",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-16",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-17",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-18",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-19",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-20",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-21",
+     "events": 0,
+     "people": 0,
+     "flagged": 0
+    },
+    {
+     "day": "2026-11-22",
+     "events": 15,
+     "people": 2,
+     "flagged": 15
+    },
+    {
+     "day": "2026-11-23",
+     "events": 69,
+     "people": 3,
+     "flagged": 69
+    },
+    {
+     "day": "2026-11-24",
+     "events": 77,
+     "people": 3,
+     "flagged": 77
+    },
+    {
+     "day": "2026-11-25",
+     "events": 73,
+     "people": 3,
+     "flagged": 75
+    },
+    {
+     "day": "2026-11-26",
+     "events": 29,
+     "people": 3,
+     "flagged": 33
+    },
+    {
+     "day": "2026-11-27",
+     "events": 37,
+     "people": 3,
+     "flagged": 41
+    },
+    {
+     "day": "2026-11-28",
+     "events": 78,
+     "people": 3,
+     "flagged": 74
+    },
+    {
+     "day": "2026-11-29",
+     "events": 85,
+     "people": 3,
+     "flagged": 84
+    },
+    {
+     "day": "2026-11-30",
+     "events": 74,
+     "people": 3,
+     "flagged": 68
+    }
+   ],
+   "sensitive": 0,
+   "sessions": [
+    {
+     "service_id": "gemini",
+     "service": "Gemini",
+     "kind": "hourly",
+     "flags": {
+      "not_approved": 4,
+      "first_seen": 2,
+      "after_hours": 1
+     },
+     "score": 7,
+     "day": "2026-11-30"
+    },
+    {
+     "service_id": "gemini",
+     "service": "Gemini",
+     "kind": "hourly",
+     "flags": {
+      "not_approved": 4,
+      "first_seen": 2,
+      "after_hours": 1
+     },
+     "score": 7,
+     "day": "2026-11-29"
+    },
+    {
+     "service_id": "gemini",
+     "service": "Gemini",
+     "kind": "hourly",
+     "flags": {
+      "not_approved": 4,
+      "first_seen": 2,
+      "after_hours": 1
+     },
+     "score": 7,
+     "day": "2026-11-29"
+    },
+    {
+     "service_id": "gemini",
+     "service": "Gemini",
+     "kind": "hourly",
+     "flags": {
+      "not_approved": 4,
+      "first_seen": 2,
+      "after_hours": 1
+     },
+     "score": 7,
+     "day": "2026-11-29"
+    },
+    {
+     "service_id": "gemini",
+     "service": "Gemini",
+     "kind": "hourly",
+     "flags": {
+      "not_approved": 4,
+      "first_seen": 2,
+      "after_hours": 1
+     },
+     "score": 7,
+     "day": "2026-11-29"
+    }
+   ],
+   "cut": false,
+   "total_rows": 536,
+   "newest": 5000,
+   "panels_cut": false,
+   "first_seen_from": "2026-11-22",
+   "to_review": 1,
+   "not_approved": 2,
+   "sources": [
+    "claude",
+    "dns_bind",
+    "fw01_globalprotect",
+    "fw01_url",
+    "fw01_userid",
+    "linux_sshd",
+    "m365_copilot",
+    "m365_directory_audit",
+    "m365_management_activity",
+    "m365_signin",
+    "paloalto_traffic",
+    "server_events"
+   ]
+  },
+  "health": {
+   "months": [
+    {
+     "source_id": "claude",
+     "events": 716,
+     "silences": [],
+     "sent_nothing": false,
+     "hours_with_events": null,
+     "added_in_month": false,
+     "quiet_is_normal": false,
+     "quiet_ok_days": 3
+    },
+    {
+     "source_id": "dns_bind",
+     "events": 1712,
+     "silences": [
+      {
+       "start": "2026-11-01T00:00:00Z",
+       "end": "2026-11-22T19:00:00Z",
+       "hours": 523,
+       "judged": true
+      }
+     ],
+     "sent_nothing": false,
+     "hours_with_events": null,
+     "added_in_month": false,
+     "quiet_is_normal": false,
+     "quiet_ok_days": null
+    },
+    {
+     "source_id": "fw01_globalprotect",
+     "events": 0,
+     "silences": [
+      {
+       "start": "2026-11-01T00:00:00Z",
+       "end": "2026-12-01T00:00:00Z",
+       "hours": 720,
+       "judged": false
+      }
+     ],
+     "sent_nothing": true,
+     "hours_with_events": 0,
+     "added_in_month": false,
+     "quiet_is_normal": false,
+     "quiet_ok_days": null
+    },
+    {
+     "source_id": "fw01_url",
+     "events": 0,
+     "silences": [
+      {
+       "start": "2026-11-01T00:00:00Z",
+       "end": "2026-12-01T00:00:00Z",
+       "hours": 720,
+       "judged": false
+      }
+     ],
+     "sent_nothing": true,
+     "hours_with_events": 0,
+     "added_in_month": false,
+     "quiet_is_normal": false,
+     "quiet_ok_days": null
+    },
+    {
+     "source_id": "fw01_userid",
+     "events": 0,
+     "silences": [
+      {
+       "start": "2026-11-01T00:00:00Z",
+       "end": "2026-12-01T00:00:00Z",
+       "hours": 720,
+       "judged": false
+      }
+     ],
+     "sent_nothing": true,
+     "hours_with_events": 0,
+     "added_in_month": false,
+     "quiet_is_normal": false,
+     "quiet_ok_days": null
+    },
+    {
+     "source_id": "linux_sshd",
+     "events": 954,
+     "silences": [
+      {
+       "start": "2026-11-01T00:00:00Z",
+       "end": "2026-11-22T19:00:00Z",
+       "hours": 523,
+       "judged": true
+      }
+     ],
+     "sent_nothing": false,
+     "hours_with_events": null,
+     "added_in_month": false,
+     "quiet_is_normal": false,
+     "quiet_ok_days": null
+    },
+    {
+     "source_id": "m365_copilot",
+     "events": 0,
+     "silences": [
+      {
+       "start": "2026-11-01T00:00:00Z",
+       "end": "2026-12-01T00:00:00Z",
+       "hours": 720,
+       "judged": false
+      }
+     ],
+     "sent_nothing": true,
+     "hours_with_events": 0,
+     "added_in_month": false,
+     "quiet_is_normal": false,
+     "quiet_ok_days": null
+    },
+    {
+     "source_id": "m365_directory_audit",
+     "events": 108,
+     "silences": [],
+     "sent_nothing": false,
+     "hours_with_events": null,
+     "added_in_month": false,
+     "quiet_is_normal": false,
+     "quiet_ok_days": null
+    },
+    {
+     "source_id": "m365_management_activity",
+     "events": 1032,
+     "silences": [
+      {
+       "start": "2026-11-01T00:00:00Z",
+       "end": "2026-11-22T19:00:00Z",
+       "hours": 523,
+       "judged": true
+      }
+     ],
+     "sent_nothing": false,
+     "hours_with_events": null,
+     "added_in_month": false,
+     "quiet_is_normal": false,
+     "quiet_ok_days": null
+    },
+    {
+     "source_id": "m365_signin",
+     "events": 1308,
+     "silences": [
+      {
+       "start": "2026-11-01T00:00:00Z",
+       "end": "2026-11-22T19:00:00Z",
+       "hours": 523,
+       "judged": true
+      }
+     ],
+     "sent_nothing": false,
+     "hours_with_events": null,
+     "added_in_month": false,
+     "quiet_is_normal": false,
+     "quiet_ok_days": null
+    },
+    {
+     "source_id": "paloalto_traffic",
+     "events": 1984,
+     "silences": [
+      {
+       "start": "2026-11-01T00:00:00Z",
+       "end": "2026-11-22T19:00:00Z",
+       "hours": 523,
+       "judged": true
+      }
+     ],
+     "sent_nothing": false,
+     "hours_with_events": null,
+     "added_in_month": false,
+     "quiet_is_normal": false,
+     "quiet_ok_days": null
+    },
+    {
+     "source_id": "server_events",
+     "events": 0,
+     "silences": [],
+     "sent_nothing": false,
+     "hours_with_events": null,
+     "added_in_month": false,
+     "quiet_is_normal": true,
+     "quiet_ok_days": null
+    }
+   ],
+   "events": 7814,
+   "added": {},
+   "total": 12,
+   "healthy": 12,
+   "idle": 0,
+   "quiet": [],
+   "as_of": "2026-12-07T19:24:57.156441Z",
+   "removed": false,
+   "sources": [
+    "claude",
+    "dns_bind",
+    "fw01_globalprotect",
+    "fw01_url",
+    "fw01_userid",
+    "linux_sshd",
+    "m365_copilot",
+    "m365_directory_audit",
+    "m365_management_activity",
+    "m365_signin",
+    "paloalto_traffic",
+    "server_events"
+   ]
+  },
+  "risks": [
+   {
+    "key": "unwatched",
+    "cites": {
+     "silent": [
+      "dns_bind",
+      "linux_sshd",
+      "m365_management_activity",
+      "m365_signin",
+      "paloalto_traffic"
+     ],
+     "sent_nothing": [
+      "fw01_globalprotect",
+      "fw01_url",
+      "fw01_userid",
+      "m365_copilot"
+     ],
+     "quiet_now": []
+    }
+   },
+   {
+    "key": "not_approved",
+    "cites": {
+     "services": 1,
+     "people": 3
+    }
+   },
+   {
+    "key": "unreviewed",
+    "cites": {
+     "services": 1,
+     "people": 0
+    }
+   }
+  ]
+ }
+}

@@ -2,6 +2,10 @@ import { EmptyState } from "@/components/EmptyState";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { localClock } from "@/lib/localTime";
 import { useEffect, useRef, useState } from "react";
+import { Segmented } from "@/components/FilterBar";
+import { FlowView } from "@/features/flow/FlowView";
+import { FlowFeed } from "@/features/flow/feed";
+import { type FlowRow, addRows } from "@/features/flow/rows";
 import { ApiError, api, type Cell, type QueryResult } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { followLive, type LiveEvent } from "@/lib/liveStream";
@@ -14,6 +18,8 @@ const BATCHES = 6; // arrivals the "about every" estimate looks at
 
 type Lag = Extract<LiveEvent, { type: "lag" }>["sources"][number];
 type State = "starting" | "live" | "paused" | "stopped";
+/** The Live panel's two readings of one search (ADR-0059 row 1). */
+export type LiveView = "table" | "flow";
 
 function age(s: number): string {
   if (s < 90) return `${s} s`;
@@ -55,14 +61,25 @@ interface LivePanelProps {
   sources: string[];
   /** Start this many minutes back, so the table is not empty while sources catch up. */
   fillMinutes?: number;
+  view: LiveView;
+  onView: (view: LiveView) => void;
   onClose: () => void;
 }
 
 /** Live mode on Search (ADR-0036): follows new event rows of the query in the editor.
  * Pause ends the stream on the server and keeps the cursor; Resume starts a new one from
  * it; Stop ends Live. While a row is open or the table is scrolled down, new rows wait in
- * an "N new" bar so nothing moves under the reader. Nothing runs a model. */
-export function LivePanel({ sql, sources, fillMinutes = 0, onClose }: LivePanelProps) {
+ * an "N new" bar so nothing moves under the reader. Flow draws the same events (ADR-0059);
+ * switching starts the stream again from its cursor, with counts or without. Nothing runs
+ * a model. */
+export function LivePanel({
+  sql,
+  sources,
+  fillMinutes = 0,
+  view,
+  onView,
+  onClose,
+}: LivePanelProps) {
   const client = useQueryClient();
   const [state, setState] = useState<State>("starting");
   const [columns, setColumns] = useState<string[]>([]);
@@ -81,8 +98,13 @@ export function LivePanel({ sql, sources, fillMinutes = 0, onClose }: LivePanelP
   const holding = useRef(false);
   holding.current = rowOpen || scrolled;
   const [arrivals, setArrivals] = useState<number[]>([]);
+  const [feed] = useState(() => new FlowFeed());
+  const [behind, setBehind] = useState(0);
+  const [flowRows, setFlowRows] = useState<FlowRow[]>([]);
   const pane = useRef<HTMLDivElement>(null);
   const cursor = useRef<{ t: string; ids: string[] } | null>(null);
+  // A flood ended the table's stream; Flow counts it.
+  const flooded = useRef(false);
   const abort = useRef<AbortController | null>(null);
   const streams = useQuery({
     queryKey: ["live-streams"],
@@ -94,10 +116,11 @@ export function LivePanel({ sql, sources, fillMinutes = 0, onClose }: LivePanelP
     onSuccess: () => void client.invalidateQueries({ queryKey: ["live-streams"] }),
   });
 
-  const start = (resume: boolean) => {
+  const start = (resume: boolean, as: LiveView = view) => {
     abort.current?.abort();
     const ctl = new AbortController();
     abort.current = ctl;
+    flooded.current = false;
     setState("starting");
     setEnded(null);
     setRefused(null);
@@ -109,16 +132,22 @@ export function LivePanel({ sql, sources, fillMinutes = 0, onClose }: LivePanelP
       since: c?.t,
       after: c?.ids,
       fillMinutes: resume ? 0 : fillMinutes,
+      counts: as === "flow",
       signal: ctl.signal,
       onEvent: (e) => {
         if (e.type === "start") {
           setState("live");
           if (!resume) setSince(e.since);
+          if (as === "flow") feed.begin(e.now, e.behind_s);
+          setBehind(e.behind_s);
+        } else if (e.type === "counts") {
+          feed.add(e.seconds);
         } else if (e.type === "rows") {
           cursor.current = e.cursor;
           setColumns(e.columns);
           const idAt = e.columns.indexOf("event_id");
           const newest = [...e.rows].reverse();
+          if (e.groups) setFlowRows((have) => addRows(have, e.rows, e.groups!, feed.playhead()));
           setCount((n) => n + e.rows.length);
           if (e.rows.length) setArrivals((a) => [...a, Date.now()].slice(-BATCHES));
           if (holding.current) {
@@ -136,14 +165,17 @@ export function LivePanel({ sql, sources, fillMinutes = 0, onClose }: LivePanelP
         } else if (e.type === "notice") {
           setNotice(e.message);
         } else if (e.type === "end") {
+          feed.freeze();
+          flooded.current = e.reason === "too_many";
           setEnded(e.message);
           setState(e.reason === "time_limit" ? "paused" : "stopped");
         }
       },
     })
       .then(() => {
-        if (abort.current === ctl)
-          setState((s) => (s === "live" || s === "starting" ? "paused" : s));
+        if (abort.current !== ctl) return;
+        feed.freeze();
+        setState((s) => (s === "live" || s === "starting" ? "paused" : s));
       })
       .catch((err: unknown) => {
         if (ctl.signal.aborted) return;
@@ -163,8 +195,18 @@ export function LivePanel({ sql, sources, fillMinutes = 0, onClose }: LivePanelP
   const pause = () => {
     abort.current?.abort();
     abort.current = null;
+    feed.freeze();
     setState("paused");
   };
+  const show = (next: LiveView) => {
+    // The table opens again at its top with every row closed, so it holds nothing back.
+    release();
+    setRowOpen(false);
+    onView(next);
+    if (state === "live" || state === "starting" || (next === "flow" && flooded.current))
+      start(cursor.current !== null, next);
+  };
+  const flow = view === "flow";
   const stop = () => {
     abort.current?.abort();
     abort.current = null;
@@ -181,11 +223,14 @@ export function LivePanel({ sql, sources, fillMinutes = 0, onClose }: LivePanelP
   };
   const sinceText = since ? localClock(new Date(since)) : "now";
   const cadence = cadenceLine(lag, arrivals);
-  const showHeld = () => {
+  const release = () => {
     setRows((old) => [...held, ...old].slice(0, KEEP));
     setHeld([]);
-    pane.current?.scrollTo({ top: 0 });
     setScrolled(false);
+  };
+  const showHeld = () => {
+    release();
+    pane.current?.scrollTo({ top: 0 });
   };
   return (
     <section
@@ -202,10 +247,13 @@ export function LivePanel({ sql, sources, fillMinutes = 0, onClose }: LivePanelP
                 ? "Starting live…"
                 : "Live stopped"}
         </span>
+        {flow && state === "live" ? (
+          <span className="text-text-muted">Played {behind} s behind, at the pace it happened</span>
+        ) : null}
         {lag && !lag.length ? (
           <span className="text-warn">No source you can read sent events in the last day</span>
         ) : null}
-        {lag?.length ? (
+        {lag?.length && !flow ? (
           <span aria-label="Freshness by source" className="text-text-muted">
             {lag.map((l, i) => (
               <span key={l.source} className={cn(late(l) && "text-warn")}>
@@ -217,6 +265,15 @@ export function LivePanel({ sql, sources, fillMinutes = 0, onClose }: LivePanelP
           </span>
         ) : null}
         <span className="ml-auto flex gap-2">
+          <Segmented
+            label="View"
+            value={view}
+            options={[
+              { id: "table", label: "Table" },
+              { id: "flow", label: "Flow" },
+            ]}
+            onChange={show}
+          />
           {state === "live" || state === "starting" ? (
             <button
               type="button"
@@ -241,22 +298,26 @@ export function LivePanel({ sql, sources, fillMinutes = 0, onClose }: LivePanelP
           >
             Stop
           </button>
-          <button
-            type="button"
-            disabled={!rows.length}
-            onClick={() => void downloadCsv({ sql, start: since ?? undefined, sources })}
-            className="h-7 rounded border border-border px-2.5 hover:bg-surface disabled:opacity-50"
-          >
-            Export
-          </button>
+          {flow ? null : (
+            <button
+              type="button"
+              disabled={!rows.length}
+              onClick={() => void downloadCsv({ sql, start: since ?? undefined, sources })}
+              className="h-7 rounded border border-border px-2.5 hover:bg-surface disabled:opacity-50"
+            >
+              Export
+            </button>
+          )}
         </span>
       </div>
-      <p className="border-b border-border px-3 py-1 text-sm text-text-muted">
-        {count.toLocaleString()} {count === 1 ? "event" : "events"}, newest first
-        {count > rows.length + held.length ? ` (the newest ${KEEP} are kept here)` : ""}
-        {cadence && rows.length ? `. ${cadence}` : ""}
-      </p>
-      {held.length ? (
+      {flow ? null : (
+        <p className="border-b border-border px-3 py-1 text-sm text-text-muted">
+          {count.toLocaleString()} {count === 1 ? "event" : "events"}, newest first
+          {count > rows.length + held.length ? ` (the newest ${KEEP} are kept here)` : ""}
+          {cadence && rows.length ? `. ${cadence}` : ""}
+        </p>
+      )}
+      {held.length && !flow ? (
         <button
           type="button"
           onClick={showHeld}
@@ -303,7 +364,15 @@ export function LivePanel({ sql, sources, fillMinutes = 0, onClose }: LivePanelP
           </button>
         </div>
       ) : null}
-      {rows.length ? (
+      {flow ? (
+        <FlowView
+          feed={feed}
+          playing={state === "live"}
+          rows={flowRows}
+          result={result}
+          maxDashes={70}
+        />
+      ) : rows.length ? (
         <div
           ref={pane}
           onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}

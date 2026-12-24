@@ -14,15 +14,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main as main_mod
-from app.ai import alert_codes
+from app.ai import alert_codes, watch_base
 from app.ai import watch as watch_mod
 from app.ai.alert_codes import codes_on, store_without_names
+from app.ai.identity import IdentityMap
 from app.alerts.items import AlertItems
 from app.auth.users import User
 from app.core.config import load_config
 from app.meta.audit import AuditLog
 from app.meta.db import MetaDB
-from app.search.identity import IdentityMap
 from tests.integration.test_ai_people_masking import _audit, ai_lab  # noqa: F401  # fixture
 from tests.integration.test_ai_usage import lab  # noqa: F401  # the fixture ai_lab uses
 from tests.integration.test_alert_grouping import NOW, Clock
@@ -88,12 +88,12 @@ def test_watch_items_store_references_and_read_back_named(
         "post_tool_use_failure": [("cc|dana@example.com", 12, False), ("cc|erin", 11, False)],
         "claude_account_email": [("dana@example.org", "ws-alpha")],
     })  # fmt: skip
-    agent = watch_mod.AgentStatus(
+    agent = watch_base.AgentStatus(
         kind="Claude Code", agent="cc|dana@example.com", label="Claude Code, dana: ws-alpha",
         owners=["dana@example.com"], machine="ws-alpha", first_seen=NOW.isoformat(),
         last_seen=NOW.isoformat(), events_24h=5, state="new", new_items=[],
     )  # fmt: skip
-    monkeypatch.setattr(watch_mod, "agents", lambda *a, **k: [agent])
+    monkeypatch.setattr(watch_base, "agents", lambda *a, **k: [agent])
     settings = type("S", (), {"enabled": False, "agents": False, "target_ids": []})()
     w._agents(settings, NOW)
     w._raise_sensitive("dana@example.com", {"secret": 1}, ["claude"], NOW, NOW, day="2026-10-10")

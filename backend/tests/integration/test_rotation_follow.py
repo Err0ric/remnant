@@ -357,9 +357,9 @@ def test_an_over_long_part_line_is_marked_truncated(
     env: dict[str, Path],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.ingest import watcher
+    from app.ingest import text_files
 
-    monkeypatch.setattr(watcher, "MAX_LINE", 64)
+    monkeypatch.setattr(text_files, "MAX_LINE", 64)
     svc, store, ahead = _moving(env)
     f = env["logs"] / "auth.log"
     write(f, LINE.format(1, 1) + HALF + "x" * 200)
@@ -380,7 +380,7 @@ def test_a_renamed_file_that_cannot_be_read_to_its_end_is_closed_after_five_minu
     env: dict[str, Path],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.ingest import watcher
+    from app.ingest import text_files
 
     line = LINE.format(1, 1)
     svc, store, ahead = _moving(env)
@@ -391,7 +391,7 @@ def test_a_renamed_file_that_cannot_be_read_to_its_end_is_closed_after_five_minu
     write(f, line * 40)
     f.rename(env["logs"] / "auth.log.1")
     write(f, "", mode="w")
-    monkeypatch.setattr(watcher, "READ_LIMIT", len(line) + 5)  # one line a pass
+    monkeypatch.setattr(text_files, "READ_LIMIT", len(line) + 5)  # one line a pass
     assert svc.run_once() == 1
     ahead[0] = timedelta(minutes=4)
     assert svc.run_once() == 1  # still held, still read
@@ -432,7 +432,7 @@ def test_a_held_file_that_cannot_be_read_does_not_stop_the_others(
     error): that file is given up, the source is not in error, the rest is followed."""
     import errno
 
-    from app.ingest import watcher
+    from app.ingest import text_files
 
     svc, store = service(env)
     logs = env["logs"]
@@ -444,7 +444,7 @@ def test_a_held_file_that_cannot_be_read_does_not_stop_the_others(
         write(logs / name, LINE.format(2, 2))
         (logs / name).rename(logs / (name + ".old"))
     write(logs / "c.log", LINE.format(3, 3))
-    real = watcher.same_content
+    real = text_files.same_content
     broken = next(f for f, h in svc._handles.items("linux_auth") if h.path.name == "a.log")
 
     def failing(fh: Any, pos: Any, size: int) -> bool:
@@ -452,7 +452,7 @@ def test_a_held_file_that_cannot_be_read_does_not_stop_the_others(
             raise OSError(errno.ESTALE, "stale file handle")
         return real(fh, pos, size)
 
-    monkeypatch.setattr(watcher, "same_content", failing)
+    monkeypatch.setattr(text_files, "same_content", failing)
     assert svc.run_once() == 2  # c.log, and b.log's tail
     st = svc.status()["linux_auth"]
     assert st.error is None and st.files == 1
@@ -540,7 +540,7 @@ def test_a_part_line_is_stored_at_the_five_minute_cap(
 ) -> None:
     """A renamed file not read to its end before the cap: at the cap it is read once more
     and closed, and when that read reaches its end the last line is stored."""
-    from app.ingest import watcher
+    from app.ingest import text_files
 
     line = LINE.format(1, 1)
     svc, store, ahead = _moving(env)
@@ -551,7 +551,7 @@ def test_a_part_line_is_stored_at_the_five_minute_cap(
     write(f, line * 3 + HALF)
     f.rename(env["logs"] / "auth.log.1")
     write(f, "", mode="w")
-    monkeypatch.setattr(watcher, "READ_LIMIT", len(line) + 5)  # one line a pass
+    monkeypatch.setattr(text_files, "READ_LIMIT", len(line) + 5)  # one line a pass
     assert svc.run_once() == 1
     monkeypatch.undo()
     ahead[0] = timedelta(minutes=6)

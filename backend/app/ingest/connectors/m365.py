@@ -39,7 +39,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.ingest.connectors.base import ConnectorError, Https, Pull, Record, RetryLaterError
+from app.ingest.connectors.base import ConnectorError, Https, Pull, Record, RetryLaterError, iso
 from app.ingest.connectors.copilot import metadata_only
 
 ContentType = Literal[
@@ -254,8 +254,8 @@ class M365Client:
         q = urlencode(
             {
                 "contentType": content_type,
-                "startTime": _iso(start),
-                "endTime": _iso(end),
+                "startTime": iso(start),
+                "endTime": iso(end),
                 "PublisherIdentifier": self.settings.tenant_id,
             }
         )
@@ -278,7 +278,7 @@ class M365Client:
 
     def graph(self, feed: GraphFeed, start: datetime, end: datetime) -> list[dict[str, Any]]:
         path, field = GRAPH[feed]
-        flt = f"{field} ge {_iso(start)} and {field} lt {_iso(end)}"
+        flt = f"{field} ge {iso(start)} and {field} lt {iso(end)}"
         url: str | None = f"https://{self._graph}/v1.0/{path}?" + urlencode(
             {"$filter": flt, "$top": "1000" if feed != "alerts" else "500"}
         )
@@ -290,10 +290,6 @@ class M365Client:
             out.extend(x for x in (data.get("value") or []) if isinstance(x, dict))
             url = data.get("@odata.nextLink")
         return out
-
-
-def _iso(t: datetime) -> str:
-    return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _parse(text: str | None) -> datetime | None:

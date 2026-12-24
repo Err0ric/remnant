@@ -26,8 +26,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from app.ai import drill
 from app.engine.admin_changes import OP
-from app.search import drill
 
 TS = drill.TS
 DIR = "template_id = 'm365_directory_audit'"
@@ -58,7 +58,7 @@ NOT_PROPERTIES = ("Included Updated Properties",)
 SYNC_ACTOR = r"syncfabric|^sync_|on-premises directory synchronization|entra connect|ad connect"
 SYNC_PROPERTIES = ("DirSyncEnabled", "OnPremisesObjectIdentifier")
 # What a change is about. Matched in this order (an app's secret is a credential, not an
-# app change); the page shows the groups in `AREA_ORDER`.
+# app change); the page shows the groups in its own order (`AREA_ORDER` in `AdminChanges.tsx`).
 AREAS: tuple[tuple[str, str], ...] = (
     ("Credentials", "op LIKE '%credential%' OR op LIKE '%certificates and secrets%'"
                     " OR op LIKE '%password%' OR op LIKE '%authentication method%'"),
@@ -69,7 +69,6 @@ AREAS: tuple[tuple[str, str], ...] = (
     ("Users", "op LIKE '%user%' OR op LIKE '%account%'"),
     ("Groups", "op LIKE '%group%'"),
 )  # fmt: skip
-AREA_ORDER = ("Roles and apps", "Credentials", "Policies", "Users", "Groups", "Other")
 
 
 def _area() -> str:

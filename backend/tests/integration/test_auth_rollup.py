@@ -6,7 +6,7 @@ from pathlib import Path
 
 from app.engine.duckdb import QueryScope
 from app.enrich.networks import Places
-from app.search.dashboard import sections
+from app.search.dashboard_sections import sections
 from app.search.entities import to_json
 from app.search.m365_rollup import AuthRollup
 from tests.integration.test_schedules import make_lab
@@ -44,7 +44,7 @@ SELECT '{day}-' || i, 'sshd', 'linux_sshd', '1.0.0',
 FROM range(150) t(i)""")  # test data
         con.execute(f"COPY e TO '{out}/part-0000.parquet' (FORMAT parquet)")
     root = tmp_path / "rollup-auth"
-    from app.engine.duckdb import AUTH_ROLLUP_COLUMNS
+    from app.engine.reads import AUTH_ROLLUP_COLUMNS
 
     engine.add_rollup("auth_rollup", root, AUTH_ROLLUP_COLUMNS)
     srcs = [("sshd", "file", "linux_sshd"), ("linux_auth", "file", "linux_sshd")]

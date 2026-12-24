@@ -11,12 +11,13 @@ from typing import Any
 import pytest
 
 from app.ai import watch as watch_mod
+from app.ai import watch_base
 from app.ai.agents import AgentStatus
-from app.ai.watch import is_mcp_item
+from app.ai.identity import IdentityMap
+from app.ai.watch_base import is_mcp_item
 from app.alerts.items import AlertItems
 from app.meta.audit import AuditLog
 from app.meta.db import MetaDB
-from app.search.identity import IdentityMap
 
 NOW = datetime(2026, 11, 3, 18, 0, tzinfo=UTC)  # 10:00 in Los Angeles
 
@@ -135,7 +136,7 @@ def _watch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: AgentStatus)
 
     w = watch_mod.AiWatch(meta, Engine(), None, None, AuditLog(meta), None,  # type: ignore[arg-type]  # fakes with only what _agents uses
                           clock=clock, items=items, learning_days=14)  # fmt: skip
-    monkeypatch.setattr(watch_mod, "agents", lambda *a, **k: [status])
+    monkeypatch.setattr(watch_base, "agents", lambda *a, **k: [status])
     w._agents(_settings(), NOW)
     with meta.connect() as con:
         return [dict(r) for r in con.execute("SELECT * FROM alert_items")]
@@ -185,7 +186,7 @@ def test_personal_account_is_medium_once_and_blocked_burst_is_high(
         meta, Engine(), None, None, AuditLog(meta), None,  # type: ignore[arg-type]  # fakes with only what _agents uses
         clock=clock, items=items, identities=lambda: IdentityMap(["example.com"]), blocked_burst=10,
     )  # fmt: skip
-    monkeypatch.setattr(watch_mod, "agents", lambda *a, **k: [])
+    monkeypatch.setattr(watch_base, "agents", lambda *a, **k: [])
     assert len(w._account_and_blocked(NOW)) == 2
     assert w._account_and_blocked(NOW + timedelta(minutes=5)) == []  # once; then counted
     with meta.connect() as con:

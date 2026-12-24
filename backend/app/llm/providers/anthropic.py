@@ -17,7 +17,6 @@ from app.llm.provider import ChatMessage, Locality, ProviderResponse, ToolCall
 from app.llm.provider_http import PinnedJsonClient
 
 API_VERSION = "2023-06-01"
-DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 
 
 class AnthropicProvider:

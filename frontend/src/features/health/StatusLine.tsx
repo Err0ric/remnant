@@ -1,7 +1,7 @@
 import type { Overview } from "@/lib/api";
 import { PanelTitle } from "@/components/PanelTitle";
 import { navigate } from "@/lib/route";
-import { since } from "@/features/overview/time";
+import { since } from "@/lib/time";
 
 interface StatusLineProps {
   overview: Overview;

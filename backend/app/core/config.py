@@ -89,6 +89,10 @@ class ServerConfig(_Strict):
     # Parquet footers cached. Its readable folders are the data folders, not the caller's
     # sources (`events` still is). Off: a new instance per query (D146, proposed).
     query_pool: bool = False
+    # Live pages and live searches on Logs one person may have open at once, together, over all
+    # their browsers and command lines (ADR-0059; live searches: at most 2 of them). A browser
+    # talking HTTP/1.1 keeps only about 6 connections to one site: docs/install/tls.md.
+    live_per_user: int = Field(default=5, ge=1, le=100)
     # Log each page query's sources, files, rollup days, timings, and slowest operators
     # as `query.trace` (plans and counts, never values). For timing a real install.
     trace_queries: bool = False
@@ -459,3 +463,12 @@ def is_loopback_host(host: str) -> bool:
         return ipaddress.ip_address(host.strip("[]")).is_loopback
     except ValueError:
         return False
+
+
+def public_url(config: AppConfig) -> str | None:
+    """Where people open the app, for links in alerts (ADR-0007); None on loopback."""
+    if config.server.public_url:
+        return config.server.public_url.rstrip("/")
+    if config.server.public_names:
+        return f"https://{config.server.public_names[0]}:{config.server.port}"
+    return None

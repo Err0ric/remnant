@@ -94,7 +94,7 @@ describe("Rail Recent (D258)", () => {
 
     // Its own region: the Primary nav still holds the pages only.
     expect(within(nav).queryByRole("link", { name: "dave" })).toBeNull();
-    expect(within(nav).getAllByRole("link")).toHaveLength(9);
+    expect(within(nav).getAllByRole("link")).toHaveLength(11);
   });
 
   it("survives a reload, and is kept per signed-in user", async () => {
@@ -176,7 +176,7 @@ describe("Rail Recent (D258)", () => {
       throw new Error("blocked");
     });
     const nav = await rail("/investigate/people#user=alice", ADMIN);
-    expect(within(nav).getAllByRole("link")).toHaveLength(9);
+    expect(within(nav).getAllByRole("link")).toHaveLength(11);
     expect(screen.queryByRole("navigation", { name: "Recent" })).toBeNull();
   });
 });

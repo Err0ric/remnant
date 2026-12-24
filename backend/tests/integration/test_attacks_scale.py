@@ -7,10 +7,11 @@ from pathlib import Path
 import duckdb
 
 from app.core.schema import duckdb_create_table_sql
-from app.engine.duckdb import AUTH_ROLLUP_COLUMNS, QueryEngine
+from app.engine.duckdb import QueryEngine
+from app.engine.reads import AUTH_ROLLUP_COLUMNS
 from app.enrich.networks import Places
 from app.meta.db import MetaDB
-from app.search import dashboard
+from app.search import dashboard, dashboard_sections
 from app.search.m365_rollup import AuthRollup
 
 NOW = datetime(2026, 11, 1, 18, tzinfo=UTC)
@@ -42,7 +43,7 @@ FROM range({per_day}) t(i)""")  # test data, fixed text
 
 def _attacks(engine: QueryEngine, meta: MetaDB, rollup: AuthRollup | None) -> dashboard.Attacks:
     places = Places((), ("10.0.0.0/8",), True, None)
-    s = dashboard.sections(engine, meta, None, SOURCES, places, lambda ips: {}, "24h", NOW,
+    s = dashboard_sections.sections(engine, meta, None, SOURCES, places, lambda ips: {}, "24h", NOW,
                            parts=["attacks"], auth_rollup=rollup)  # fmt: skip
     assert s.attacks is not None
     return s.attacks

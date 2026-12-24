@@ -3,9 +3,9 @@ the slower one gave."""
 
 from pathlib import Path
 
+from app.ai.drill import lit
+from app.ai.identity import IdentityMap, key_sql, person_match
 from app.engine.duckdb import QueryScope
-from app.search.entities import quote, user_where
-from app.search.identity import IdentityMap, key_sql
 from tests.integration.test_schedules import make_lab
 
 NAMES = [
@@ -22,19 +22,19 @@ def test_a_persons_rows_are_found_by_name_before_the_key(tmp_path: Path) -> None
     ident = IdentityMap(
         domains=["example.com"], aliases={"jdoe": "alice", "userpass-alice": "alice"}
     )
-    rows = ", ".join(f"({quote(n)})" for n in NAMES) + ", (NULL)"
+    rows = ", ".join(f"({lit(n)})" for n in NAMES) + ", (NULL)"
     for person in ("alice", "bob", "jdoe", "j.doe", "alice@example.org", "nobody"):
-        keys = ident.keys_for(person)
+        cond, bound = person_match(ident, ident.keys_for(person))
         sql = (
-            f"SELECT count(*) FILTER (WHERE {user_where(keys)}),"
+            f"SELECT count(*) FILTER (WHERE {cond}),"
             f" count(*) FILTER (WHERE list_contains($keys, {key_sql('actor_user_name')}))"
             f" FROM (VALUES {rows}) t(actor_user_name)"
         )
-        fast, plain = engine.run(sql, QueryScope(None), {"keys": keys, **ident.params()}).rows[0]
+        fast, plain = engine.run(sql, QueryScope(None), bound).rows[0]
         assert fast == plain, person
-    keys = ident.keys_for("alice")
-    sql = f"SELECT count(*) FROM (VALUES {rows}) t(actor_user_name) WHERE {user_where(keys)}"
-    assert engine.run(sql, QueryScope(None), {"keys": keys, **ident.params()}).rows[0][0] == 7
+    cond, bound = person_match(ident, ident.keys_for("alice"))
+    sql = f"SELECT count(*) FROM (VALUES {rows}) t(actor_user_name) WHERE {cond}"
+    assert engine.run(sql, QueryScope(None), bound).rows[0][0] == 7
 
 
 def test_an_address_or_hosts_rows_are_read_in_two_arms_each_once(tmp_path: Path) -> None:

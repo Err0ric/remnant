@@ -8,10 +8,10 @@ import duckdb
 import pytest
 
 from app.ai.catalog import Service
+from app.ai.identity import IdentityMap
 from app.ai.inventory import APPS_SQL, Item, ordered
 from app.ai.usage import _DRILL_SELECT, Usage, services_sql
 from app.engine.duckdb import QueryScope
-from app.search.identity import IdentityMap
 from app.search.params import PERSON, compile_sql
 
 

@@ -10,8 +10,7 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import AfterValidator, BaseModel, Field, SecretStr, StringConstraints, field_validator
 from starlette.concurrency import run_in_threadpool
 
-from app.api.access import AdminUser, client_ip
-from app.auth.service import AuthService
+from app.api.access import AdminUser, audit
 from app.core.config import MODEL_TIMEOUT_MAX_S, MODEL_TIMEOUT_MIN_S, AppConfig
 from app.core.errors import CloudAckRequiredError, ProviderConfigError
 from app.llm import gate
@@ -149,11 +148,6 @@ def _require_ack_for_cloud(kind: str, url: str, trusted: list[str], acknowledged
         )
 
 
-def _audit(request: Request, action: str, actor: AdminUser, detail: dict[str, object]) -> None:
-    auth: AuthService = request.app.state.auth
-    auth.audit.write(action, "success", actor.user_id, client_ip(request), detail)
-
-
 @router.get("/providers")
 async def list_providers(request: Request, _: AdminUser) -> list[ProviderOut]:
     trusted = _trusted(request)
@@ -171,11 +165,10 @@ async def add_provider(body: ProviderCreate, request: Request, actor: AdminUser)
     r = await run_in_threadpool(
         _store(request).add, body.name, body.base_url, body.model, key, body.kind
     )
-    await run_in_threadpool(
-        _audit,
+    await audit(
         request,
-        "provider.create",
         actor,
+        "provider.create",
         {
             "provider_id": r.provider_id,
             "name": r.name,
@@ -214,16 +207,14 @@ async def update_provider(
     )
     changed = body.model_dump(exclude={"api_key", "acknowledge_cloud"}, exclude_none=True)
     changed["api_key_changed"] = bool(key) or body.clear_api_key
-    await run_in_threadpool(
-        _audit, request, "provider.update", actor, {"provider_id": provider_id, **changed}
-    )
+    await audit(request, actor, "provider.update", {"provider_id": provider_id, **changed})
     return await run_in_threadpool(_out, r, trusted)
 
 
 @router.delete("/providers/{provider_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_provider(provider_id: str, request: Request, actor: AdminUser) -> Response:
     await run_in_threadpool(_store(request).delete, provider_id)
-    await run_in_threadpool(_audit, request, "provider.delete", actor, {"provider_id": provider_id})
+    await audit(request, actor, "provider.delete", {"provider_id": provider_id})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -311,5 +302,5 @@ async def put_ask_time_limit(body: TimeLimitIn, request: Request, actor: AdminUs
         "to": after.seconds,
         "source": after.source,
     }
-    await run_in_threadpool(_audit, request, "settings.ask_time_limit", actor, detail)
+    await audit(request, actor, "settings.ask_time_limit", detail)
     return after

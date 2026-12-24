@@ -22,6 +22,8 @@ _DNS_MACRO: Final[str] = (
     " 'answer' WHEN nullif(s, '') IS NOT NULL OR nullif(h, '') IS NOT NULL"
     " OR nullif(d, '') IS NULL THEN 'query' ELSE 'onward' END"
 )
+# A row's source and day as one text key, for `lookup_row`.
+_DAY_KEY: Final[str] = "({t}.source_id || '|' || CAST(CAST({t}.time AS DATE) AS VARCHAR))"
 # Any row but a DNS server's own onward query; and a DNS row's `ans` (NULL on others).
 NOT_ONWARD: Final[str] = f"(class_uid IS DISTINCT FROM 4003 OR {DNS_LINE} <> 'onward')"
 ANS: Final[str] = f"(CASE WHEN class_uid = 4003 THEN {DNS_LINE} = 'answer' END)"
@@ -39,14 +41,22 @@ def lookup_row(lo: str | None = None, hi: str | None = None) -> str:
     only part of a day's rows (a library query with group keys, `ask_drill.base`; a Logs
     link; a check of new rows; one address's or one person's rows): a DNS record counts
     when it is a client's query, or an answer from a source that logged no client query
-    that day, between `lo` and `hi` (SQL) when given, else in the query's scope."""
+    that day, between `lo` and `hi` (SQL) when given (from `lo`, when only it is), else in
+    the query's scope.
+
+    The source and day are one key read once (`source_id|day`; the day is always the last
+    ten characters, so two keys never meet). A correlated `NOT EXISTS` cost the answers
+    times that day's queries, which timed AI Watch out on a busy DNS source. A row with no
+    time or no source matches no key, as it matched no query before, so it is kept."""
     bounds = f" AND k.time BETWEEN {lo} AND {hi}" if lo and hi else ""
+    bounds = f" AND k.time >= {lo}" if lo and not hi else bounds
     return (
-        f"class_uid = 4003 AND {DNS_LINE} <> 'onward' AND ({DNS_LINE} = 'query' OR NOT EXISTS ("  # noqa: S608
-        "SELECT 1 FROM events k WHERE k.class_uid = 4003 AND k.source_id = events.source_id"
-        " AND dns_line(k.activity_id, k.src_endpoint_ip, k.src_endpoint_hostname,"
-        " k.dst_endpoint_ip) = 'query' AND CAST(k.time AS DATE) = CAST(events.time AS DATE)"
-        f"{bounds}))"
+        f"class_uid = 4003 AND {DNS_LINE} <> 'onward' AND ({DNS_LINE} = 'query'"  # noqa: S608
+        " OR events.time IS NULL OR events.source_id IS NULL"
+        f" OR {_DAY_KEY.format(t='events')} NOT IN (SELECT {_DAY_KEY.format(t='k')}"
+        " FROM events k WHERE k.class_uid = 4003 AND dns_line(k.activity_id,"
+        " k.src_endpoint_ip, k.src_endpoint_hostname, k.dst_endpoint_ip) = 'query'"
+        f" AND k.time IS NOT NULL AND k.source_id IS NOT NULL{bounds}))"
     )  # fixed SQL text; the bounds are fixed text or placeholders
 
 
@@ -65,12 +75,12 @@ def counted_row(lo: str | None = None, hi: str | None = None) -> str:
 
 
 JSON_HOST: Final[str] = "json_host(unmapped)"
-_JSON_KEYS: Final = ("query", "qname", "url", "url_filename", "hostname", "dstname")
+JSON_KEYS: Final = ("query", "qname", "url", "url_filename", "hostname", "dstname")
 _JSON_MACRO: Final[str] = (
     "CREATE OR REPLACE TEMP MACRO json_host(u) AS CASE WHEN "
-    + " OR ".join(f"contains(u, '\"{k}\"')" for k in _JSON_KEYS)
+    + " OR ".join(f"contains(u, '\"{k}\"')" for k in JSON_KEYS)
     + " THEN coalesce("
-    + ", ".join(f"json_extract_string(u, '$.{k}')" for k in _JSON_KEYS)
+    + ", ".join(f"json_extract_string(u, '$.{k}')" for k in JSON_KEYS)
     + ") END"
 )
 

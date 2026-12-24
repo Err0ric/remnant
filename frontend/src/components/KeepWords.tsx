@@ -5,7 +5,7 @@ import { Fragment } from "react";
 export const KEEP_MAX = 48;
 
 /** Ids, addresses, and host names inside a sentence: a word with a hyphen, dot, colon, at,
- * slash, or underscore ("ws-0046", "10.177.0.39", "grace@example.com"). */
+ * slash, or underscore ("ws-0046", "192.0.2.39", "grace@example.com"). */
 const JOINED = /\w[-.:@/_]\w/;
 
 interface KeepWordsProps {

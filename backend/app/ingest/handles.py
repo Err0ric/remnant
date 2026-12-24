@@ -11,6 +11,7 @@ restart there are none (ADR-0051 row 4).
 from __future__ import annotations
 
 import contextlib
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -83,6 +84,14 @@ def closing(held: Held, now: datetime) -> bool:
     if held.gone_at is not None and now - held.gone_at >= KEEP:
         return True
     return held.ended_at is not None and now - held.ended_at >= LINGER
+
+
+def elsewhere(file: FileId, held: Held) -> bool:
+    """Does the held file's name point to another file now, or to none?"""
+    with contextlib.suppress(OSError):
+        there = os.stat(held.path)
+        return (there.st_dev, there.st_ino) != file[1:]
+    return True
 
 
 def _close(fh: BinaryIO) -> None:

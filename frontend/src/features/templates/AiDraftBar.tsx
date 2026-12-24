@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { FormError } from "@/features/auth/FormError";
+import { FormError } from "@/components/FormError";
 import { ApiError, api, type Draft } from "@/lib/api";
 import { Select } from "@/components/forms/Select";
 

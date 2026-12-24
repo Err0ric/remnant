@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.alerts.external_cap import MAX_TARGETS
 from app.api.access import AdminUser, client_ip, require_role
 from app.auth.service import AuthService
 from app.auth.users import User
@@ -65,7 +66,7 @@ class StatusOut(BaseModel):
 
 
 class SettingsIn(BaseModel):
-    target_ids: list[str] = Field(default_factory=list, max_length=10)
+    target_ids: list[str] = Field(default_factory=list, max_length=MAX_TARGETS)
     send_seals: bool = False
 
 

@@ -113,7 +113,8 @@ class DashboardStore:
         """The viewer's own first (oldest first), then shared ones, then (admins) the rest."""
         with self._meta.connect() as con:
             rows = con.execute(
-                "SELECT * FROM dashboards ORDER BY owner_id <> ?, shared, created_at, name",
+                "SELECT * FROM dashboards"
+                " ORDER BY owner_id <> ?, shared, created_at, name, dashboard_id",
                 (user.user_id,),
             ).fetchall()
             return [d for d in self._load(con, rows) if sees(d, user)]

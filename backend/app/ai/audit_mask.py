@@ -41,10 +41,10 @@ _VIEWS = frozenset({"ai.view", "ai.view_people"})
 _INVENTORY = frozenset({"ai.inventory_exclude", "ai.inventory_include"})
 _ALERTS = frozenset({"alert.close", "alert.reopen", "alert.mute", "alert.unmute"})
 MASKED_ACTIONS = _WATCH | _VIEWS | _INVENTORY | _ALERTS | {"investigate.graph"}
-# The subjects AI Watch raises items under (app.ai.watch), people's keys among them.
+# The subjects AI Watch raises items under (app.ai.watch, app.ai.watch_base), people's keys too.
 _WATCH_HEADS = (*KEY_HEADS, "agent:", "service:", "mcp:")
 
-# Where a person stands in the lines app.ai.watch writes for each action, beyond the owner
+# Where a person stands in the lines AI Watch (app.ai.watch, watch_base) writes, beyond the owner
 # patterns alert_mask already knows ("Claude Code, x: ", "(x): new ", "2 people: x, y").
 _LINES: dict[str, tuple[re.Pattern[str], ...]] = {
     # "<service or MCP label> by <person or machine>[ (not approved)]"

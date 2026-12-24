@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { PageHeader } from "@/components/shell/PageHeader";
-import { FormError } from "@/features/auth/FormError";
+import { FormError } from "@/components/FormError";
 import { ApiError, api } from "@/lib/api";
 import { SectionTitle } from "@/components/SectionTitle";
 

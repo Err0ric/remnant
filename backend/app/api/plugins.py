@@ -17,10 +17,10 @@ from app.ai.claude_plugin import VERSION as PLUGIN_VERSION
 from app.ai.sessions import _ONE_COPY, _a
 from app.api.access import AdminUser, client_ip
 from app.api.browser import PATH as BROWSER_PATH
+from app.api.source_senders import _self_signed_pem
 from app.auth.service import AuthService
-from app.auth.tls import resolve_tls
 from app.core import clock
-from app.core.errors import ConfigError, NotFoundError
+from app.core.errors import NotFoundError
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.ingest.otlp_tokens import OtlpTokens, Token
 
@@ -173,11 +173,8 @@ async def plugins(request: Request, _: AdminUser) -> PluginsOut:
 def certificate(request: Request) -> CertificateOut:
     config = request.app.state.config
     proxied = bool(config.server.trusted_proxies)
-    try:
-        tls = resolve_tls(config)
-    except ConfigError:
-        tls = None
-    if tls is None or not tls.self_signed:
+    pem = _self_signed_pem(request)
+    if pem is None:
         return CertificateOut(
             self_signed=False,
             names=[],
@@ -185,7 +182,7 @@ def certificate(request: Request) -> CertificateOut:
             include_by_default=False,
             reason="This server does not serve its own self-signed certificate.",
         )
-    names = cert_names(tls.cert.read_bytes())
+    names = cert_names(pem)
     public = request.app.state.public_url
     host = (urlsplit(public).hostname or "").lower() if public else ""
     if proxied:

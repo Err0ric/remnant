@@ -11,6 +11,7 @@ import os
 import socket
 import ssl
 import stat
+import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -176,6 +177,7 @@ def default_client(creds: Credentials) -> httpx.Client:
 class Api:
     def __init__(self, creds: Credentials, factory: ClientFactory = default_client) -> None:
         self._client = factory(creds)
+        self._window = str(uuid.uuid4())  # this command or TUI: one live search at a time
         if creds.token:
             self._client.headers["Authorization"] = f"Bearer {creds.token}"
 
@@ -301,8 +303,11 @@ class Api:
     ) -> Iterator[tuple[str, dict[str, Any]]]:
         """Follow a row query on the server's live stream (ADR-0036 row 10): yields
         (event, data) for `start`, `rows`, `lag`, `notice`, and `end`. The stream counts
-        toward the 2 live searches per person; a refusal raises ApiError with the reason."""
-        params: list[tuple[str, str | int | float | bool | None]] = [("q", sql), ("client", client)]
+        toward the 2 live searches and the 5 live views per person; a refusal raises ApiError
+        with the reason."""
+        params: list[tuple[str, str | int | float | bool | None]] = [
+            ("q", sql), ("client", client), ("window", self._window),
+        ]  # fmt: skip
         if since:
             params.append(("since", since))
         params.extend(("after", i) for i in (after or [])[:1000])

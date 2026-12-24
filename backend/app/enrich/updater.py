@@ -16,8 +16,8 @@ from urllib.parse import urlsplit
 import httpx
 import structlog
 
-from app.alerts.net import egress
 from app.alerts.stops import DetectionStops
+from app.core.egress import egress
 from app.core.errors import AppError
 from app.enrich import intel
 from app.enrich.feeds import (

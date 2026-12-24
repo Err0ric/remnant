@@ -24,7 +24,7 @@ export function AskSlideOver({ isAdmin }: { isAdmin: boolean }) {
     <aside
       role="dialog"
       aria-label="Ask AI"
-      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[560px] flex-col border-l border-border bg-bg shadow-lg"
+      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[560px] flex-col border-l border-border bg-bg shadow-lg print:hidden"
     >
       <div className="flex items-center gap-3 border-b border-border bg-surface-head px-4 py-2.5">
         <h2 className="text-base font-semibold">Ask AI</h2>

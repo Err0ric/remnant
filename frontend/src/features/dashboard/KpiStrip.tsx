@@ -5,6 +5,7 @@ import { api, type PageWindow } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { compareLine, NOT_COMPARED } from "./History";
 import { previousPhrase } from "./pageWindow";
+import { SetCountries } from "./Sections";
 import { kpiKeys, type DashboardShape } from "./shape";
 
 const num = (n: number) => n.toLocaleString();
@@ -102,6 +103,17 @@ export function KpiStrip({
   const missing = (key: string, about: string): ReactNode => (
     <KpiTile key={key} label={LABEL[key] ?? key} value="Not available" tone="muted" about={about} />
   );
+  // The Identity card's own words and control: a link to Enrichment for an administrator,
+  // plain words for anyone else (one presentation, owner 2026-12-06).
+  const notSet = (
+    <KpiTile
+      key="outside"
+      label={LABEL.outside ?? "outside"}
+      value=""
+      empty={<SetCountries />}
+      about={ABOUT.notSet}
+    />
+  );
   const tile = (key: string): ReactNode => {
     if (key === "alerts") {
       if (!count.data) return waiting(key, count);
@@ -120,6 +132,10 @@ export function KpiStrip({
       );
     }
     if (key === "failed" || key === "outside") {
+      // Known from the Overview before the sign-ins answer: drawn at its full height at once.
+      // Once that answer is in, it decides, as it does for the Identity card (one answer).
+      if (key === "outside" && !identity.data && overview.data?.approved_set === false)
+        return notSet;
       if (!identity.data) return waiting(key, identity);
       const id = identity.data.identity;
       if (!id) return missing(key, ABOUT[key] ?? "");
@@ -157,16 +173,7 @@ export function KpiStrip({
           about={ABOUT.outside}
         />
       ) : (
-        <KpiTile
-          key={key}
-          label={LABEL.outside ?? key}
-          value="Not set"
-          tone="muted"
-          context="Set approved countries to count these"
-          page="enrichment"
-          opens="Enrichment"
-          about={ABOUT.notSet}
-        />
+        notSet
       );
     }
     if (key === "ai") {

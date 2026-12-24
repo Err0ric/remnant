@@ -5,7 +5,7 @@ deep links in alert messages, audit, and the migration of acknowledgements."""
 import json
 import sqlite3
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +14,14 @@ import pytest
 from app.auth.users import User
 from app.meta.db import MIGRATIONS
 from tests.integration.test_dashboards import audit
-from tests.integration.test_schedules import NOW, WIN_ID, make_lab, run_now, schedule
+from tests.integration.test_schedules import (
+    NOW,
+    WIN_ID,
+    make_lab,
+    queries_named,
+    run_now,
+    schedule,
+)
 
 
 @pytest.fixture
@@ -242,6 +249,23 @@ def test_migration_turns_acknowledged_and_open_flags_into_items(tmp_path: Path) 
         ("s2-r2", "open", None, None, 0),
     ]
     assert db.execute("SELECT action FROM alert_item_history").fetchall() == [("close",)]
+
+
+def test_who_and_which_devices_are_read_from_the_runs_own_sources_range_and_rows(
+    lab: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0038 row 28: a rule run keeps event ids, so its item's people and devices are
+    read from those events, in the sources and the range the run read and nowhere else."""
+    asked = queries_named(lab["app"], monkeypatch, "schedule.about")
+    _, run = flagged_rule(lab)
+    ((args, options),) = asked
+    scope, params = args[1], args[2]
+    assert scope.sources == run["sources_in_scope"] == ["win_dc"]
+    assert [scope.start, scope.end] == [
+        datetime.fromisoformat(run[k]) for k in ("range_start", "range_end")
+    ]
+    assert params == {"ids": [row[0] for row in run["sample"]]} and params["ids"]
+    assert options == {"timeout_s": 20, "intel": False, "name": "schedule.about"}
 
 
 def test_an_item_records_who_and_which_devices_fired(lab: dict[str, Any]) -> None:

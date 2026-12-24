@@ -83,28 +83,58 @@ def one_copy(name: str = "hooks", where: str | None = None) -> str:
 
 _ONE_COPY = one_copy()
 
+# When each MCP server was first used anywhere in the range, and by whom, from the `hooks`
+# CTE: the input of New MCP server on the session list, the session summary, the person
+# page, and People and devices (`flags.first_ever` then drops those the rollup's index saw
+# earlier). The one query: `MCP_FIRST_SQL` runs it alone.
+MCP_FIRST = f"""SELECT {_a("mcp_server_name")} AS mcp, min(coalesce(time, time_observed)) AS first,
+       list(DISTINCT nullif(actor_user_name, '')) FILTER (WHERE actor_user_name <> '') AS who,
+       list(DISTINCT nullif(device_hostname, '')) FILTER (WHERE device_hostname <> '') AS hosts
+  FROM hooks WHERE {_a("mcp_server_name")} IS NOT NULL GROUP BY 1"""  # noqa: S608  # fixed SQL text
+MCP_FIRST_SQL = f"WITH {_ONE_COPY}\n{MCP_FIRST}\nORDER BY 1"
 
-def sessions_sql(limit: int = MAX_SESSIONS) -> str:
-    """The newest `limit` sessions of the window, one row each (D188)."""
+
+# What counts as a tool call, a failed one, and the name a call shows under in tool lists:
+# the one rule of the Sessions list, the session summary, and the person page. A call with no
+# tool name still counts (`counted()` is true for NULL) but is listed under no name.
+def tool_call(tool: str = _a("tool_name"), message: str = "message") -> str:
+    return f"({message} = 'claude_hooks.pre_tool_use' AND {counted(tool)})"
+
+
+def failed_call(tool: str = _a("tool_name"), message: str = "message") -> str:
+    return f"({message} = 'claude_hooks.post_tool_use_failure' AND {counted(tool)})"
+
+
+def listed_tool(tool: str = _a("tool_name"), server: str = _a("mcp_server_name")) -> str:
+    named = f"nullif({tool}, '') IS NOT NULL AND {counted(tool)}"
+    return f"CASE WHEN {named} THEN coalesce({server}, {tool}) END"
+
+
+def files_touched(path: str = _a("path")) -> str:
+    """Files touched (D188): the distinct paths any record of the session names. The one
+    count of the Sessions list, the session summary, and the person page's session line."""
+    return f"count(DISTINCT {path}) FILTER (WHERE {path} IS NOT NULL)"
+
+
+def sessions_sql(limit: int = MAX_SESSIONS, where: str | None = None) -> str:
+    """The newest `limit` sessions of the window, one row each (D188). With `where` (fixed
+    SQL every copy of a record matches alike, such as one person's names), only the
+    sessions of those records: the person page's session lines. First MCP use still reads
+    every hook record of the range."""
+    rows = "hooks" if where is None else "mine"
+    mine = "" if where is None else ",\n" + one_copy("mine", where)
     return f"""
-WITH {_ONE_COPY},
+WITH {_ONE_COPY}{mine},
 -- Tool calls per session and tool, for the top three (D188).
 tc AS (
-  SELECT {_a("session_id")} AS sid,
-         coalesce({_a("mcp_server_name")}, {_a("tool_name")}) AS tool, count(*) AS n
-  FROM hooks
-  WHERE message = 'claude_hooks.pre_tool_use' AND {_a("tool_name")} IS NOT NULL
-    AND {counted(_a("tool_name"))}
+  SELECT {_a("session_id")} AS sid, {listed_tool()} AS tool, count(*) AS n
+  FROM {rows}
+  WHERE {tool_call()} AND {listed_tool()} IS NOT NULL
   GROUP BY 1, 2
 ),
 top AS (SELECT sid, list(tool ORDER BY n DESC, tool)[1:3] AS top FROM tc GROUP BY 1),
--- When each MCP server was first used anywhere in the range: a session that used one
--- for the first time has a new MCP server, unless the rollup's index saw it earlier
--- (`flags.first_ever`, applied in `sessions`).
-mfirst AS (
-  SELECT {_a("mcp_server_name")} AS mcp, min(coalesce(time, time_observed)) AS first
-  FROM hooks WHERE {_a("mcp_server_name")} IS NOT NULL GROUP BY 1
-),
+-- A session that used an MCP server for the first time has a new one (`first_used`).
+mfirst AS ({MCP_FIRST}),
 s AS (
 SELECT {_a("session_id")} AS session_id,
        any_value(nullif(actor_user_name, '')) AS person,
@@ -112,28 +142,23 @@ SELECT {_a("session_id")} AS session_id,
        min(coalesce(time, time_observed)) AS started,
        max(coalesce(time, time_observed)) AS last,
        count(*) FILTER (WHERE message = 'claude_hooks.user_prompt_submit') AS prompts,
-       count(*) FILTER (
-         WHERE message = 'claude_hooks.pre_tool_use' AND {counted(_a("tool_name"))}
-       ) AS tool_calls,
-       list(DISTINCT coalesce({_a("mcp_server_name")}, {_a("tool_name")}))
-         FILTER (WHERE {_a("tool_name")} IS NOT NULL AND {counted(_a("tool_name"))}) AS tools,
+       count(*) FILTER (WHERE {tool_call()}) AS tool_calls,
+       list(DISTINCT {listed_tool()}) FILTER (WHERE {listed_tool()} IS NOT NULL) AS tools,
        list(DISTINCT {_a("web_host")}) FILTER (WHERE {_a("web_host")} IS NOT NULL) AS hosts,
        -- Ended: a session end, or for the first plugin (no session end event) a stop.
        bool_or(message = 'claude_hooks.session_end')
          OR (NOT bool_or({_a("plugin_variant")} IS NOT NULL)
              AND bool_or(message = 'claude_hooks.stop')) AS stopped,
-       count(*) FILTER (
-         WHERE message = 'claude_hooks.post_tool_use_failure' AND {counted(_a("tool_name"))}
-       ) AS failed,
+       count(*) FILTER (WHERE {failed_call()}) AS failed,
        count(*) FILTER (
          WHERE message IN ('claude_hooks.post_tool_use', 'claude_hooks.post_tool_use_failure')
            AND {counted(_a("tool_name"))}
        ) AS results,
-       count(DISTINCT {_a("path")}) FILTER (WHERE {_a("path")} IS NOT NULL) AS files,
+       {files_touched()} AS files,
        list(DISTINCT {_a("mcp_server_name")})
          FILTER (WHERE {_a("mcp_server_name")} IS NOT NULL) AS mcps,
        any_value(lower(nullif({_a("claude_account_email")}, ''))) AS account
-FROM hooks
+FROM {rows}
 WHERE {_a("session_id")} IS NOT NULL
 GROUP BY 1
 )
@@ -197,6 +222,7 @@ class Session:
     # MAX_SESSIONS, so a list of the newest 100 can say "100 of 300".
     total: int = 0
     with_steps: int = 0
+    blocked: int = 0  # `blocked()`, set by `sessions()`
 
 
 @dataclass(slots=True)
@@ -259,14 +285,17 @@ def sessions(
     end: datetime | None = None,
     index: dict[str, datetime] | None = None,
     limit: int = MAX_SESSIONS,
+    where: str | None = None,
+    bound: dict[str, Any] | None = None,
 ) -> list[Session]:
     """`days` back from `now`, or exactly `start` to `end` (or now): the page's time.
-    `index` is the AI rollup's first-seen index, for New MCP server (D283)."""
+    `index` is the AI rollup's first-seen index, for New MCP server (D283); `where` as in
+    `sessions_sql`, with the values it binds in `bound` (`identity.person_match`)."""
     scope = QueryScope(
         allowed, start if start is not None else now - timedelta(days=days), end or now
     )
-    rows = engine.run(sessions_sql(limit), scope, timeout_s=TIMEOUT_S, page=True).rows
-    return [
+    rows = engine.run(sessions_sql(limit, where), scope, bound, timeout_s=TIMEOUT_S, page=True).rows
+    out = [
         Session(
             str(sid),
             person,
@@ -293,6 +322,16 @@ def sessions(
             top, files, unanswered, new_mcp, account, total, with_steps,
         ) in rows
     ]  # fmt: skip
+    for r in out:
+        r.blocked = blocked(r.failed, r.unanswered, r.state)
+    return out
+
+
+def blocked(failed: int, unanswered: int, state: str) -> int:
+    """ "Blocked or failed call" (D188): failed calls, plus calls with no result once the
+    session is not open (one still running may not have returned yet). The one rule of the
+    Sessions list, the session summary, a person's session lines, and the person's flag."""
+    return failed + (unanswered if state != "open" else 0)
 
 
 def first_used(names: Any, started: Any, index: dict[str, datetime]) -> list[str]:

@@ -1,6 +1,7 @@
 """A Pacific firewall read as UTC: Sources says the times look 7 hours early, and changing
 the source's time zone fixes new events (trial finding)."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,13 @@ def test_seven_hours_early_is_reported_and_the_zone_can_be_changed(lab: dict[str
     assert res.status_code == 200 and res.json()["timezone"] == "America/Los_Angeles"
     assert status(lab)["time_offset_h"] is None  # samples start over after the change
     assert lab["c"].patch("/api/sources/fw", json={"timezone": "Mars/Olympus"}).status_code == 400
+    with lab["app"].state.meta.connect() as con:
+        rows = con.execute(
+            "SELECT outcome, detail FROM audit_log WHERE action = 'source.timezone'"
+        ).fetchall()
+    assert [(r[0], json.loads(r[1])) for r in rows] == [
+        ("success", {"source_id": "fw", "from": "UTC", "to": "America/Los_Angeles"})
+    ]
     # New lines now land at the right time.
     later = NOW + timedelta(minutes=5)
     lab["app"].state.ingest._clock = lambda: later

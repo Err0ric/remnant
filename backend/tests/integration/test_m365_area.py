@@ -5,9 +5,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.core.windows import comparisons_start
 from app.engine.duckdb import QueryScope
 from app.enrich.networks import Places
-from app.search.dashboard import comparisons_start
 from app.search.m365 import overview
 from tests.integration.test_m365_consents import _row, _write
 from tests.integration.test_schedules import make_lab
@@ -131,7 +131,8 @@ def _op(name: str, i: int, when: str = "2026-10-28T09:30:00", **params: str) -> 
 def test_mail_rules_are_one_definition_on_both_pages(tmp_path: Path) -> None:
     """Owner 2026-10-31 (D132): the Dashboard's card and Microsoft 365's count are the same
     risky rules, organizing ones counted apart, and two rules in one minute count twice."""
-    from app.search.dashboard import _identity, _Run
+    from app.search.dashboard_run import _Run
+    from app.search.dashboard_sections import _identity
 
     engine = make_lab(tmp_path)["app"].state.engine
     _write(

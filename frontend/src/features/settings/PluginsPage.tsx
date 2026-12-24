@@ -7,7 +7,7 @@ import { cn } from "@/lib/cn";
 import { navigate } from "@/lib/route";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { InlineError } from "@/components/InlineError";
-import { since, stamp } from "@/features/overview/time";
+import { since, stamp } from "@/lib/time";
 import { SectionTitle } from "@/components/SectionTitle";
 import { Select } from "@/components/forms/Select";
 

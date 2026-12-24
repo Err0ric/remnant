@@ -20,6 +20,7 @@ from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.narrow import pinned_templates
 from app.ingest.writer import LakeWriter
 from app.search import dashboard as dash
+from app.search.dashboard_run import _Run
 
 NOW = datetime(2026, 11, 14, 12, 0, tzinfo=UTC)
 
@@ -73,7 +74,7 @@ def test_the_involved_lookup_is_the_wide_one(
 ) -> None:
     engine, rows = detections_lake
     start, before, _ = dash.bounds("7d", NOW, "UTC")
-    run = dash._Run(engine, QueryScope(sources=None, start=before, end=NOW), {"start": start})
+    run = _Run(engine, QueryScope(sources=None, start=before, end=NOW), {"start": start})
     readable = ["linux_sshd", "win_auth", "fw", "quiet"]  # not "hidden"
     # Matches in the window: edges, late, untimed, hidden, and some of every day's rows
     # of the three matched sources, the first of them a day and three hours into the window.
@@ -89,7 +90,7 @@ def test_the_involved_lookup_is_the_wide_one(
     ids = sorted({m[2] for m in now + late})
     wide = run(dash.INVOLVED_SQL, readable, ids=ids)
     # A run of its own, so the sources and the start it reads are the narrow lookup's alone.
-    run = dash._Run(engine, QueryScope(sources=None, start=before, end=NOW), {"start": start})
+    run = _Run(engine, QueryScope(sources=None, start=before, end=NOW), {"start": start})
     asked: list[tuple[list[str], datetime]] = []
     since = run.since
 
@@ -112,12 +113,63 @@ def test_the_involved_lookup_is_the_wide_one(
     assert first == start  # the match at the window's very start sets it
 
 
+def test_every_matched_event_is_looked_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fix of 2026-12-05: with more matched events than a result holds by default
+    (10,000), every one is still found: hosts and people involved count them all."""
+    at = NOW - timedelta(hours=1)
+    rows = [row("fw", "fw", at, device_hostname=f"h{i % 7}") for i in range(10_500)]
+    LakeWriter(tmp_path / "lake").write(rows)
+    start, before, _ = dash.bounds("7d", NOW, "UTC")
+    run = _Run(
+        QueryEngine(tmp_path / "lake"),
+        QueryScope(sources=None, start=before, end=NOW),
+        {"start": start},
+    )
+    monkeypatch.setattr(dash, "INVOLVED_IDS", 4_000)  # three parts, the last one short
+    found = dash.involved_events(run, ["fw"], [as_match(r) for r in rows], start)
+    assert len(found) == 10_500
+    assert {f[0] for f in found} == {r["event_id"] for r in rows}
+
+
+def test_a_match_dated_after_the_window_is_in_no_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of PR 816: an event dated after the window's end (a device with a fast
+    clock) is not read by the section, so its match counts nowhere on the card: matched
+    events, rule matches, rules that matched, the chart, hosts, and users agree."""
+    from tests.unit.test_detection_counts import CONDS, _lab, _one_rule
+
+    at = NOW - timedelta(hours=1)
+    rows = [
+        row("fw", "fw", at, actor_user_name="alice", device_hostname="h0"),
+        row("fw", "fw", at, actor_user_name="alice", device_hostname="h1"),
+        row("fw", "fw", NOW + timedelta(hours=2), actor_user_name="mallory", device_hostname="h9"),
+    ]
+    LakeWriter(tmp_path / "lake").write(rows)
+    meta = _lab(tmp_path, _one_rule([(r["event_id"], "fw", r["time"]) for r in rows]))
+    monkeypatch.setattr(dash, "rule_conditions", lambda meta, shas: CONDS)
+    start, before, buckets = dash.bounds("7d", NOW, "UTC")
+    run = _Run(
+        QueryEngine(tmp_path / "lake"),
+        QueryScope(sources=None, start=before, end=NOW),
+        {"start": start},
+    )
+    d = dash._detections(run, meta, None, ["fw"], start, before, NOW, buckets, {})
+    assert d is not None
+    assert (d.matches.value, d.matches.extra, d.rules_matched.value) == (2, 2, 1)
+    assert [sum(s.counts) for s in d.by_rule] == [2]
+    assert (d.hosts.value, d.users.value) == (2, 1)
+    assert sorted((r.kind, r.label, r.count) for r in d.involved) == [
+        ("host", "h0", 1), ("host", "h1", 1), ("user", "alice", 2),
+    ]  # fmt: skip
+
+
 def test_no_match_reads_nothing(
     detections_lake: tuple[QueryEngine, list[dict[str, Any]]],
 ) -> None:
     engine, _ = detections_lake
     start, before, _ = dash.bounds("7d", NOW, "UTC")
-    run = dash._Run(engine, QueryScope(sources=None, start=before, end=NOW), {"start": start})
+    run = _Run(engine, QueryScope(sources=None, start=before, end=NOW), {"start": start})
     assert dash.involved_events(run, ["fw"], [], start) == []
     assert run.read == set()
 

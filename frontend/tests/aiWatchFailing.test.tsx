@@ -21,6 +21,7 @@ async function renderAt(path: string, auth: MockAuth) {
 afterEach(() => {
   mockFlags.aiWatchFailing = false;
   mockFlags.rewriteBackupFailed = false;
+  mockFlags.monthlyRunFailed = false;
   vi.restoreAllMocks();
 });
 
@@ -73,6 +74,27 @@ describe("Failing AI Watch checks are on screen (owner, 2026-11-03)", () => {
       ),
     ).toBeVisible();
     expect(within(section).getByText(/No space left on device/)).toBeVisible();
+  });
+
+  it("Health says when the monthly report run fails (ADR-0058 row 19, D236)", async () => {
+    mockFlags.monthlyRunFailed = true;
+    await renderAt("/health", ADMIN);
+    const section = await screen.findByRole("region", { name: "Background checks failing" });
+    // The name Reports uses; time, count, and reason each in their own column, like every
+    // row; the reason in the words Reports uses (one function); no error class.
+    const row = within(section).getByText("Make the report each month").closest("tr");
+    const cells = within(row as HTMLElement).getAllByRole("cell");
+    expect(cells).toHaveLength(4);
+    expect(cells[1]?.querySelector("time")).toHaveAttribute("title", "2026-11-02 16:00 UTC");
+    expect(cells[2]?.textContent).toBe("24");
+    expect(cells[3]?.textContent).toBe("The monthly run's owner, alice, is disabled");
+    expect(section.textContent).not.toContain("ForbiddenError");
+    // Its next step is Reports; AI Watch's button is not offered for it.
+    expect(within(section).getByRole("link", { name: "Open Reports" })).toHaveAttribute(
+      "href",
+      "/reports",
+    );
+    expect(within(section).queryByRole("button", { name: "Check AI Watch now" })).toBeNull();
   });
 
   it("nothing shows while the checks work", async () => {

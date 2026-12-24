@@ -19,10 +19,11 @@ from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Any
 
+from app.ai import drill
 from app.core.errors import NotFoundError, QueryTimeoutError
+from app.core.times import utc_of
 from app.engine.admin_changes import ADMIN_CHANGE, MAIL_SECURITY
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search import drill
 from app.search.admin_changes import NAMES, SP, EntraChange, entra_change
 from app.search.change_words import entra, family_of
 from app.search.change_words.base import Facts, Family, Seg, Settings, Warn, phrase
@@ -126,11 +127,6 @@ class View:
     parameters: list[tuple[str, str]] = field(default_factory=list)
 
 
-def _utc(x: Any) -> datetime:
-    t = x if isinstance(x, datetime) else datetime.fromisoformat(str(x))
-    return (t if t.tzinfo else t.replace(tzinfo=UTC)).astimezone(UTC)
-
-
 def _text(x: Any) -> str:
     return x if isinstance(x, str) else "" if x is None else json.dumps(x)
 
@@ -153,7 +149,7 @@ def _record(event_id: Any, ts: Any, actor: Any, message: Any, raw: Any) -> Recor
     obj = _text(doc.get("ObjectId")) or lower.get("identity") or lower.get("name") or None
     who = str(actor) if actor else None
     org = _text(doc.get("OrganizationId")) or None
-    return Record(str(event_id), _utc(ts), who, cmdlet, verb, noun, obj, params, org)
+    return Record(str(event_id), utc_of(ts), who, cmdlet, verb, noun, obj, params, org)
 
 
 _ORDER = {"new": 0, "remove": 2}
@@ -349,7 +345,7 @@ def _entra(eid: Any, ts: Any, who: str | None, kind: str, c: EntraChange) -> Vie
     """An Entra change from its own record: no history (row 1). The actor is the column the
     templates fill (the initiating user's UPN, or the initiating app's name), with a
     Management API app id named as the app."""
-    at = _utc(ts)
+    at = utc_of(ts)
     return View(
         event_id=str(eid), kind=kind, family=entra.NAME, cmdlet=c.operation, actor=who,
         at=at.isoformat(), object=entra.subject(c),
@@ -386,7 +382,7 @@ def admin_change_view(
     if kind is None:
         raise NotFoundError("That event is not an admin change")
     if kind != MAIL_SECURITY and template in (GRAPH, MGMT) and (c := entra_change(str(raw))):
-        who = _app(engine, allowed, str(actor), _utc(ts)) if actor else None
+        who = _app(engine, allowed, str(actor), utc_of(ts)) if actor else None
         return _entra(eid, ts, who, str(kind), c)
     r = _record(eid, ts, actor, message, raw)
     fam = family_of(r.noun) if template == MGMT else None

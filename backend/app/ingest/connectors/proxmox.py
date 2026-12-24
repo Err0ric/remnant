@@ -31,7 +31,7 @@ import httpx
 from cryptography import x509
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.alerts.net import check_url, egress
+from app.core.egress import check_url, egress
 from app.core.errors import ParamInvalidError
 from app.ingest.connectors.base import TIMEOUT, ConnectorError, Pull, Record
 
@@ -54,7 +54,6 @@ AUDITOR_PRIVS = frozenset(
 )
 AGENT_DENIED = "Agent IPs not available with this token"
 CONTAINER_DENIED = "Container IPs not available with this token"
-VERIFIED = "Verified on Proxmox 8 and 9: pending"
 
 _TOKEN_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}@[A-Za-z0-9._-]{1,32}![A-Za-z][A-Za-z0-9._-]{0,63}$")
 _SECRET = re.compile(
@@ -105,10 +104,6 @@ class ProxmoxSettings(BaseModel):
         if not certs:
             raise ValueError("The CA must be a PEM certificate")
         return value.strip()
-
-    @property
-    def token_user(self) -> str:
-        return self.token_id.split("!", 1)[0]
 
 
 def check_secret(secret: str | None) -> str:

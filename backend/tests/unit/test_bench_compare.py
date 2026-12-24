@@ -225,3 +225,23 @@ def test_the_lake_waits_for_every_rollup(monkeypatch: pytest.MonkeyPatch) -> Non
     clock = iter(range(0, 10_000_000, 100))
     monkeypatch.setattr(bc.time, "monotonic", lambda: float(next(clock)))
     assert not bc.built_rollups(api, limit_s=1000)
+
+
+def test_a_timed_server_turns_off_the_refresh_loop_where_the_loop_reads_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The server's start code sets the interval in the module whose refresh loop sleeps on
+    it, so the switch cannot land on a name nothing reads."""
+    import app
+    import app.background as home
+    import app.launch
+
+    monkeypatch.setattr(home, "REFRESH_EVERY_S", home.REFRESH_EVERY_S)  # put back afterwards
+    monkeypatch.setattr(app.launch, "run", lambda: 0)  # no server is started here
+    monkeypatch.setenv("REMNANT_BENCH_APP", str(Path(app.__file__).resolve().parent))
+    monkeypatch.setenv("REMNANT_BENCH_NO_REFRESH", "1")
+    monkeypatch.delenv("REMNANT_DEMO_M365", raising=False)
+    with pytest.raises(SystemExit) as stopped:
+        exec(bc.BOOT, {"__name__": "bench_boot"})
+    assert stopped.value.code == 0
+    assert home._refresh_loop.__globals__["REFRESH_EVERY_S"] == 10.0**9

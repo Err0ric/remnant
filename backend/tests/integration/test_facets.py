@@ -8,7 +8,7 @@ from app.api import query as query_api
 from app.core.errors import QueryTimeoutError
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.search import facet_days
-from app.search.entities import CLASS_NAMES
+from app.search.entity_graph import CLASS_NAMES
 from tests.integration.test_schedules import make_lab
 
 

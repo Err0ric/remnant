@@ -64,3 +64,27 @@ def test_filters_ask_added_apply_to_the_expression_behind_the_column() -> None:
         )
     with pytest.raises(DrillError, match="no value"):
         drill_sql(SQL, ["user"], {"user": "dana"}, {"status": 2}, [("address", cond)])
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x__p_start__y",
+        "__p_org_domains__",
+        "__ask_person__(actor_user_name)",
+        "{{start}}",
+        "{{person:actor_user_name}}",
+        "a__ask_col__b",
+    ],
+)
+def test_a_value_written_in_is_never_rewritten(value: str) -> None:
+    """T104: a row's value or an Ask filter's value holding a marker or a placeholder stays
+    as written; only the query's own code is rewritten."""
+    cond = "lower(CAST(__ask_col__ AS VARCHAR)) = lower({{ask_ip_1}})"
+    out = drill_sql(
+        SQL, ["user"], {"user": value}, {"status": 2, "ask_ip_1": value}, [("address", cond)]
+    )
+    flat = " ".join(out.split())
+    assert f"LOWER(actor_user_name) = '{value}'" in flat
+    assert f"LOWER('{value}')" in flat
+    assert "{{start}}" in out and "{{end}}" in out

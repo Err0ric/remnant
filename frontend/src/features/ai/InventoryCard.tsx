@@ -6,7 +6,7 @@ import { InlineError } from "@/components/InlineError";
 import { api, type AiStatus, type InventoryItem, type InventoryType } from "@/lib/api";
 import { FilterBar } from "@/components/FilterBar";
 import { useFilters } from "@/lib/filters";
-import { since, stamp } from "@/features/overview/time";
+import { since, stamp } from "@/lib/time";
 import { STATUS_LABEL, StatusBadge, StatusPicker } from "./StatusBadge";
 import { TierBadge } from "./TierBadge";
 import { Card } from "@/components/Card";

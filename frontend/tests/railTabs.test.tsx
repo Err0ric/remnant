@@ -110,12 +110,14 @@ describe("Rail: one description per entry (D268)", () => {
     expect(entries.map((e) => e.dataset.railEntry)).toEqual([
       "dashboard",
       "alerts",
+      "live",
       "logs",
       "ask",
       "people",
       "m365",
       "ai",
       "health",
+      "reports",
       "settings",
     ]);
     for (const e of entries) {
@@ -280,14 +282,14 @@ describe("Rail: never scrolls with an expanded page (D268)", () => {
   // The rail's heights at Comfortable (DESIGN.md 5): page rows 32px, tab rows 28px, 1px
   // between rows, group labels 20px, 12px under a group, 24px of padding, a 48px top bar.
   const block = (rows: number, row = 32) => (rows ? 20 + rows * row + (rows - 1) + 12 : 0);
-  const fixed = 24 + block(2) + block(3) + block(2) + 1 + 8 + 2 * 32 + 1;
+  const fixed = 24 + block(3) + block(4) + block(1) + 1 + 8 + 3 * 32 + 2;
   const tabs = (n: number) => (n ? 1 + n * 28 + (n - 1) : 0);
 
-  // From 470px tall, where the pages alone fit; the tab rows give way last.
+  // From 536px tall, where the pages alone fit (11 entries); the tab rows give way last.
   it("fits the tab rows, Pinned, and Recent in what the window leaves, at every height", () => {
     for (const all of [0, 2, 3, 4])
       for (const pins of [0, 1, 3, 5])
-        for (let h = 470; h <= 1000; h += 5) {
+        for (let h = 536; h <= 1000; h += 5) {
           const tabRows = fitTabs(h, all);
           const fit = railFit(h, tabRows, pins);
           // The empty Pinned line wraps to two lines of 18px with 6px above and below.
@@ -300,9 +302,9 @@ describe("Rail: never scrolls with an expanded page (D268)", () => {
   });
 
   it("hides the tab rows only once the pages and tabs no longer fit", async () => {
-    expect(fitTabs(590, 4)).toBe(4);
-    expect(fitTabs(589, 4)).toBe(0);
-    expect(fitTabs(560, 3)).toBe(3);
+    expect(fitTabs(656, 4)).toBe(4);
+    expect(fitTabs(655, 4)).toBe(0);
+    expect(fitTabs(626, 3)).toBe(3);
     expect(fitTabs(400, 0)).toBe(0);
     const tall = window.innerHeight;
     try {
@@ -320,15 +322,15 @@ describe("Rail: never scrolls with an expanded page (D268)", () => {
     }
   });
 
-  it("keeps Recent's and Pinned's rows at 700 and 620px with AI usage open", () => {
+  it("keeps Recent's and Pinned's rows at 753 and 673px with AI usage open", () => {
     // AI usage: three tab rows. Recent gives way first, then the empty line or the pins.
-    expect(railFit(900, 3, 0)).toEqual({ pinned: 1, recent: 5 });
-    expect(railFit(850, 3, 0)).toEqual({ pinned: 1, recent: 3 });
-    expect(railFit(720, 3, 0)).toEqual({ pinned: 1, recent: 0 });
-    expect(railFit(700, 3, 5)).toEqual({ pinned: 0, recent: 0 });
-    expect(railFit(620, 3, 0)).toEqual({ pinned: 0, recent: 0 });
-    // With no page tabs the rules are D259's as before.
-    expect(railFit(700, 0, 5)).toEqual({ pinned: 5, recent: 0 });
-    expect(railFit(620, 0, 5)).toEqual({ pinned: 3, recent: 0 });
+    expect(railFit(953, 3, 0)).toEqual({ pinned: 1, recent: 5 });
+    expect(railFit(903, 3, 0)).toEqual({ pinned: 1, recent: 3 });
+    expect(railFit(773, 3, 0)).toEqual({ pinned: 1, recent: 0 });
+    expect(railFit(753, 3, 5)).toEqual({ pinned: 0, recent: 0 });
+    expect(railFit(673, 3, 0)).toEqual({ pinned: 0, recent: 0 });
+    // With no page tabs the rules are D259's, each 20px higher for Reports' row.
+    expect(railFit(753, 0, 5)).toEqual({ pinned: 5, recent: 0 });
+    expect(railFit(673, 0, 5)).toEqual({ pinned: 3, recent: 0 });
   });
 });

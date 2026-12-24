@@ -18,20 +18,22 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.alerts.dispatch import AlertDispatcher
-from app.alerts.fallback import is_fallback_error
+from app.alerts.quiet import LastEvent
 from app.alerts.targets import TargetStore
 from app.auth.users import User
 from app.detect.runner import RuleRunner
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.views import permitted_sources
-from app.ingest.quiet import LastEvent
 from app.ingest.sources import SourceConfig, SourceStore, quiet_expected, quiet_ok
-from app.ingest.watcher import IngestService, source_state
+from app.ingest.status import is_fallback_error, source_state
+from app.ingest.watcher import IngestService
 from app.meta.db import MetaDB
 from app.search.gaps import Gap, find_gaps
 from app.search.hour_marks import mark_hours, typical
-from app.search.schedules import PAUSED_BY_PERSON, ScheduleService
+from app.search.schedule_definitions import PAUSED_BY_PERSON, sees
+from app.search.schedules import ScheduleService
 from app.search.source_state import BEHIND_S
+from app.search.volume import hourly, per_source
 
 HOURS = 24
 BASELINE_DAYS = 7  # earlier days compared hour by hour for unusual hours (D65)
@@ -40,23 +42,19 @@ CACHE_SECONDS = 60.0
 COUNT_SECONDS = 300  # the rail's Health dot: built at most once in five minutes per viewer
 MAX_DETECTIONS = 20
 
-VOLUME_SQL = (
-    "SELECT source_id, date_trunc('hour', coalesce(time, time_observed)) AS hour,"
-    " count(*) AS n FROM events GROUP BY 1, 2 ORDER BY 1, 2 LIMIT 100000"
-)
 # When each source last received a record, and the newest time its events are dated (an
 # event's own time, never later than when it arrived): a queue or an import delivers old
 # events now, and "Quiet 2 d" is about the second, "Last received" about the first.
 LAST_SEEN_SQL = (
     "SELECT source_id, max(time_observed) AS last,"
     " max(least(coalesce(time, time_observed), time_observed)) AS newest"
-    " FROM events GROUP BY 1 LIMIT 10000"
+    " FROM events GROUP BY 1 ORDER BY 1 LIMIT $rows"
 )
 LAST_EVENT_TIMEOUT_S = 10.0  # the quiet watch's one read per quiet episode (D262)
 RATE_MINUTES = 15  # "current rate": events received in the last 15 minutes, per minute
 RATE_SQL = (
     "SELECT source_id, count(*) FROM events"
-    " WHERE time_observed >= CAST($since AS TIMESTAMPTZ) GROUP BY 1 LIMIT 10000"
+    " WHERE time_observed >= CAST($since AS TIMESTAMPTZ) GROUP BY 1 ORDER BY 1 LIMIT $rows"
 )
 
 
@@ -290,21 +288,17 @@ class OverviewService:
     def _volume(
         self, allowed: list[str] | None, start: datetime, end: datetime, hours: list[datetime]
     ) -> tuple[list[SourceVolume], list[str], "UsualDay"]:
-        early = start - timedelta(days=BASELINE_DAYS)
-        result = self._engine.run(
-            VOLUME_SQL, QueryScope(sources=allowed, start=early, end=end), page=True
-        )
+        rows, read = hourly(self._engine, allowed, start - timedelta(days=BASELINE_DAYS), end)
         index = {h: i for i, h in enumerate(hours)}
         series: dict[str, list[int]] = {}
         before: dict[str, dict[datetime, int]] = {}  # earlier hours, for the baseline
-        for source_id, hour, n in result.rows:
-            at = _utc(hour)
+        for source_id, at, n in rows:
             slot = index.get(at)
             if slot is not None:
-                series.setdefault(str(source_id), [0] * len(hours))[slot] += int(n)
+                series.setdefault(source_id, [0] * len(hours))[slot] += n
             elif at < start:
-                seen = before.setdefault(str(source_id), {})
-                seen[at] = seen.get(at, 0) + int(n)
+                seen = before.setdefault(source_id, {})
+                seen[at] = seen.get(at, 0) + n
         everyone = [sum(c[i] for c in series.values()) for i in range(len(hours))]
         volume = []
         for source_id, counts in sorted(series.items()):
@@ -313,21 +307,21 @@ class OverviewService:
             others = [everyone[i] - n for i, n in enumerate(counts)]
             gaps = find_gaps(counts, hours, others)
             volume.append(SourceVolume(source_id, counts, usual, marks, sum(counts), gaps))
-        return volume, list(result.sources), _usual_day(before, series, start, end)
+        return volume, read, _usual_day(before, series, start, end)
 
     def _rates(self, allowed: list[str] | None, now: datetime) -> dict[str, float]:
         # Received in the last minutes, whatever time the event itself says; the range only
         # limits which day folders are read.
         scope = QueryScope(sources=allowed, start=now - timedelta(days=2), end=now)
         since = (now - timedelta(minutes=RATE_MINUTES)).isoformat()
-        result = self._engine.run(RATE_SQL, scope, {"since": since}, page=True)
+        result = per_source(self._engine, RATE_SQL, scope, {"since": since}, page=True)
         return {str(r[0]): round(int(r[1]) / RATE_MINUTES, 1) for r in result.rows}
 
     def _last_seen(
         self, allowed: list[str] | None, now: datetime
     ) -> tuple[dict[str, str], dict[str, str]]:
         scope = QueryScope(sources=allowed, start=now - timedelta(days=LAST_SEEN_DAYS), end=now)
-        return _seen(self._engine.run(LAST_SEEN_SQL, scope, page=True).rows)
+        return _seen(per_source(self._engine, LAST_SEEN_SQL, scope, page=True).rows)
 
     def newest_event(self, source_id: str, days: int, now: datetime) -> LastEvent | None:
         """The newest time one source's events are dated (at most when they arrived), and
@@ -336,8 +330,8 @@ class OverviewService:
         Reads only that source's day folders, as the system, on the background slot (never a
         page query's) with a short timeout; raises on failure."""
         scope = QueryScope(sources=[source_id], start=now - timedelta(days=days), end=now)
-        result = self._engine.run(
-            LAST_SEEN_SQL, scope, timeout_s=LAST_EVENT_TIMEOUT_S, background=True
+        result = per_source(
+            self._engine, LAST_SEEN_SQL, scope, timeout_s=LAST_EVENT_TIMEOUT_S, background=True
         )
         found = [
             LastEvent(newest=_utc(r[2]), received=_utc(r[1]))
@@ -360,10 +354,8 @@ class OverviewService:
         if not days:
             return {}, {}
         start = now - timedelta(days=max(days.values()))
-        result = self._engine.run(
-            LAST_SEEN_SQL, QueryScope(sources=sorted(days), start=start, end=now), page=True
-        )
-        return _seen(result.rows)
+        scope = QueryScope(sources=sorted(days), start=start, end=now)
+        return _seen(per_source(self._engine, LAST_SEEN_SQL, scope, page=True).rows)
 
     def _detections(
         self, user: User, allowed: list[str] | None, since: datetime
@@ -380,7 +372,7 @@ class OverviewService:
                     )
                 )
         for s in self._schedules.all():
-            if s.kind != "search" or not _sees(s.owner_id, s.shared, user):
+            if s.kind != "search" or not sees(s, user):
                 continue
             for run in self._schedules.runs(s.schedule_id):
                 if not _after(run.started_at, since):
@@ -398,7 +390,7 @@ class OverviewService:
                             s.schedule_id,
                         )
                     )
-        found.sort(key=lambda d: d.started_at, reverse=True)
+        found.sort(key=lambda d: (d.started_at, d.run_id), reverse=True)
         return found[:MAX_DETECTIONS]
 
     def _paused(self, user: User) -> list[PausedSchedule]:
@@ -412,7 +404,7 @@ class OverviewService:
                 s.paused_reason in (None, PAUSED_BY_PERSON),
             )
             for s in self._schedules.all()
-            if s.paused and _sees(s.owner_id, s.shared, user)
+            if s.paused and sees(s, user)
         ]
 
     def _alerts(self, since: datetime) -> AlertHealth:
@@ -486,10 +478,6 @@ def _usual_day(
             sum(n for src in compared for at, n in earlier.get(src, {}).items() if lo <= at <= hi)
         )
     return UsualDay(days, round(sum(totals) / len(totals), 1), compared, new)
-
-
-def _sees(owner_id: str, shared: bool, user: User) -> bool:
-    return user.role == "admin" or owner_id == user.user_id or shared
 
 
 def _after(stamp: str, since: datetime) -> bool:

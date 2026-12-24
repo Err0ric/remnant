@@ -5,21 +5,19 @@ health) to choose targets for their schedules. Secrets are never returned; a web
 signing key is returned once, when it is created.
 """
 
-from typing import Annotated, Literal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.alerts.render import Alert
 from app.alerts.send import SendError
 from app.alerts.targets import EmailSettings, Name, Target, TargetKind, TargetStore
-from app.api.access import AdminUser, client_ip, require_role
-from app.auth.users import User
+from app.api.access import AdminUser, AnalystUser, audit, client_ip
 from app.core.branding import PRODUCT_NAME
 
 router = APIRouter(tags=["alerts"])
-Picker = Annotated[User, Depends(require_role("admin", "analyst"))]
 
 
 class TargetIn(BaseModel):
@@ -78,12 +76,8 @@ def _out(t: Target) -> TargetOut:
     )
 
 
-def _audit(request: Request, action: str, user: User, detail: dict[str, object]) -> None:
-    request.app.state.auth.audit.write(action, "success", user.user_id, client_ip(request), detail)
-
-
 @router.get("/alert-targets")
-async def list_targets(request: Request, _: Picker) -> list[TargetOut]:
+async def list_targets(request: Request, _: AnalystUser) -> list[TargetOut]:
     return [_out(t) for t in await run_in_threadpool(_store(request).all)]
 
 
@@ -98,11 +92,10 @@ async def create_target(body: TargetIn, request: Request, user: AdminUser) -> Ta
         body.password,
         user.user_id,
     )
-    await run_in_threadpool(
-        _audit,
+    await audit(
         request,
-        "alert_target.create",
         user,
+        "alert_target.create",
         {"target_id": target.target_id, "kind": target.kind, "host": target.display},
     )
     return TargetCreated(**_out(target).model_dump(), signing_key=key)
@@ -116,16 +109,14 @@ async def update_target(
         _store(request).update, target_id, body.name, body.url, body.email, body.password
     )
     changed = [k for k, v in body.model_dump().items() if v is not None]
-    await run_in_threadpool(
-        _audit, request, "alert_target.update", user, {"target_id": target_id, "changed": changed}
-    )
+    await audit(request, user, "alert_target.update", {"target_id": target_id, "changed": changed})
     return _out(target)
 
 
 @router.delete("/alert-targets/{target_id}")
 async def delete_target(target_id: str, request: Request, user: AdminUser) -> Response:
     await run_in_threadpool(_store(request).delete, target_id)
-    await run_in_threadpool(_audit, request, "alert_target.delete", user, {"target_id": target_id})
+    await audit(request, user, "alert_target.delete", {"target_id": target_id})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

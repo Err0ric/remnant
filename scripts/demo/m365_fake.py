@@ -88,7 +88,7 @@ def transport(records: Path) -> httpx.MockTransport:
 def install(records: Path) -> None:
     """Every app `app.main.create_app` makes from now on reads Microsoft 365 from the fake;
     the Microsoft names resolve to a documentation address without a DNS lookup."""
-    import app.alerts.net as net
+    import app.core.egress as net
     import app.main as main
 
     fake = transport(records)

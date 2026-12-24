@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.ai.audit_mask import has_names, mask_detail
 from app.ai.people_view import can_view_people
-from app.api.access import client_ip, require_role
+from app.api.access import MasksAiPeople, client_ip, require_role
 from app.auth.users import User
 from app.core.times import UtcDateTime
 from app.engine.export import to_csv
@@ -109,7 +109,7 @@ async def _record(request: Request, user: User, action: str, detail: dict[str, A
     )
 
 
-@router.get("/audit/events")
+@router.get("/audit/events", dependencies=[MasksAiPeople])
 async def events(
     request: Request,
     user: Reader,
@@ -185,7 +185,7 @@ def _all_calls(reader: AuditReader, f: AuditFilter) -> tuple[list[str], list[lis
     return fields, out[:EXPORT_ROWS]
 
 
-@router.get("/audit/{log}/export")
+@router.get("/audit/{log}/export", dependencies=[MasksAiPeople])
 async def export(
     log: Literal["events", "llm-calls"], request: Request, user: Reader, f: Filtered
 ) -> Response:

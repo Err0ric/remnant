@@ -16,9 +16,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
+from app.ai.identity import IdentityMap, is_person, shown
 from app.ai.test_records import HOOKS
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.identity import IdentityMap, is_person, shown
 
 TIMEOUT_S = 10.0
 MAX_HOSTS = 200

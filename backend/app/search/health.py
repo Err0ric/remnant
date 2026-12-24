@@ -21,21 +21,21 @@ from typing import Any, Literal
 import structlog
 
 from app.alerts.dispatch import AlertDispatcher
+from app.alerts.external_cap import MAX_TARGETS
 from app.alerts.items import AlertItems
+from app.alerts.quiet import human
 from app.alerts.render import Alert
 from app.core import clock
 from app.core.branding import PRODUCT_NAME
 from app.core.errors import NotFoundError, ParamInvalidError, log_detail
 from app.core.ids import new_id
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.ingest.quiet import human
 from app.meta.audit import AuditLog
 from app.meta.db import MetaDB
 
 MIN_SILENCE_S = 300
 MAX_SILENCE_S = 86400
 MAX_DEVICES = 200
-MAX_TARGETS = 10
 NAME_MAX = 80
 HOURS = 24
 LOW_RATIO = 0.25  # last two hours under a quarter of the usual hourly volume
@@ -74,6 +74,7 @@ WITH k AS (
 SELECT key, date_trunc('hour', t) AS hour, count(*) AS n, max(t) AS last
 FROM k WHERE list_contains($keys, key)
 GROUP BY 1, 2
+ORDER BY 2 DESC, 1
 LIMIT 20000"""
 
 AGENT_SQL = """
@@ -91,28 +92,32 @@ SELECT source_id, coalesce(nullif(device_hostname, ''), nullif(src_endpoint_host
 FROM events
 WHERE list_contains($sources, source_id) OR template_id = 'mcp_inventory'
 GROUP BY 1, 2
-ORDER BY 3 DESC
+ORDER BY 3 DESC, 1, 2
 LIMIT 2000"""
 
 
 _HOOK = "json_extract_string(unmapped, '$.attr.{}')"
+_QUEUED = f"TRY_CAST({_HOOK.format('queued_at_send')} AS BIGINT)"
 # The hooks plugin per machine over 8 days (its queue keeps 7): records queued at its last
 # check-in, records delivered more than 5 minutes after they happened in the last 24 hours
 # (ADR-0026 offline queue).
 HOOKS_SQL = f"""
 SELECT source_id, coalesce(nullif(device_hostname, ''), '(unknown machine)') AS machine,
-       arg_max(TRY_CAST({_HOOK.format("queued_at_send")} AS BIGINT), time_observed)
+       arg_max({_QUEUED}, (time_observed, {_QUEUED}))
          FILTER (WHERE {_HOOK.format("queued_at_send")} IS NOT NULL) AS queued,
        count(*) FILTER (WHERE time_observed >= $since
          AND epoch(time_observed) - epoch(time) > 300) AS late
 FROM events
 WHERE template_id = 'claude_hooks'
 GROUP BY 1, 2
+ORDER BY 1, 2
 LIMIT 2000"""  # noqa: S608  # fixed SQL text
 
 # Sequence numbers that never arrived, per machine and install (a reinstall starts a new
-# install id at 1, so it is not a gap). Each row is one gap: the numbers on either side
-# and the times they happened.
+# install id at 1, so it is not a gap). Each row is one of a machine's newest gaps: the
+# numbers on either side and the times they happened, with the machine's total over every
+# gap (the total is never taken from the rows listed).
+MAX_GAPS_SHOWN = 5
 GAP_SQL = f"""
 WITH s AS (
   SELECT source_id, coalesce(nullif(device_hostname, ''), '(unknown machine)') AS machine,
@@ -127,10 +132,15 @@ WITH s AS (
          lag(t) OVER (PARTITION BY source_id, machine, install_id ORDER BY n) AS prev_t
   FROM s
 )
-SELECT source_id, machine, n - prev - 1 AS missing, prev_t, t
-FROM g WHERE n - prev > 1
-ORDER BY t DESC
-LIMIT 500"""  # noqa: S608  # fixed SQL text
+SELECT * FROM (
+  SELECT source_id, machine, n - prev - 1 AS missing, prev_t, t,
+         sum(n - prev - 1) OVER (PARTITION BY source_id, machine) AS total,
+         row_number() OVER (PARTITION BY source_id, machine
+                            ORDER BY t DESC, prev_t DESC, n - prev DESC) AS i
+  FROM g WHERE n - prev > 1
+) WHERE i <= {MAX_GAPS_SHOWN}
+ORDER BY 1, 2, i
+LIMIT 100000"""  # noqa: S608  # fixed SQL text; the engine's largest result
 
 
 def normalize(value: str) -> str:
@@ -460,15 +470,14 @@ class HealthService:
             if a is not None:
                 a.queued, a.late_24h = int(queued or 0), int(late or 0)
                 a.queue_reported = queued is not None
-        for src, machine, missing, before, after in self._engine.run(
+        for src, machine, missing, before, after, total, _ in self._engine.run(
             GAP_SQL, scope, timeout_s=TIMEOUT_S, page=True
         ).rows:
             a = by.get((str(src), str(machine)))
             if a is None:
                 continue
-            a.missing += int(missing)
-            if len(a.gaps) < 5:
-                a.gaps.append(f"{int(missing)} missing between {_utc(before)} and {_utc(after)}")
+            a.missing = int(total)
+            a.gaps.append(f"{int(missing)} missing between {_utc(before)} and {_utc(after)}")
         for a in rows:
             seen = _parse(a.hooks_last or a.last_seen)
             idle = (now - seen) if seen else None

@@ -1,6 +1,6 @@
 # ADR-0048: Firewall user-to-IP attribution for AI usage
 
-Status: **Accepted** 2026-11-08 (owner: all eight proposed defaults in the open questions accepted, with two additions, recorded in rows P1 to P3 and U1 to U3 below). Follows D222 (owner, 2026-11-08: in scope as the next slice; ADR first, no code until it is accepted). Builds on ADR-0020 row 1 and ADR-0029 (D107), which it amends where the rows below say so. Threats T71 to T76 are in SPEC 7.1.
+Status: **Accepted** 2026-11-08 (owner: all eight proposed defaults in the open questions accepted, with two additions, recorded in rows P1 to P3 and U1 to U3 below). Follows D222 (owner, 2026-11-08: in scope as the next slice; ADR first, no code until it is accepted). Builds on ADR-0020 row 1 and ADR-0029 (D107), which it amends where the rows below say so. Threats T71 to T76 are in SPEC 7.1. Owner answers of 2026-12-05 on points found while building slice 1 (D296, D297) are in "Owner answers, 2026-12-05" at the end; two points there are still open.
 
 ## Context
 
@@ -73,7 +73,7 @@ Two holders at the same kind are **possible** (C1), never ranked against each ot
 | # | Rule |
 |---|---|
 | T1 | Every observation is a span `[start, end)` on one address. The event's own time (`time`, else `time_observed`) decides which spans cover it; nothing is matched to a span that starts after the event |
-| T2 | Ends, first that applies: the matching logout, release, or FSSO logoff; the logged timeout (User-ID `time_out_threshold`, DHCP lease time) after the latest refresh by the same person; the next different holder on that address of the same kind; the per-kind cap (ADR-0029 row 3, unchanged) |
+| T2 | Ends, first that applies: the matching logout, release, or FSSO logoff; the logged timeout (User-ID `time_out_threshold`, DHCP lease time) after the latest refresh by the same person; the next different holder on that address of the same kind; the per-kind cap (ADR-0029 row 3, unchanged). Amended (owner, 2026-12-05, row A1 below): "the next different holder" is the next different person; an account that is no person ends no hold |
 | T3 | A span that ended by its cap is **assumed** and labelled so ("GlobalProtect login 9:02 AM, no logout seen, assumed until 9:02 PM"), as today |
 | T4 | Staleness: the label always carries the span's start, so the age is visible. A User-ID span with no logged timeout older than 1 hour at the event time is labelled "older mapping" (Q4) |
 | T5 | Within an hour (AI usage rows are reduced to one per service, person, machine, address, and hour for memory), a row is attributed to one span only when its `first_t` and `last_t` both fall inside that span. If they straddle a handover, the row is **possible** (row C1) with both people, never the later one |
@@ -82,7 +82,7 @@ Two holders at the same kind are **possible** (C1), never ranked against each ot
 
 | # | Rule |
 |---|---|
-| C1 | Three levels, never more: **attributed** (one person, from the strongest kind covering the time), **possible** (two or more people cover the time at the strongest kind, or the row straddles a handover), **not matched** (no span). "Possible" lists up to 3 names and a count ("Possible: alice or bob, 2 people on 10.20.1.5 at the time"). Nothing picks one of them: no "most events", no "newest" |
+| C1 | Three levels, never more: **attributed** (one person, from the strongest kind covering the time), **possible** (two or more people cover the time at the strongest kind, or the row straddles a handover), **not matched** (no span). "Possible" lists up to 3 names and a count ("Possible: alice or bob, 2 people on 10.20.1.5 at the time"). Nothing picks one of them: no "most events", no "newest". Amended (owner, 2026-12-05, rows B1 and B2 below): possible also holds one name, when one person held the row only in part or with a gap |
 | C2 | Two names are one person when the Identities key (ADR-0018 rows 1 and 3) says so in the caller's scope (D219). `EXAMPLE\alice` from User-ID and `alice@example.com` from GlobalProtect are not a conflict when `example.com` is an organization domain |
 | C3 | A **shared address** never names a person by address, only by S1: (a) any User-ID mapping on it carries a port range (terminal server agent); (b) two or more people's spans of any person-naming kind overlapped on it in the last 7 days; (c) an admin lists it, or its range, under Settings > Internal networks as shared (terminal servers, jump hosts, NAT gateways, proxies, DNS forwarders), audited `admin.change`. Rows on a shared address show "Shared address (terminal server)" or the reason, and the S1 user where the row has one |
 | C4 | Only addresses inside Internal networks are attributed by span. A public address (egress, NAT, cloud) is never matched to a person, except a VPN tunnel address, which is internal by definition |
@@ -100,7 +100,7 @@ Two holders at the same kind are **possible** (C1), never ranked against each ot
 | L5 | Possible | "Possible: alice or bob" with the reason |
 | L6 | Manual | "alice: set by an admin on Nov 8" |
 
-Every label is a link to the address lookup panel (ADR-0029 row 8) at that time, which lists the spans used, the ones that disagreed, and their sources, with **Show events** for each. Surfaces: AI usage (Services, People, the drill-throughs), the AI flow People lane, AI watch item pages (names filled at read time, ADR-0029 C6), and Search's event detail line. Plain labels only (CLAUDE.md rule 12); no flavor names.
+Every label is a link to the address lookup panel (ADR-0029 row 8) at that time, which lists the spans used, the ones that disagreed, and their sources, with **Show events** for each. Surfaces: AI usage (Services, People, the drill-throughs), the AI flow People lane, AI watch item pages (names filled at read time, ADR-0029 C6), and Search's event detail line. Plain labels only (CLAUDE.md rule 12); no flavor names. Amended (row B8 below, the builder's reading of the owner's order of 2026-12-05, open to the owner's change): the link opens a "Who had this address at" card on the address page.
 
 ### Query time, not ingest time
 
@@ -152,7 +152,7 @@ Every label is a link to the address lookup panel (ADR-0029 row 8) at that time,
 | Slice | End to end | Done when |
 |---|---|---|
 | 0 | Governance first (Q1): ADR-0029 G1 to G3, the View people in AI usage permission and masking of names for everyone without it, on every AI usage endpoint and page | API test: no name reaches a caller without the permission from any AI endpoint; masked labels in the UI; granting it audited |
-| 1 | Never guess, and say how: C1 (possible), C2 (Identities keys in scope), C6 (counts), T5 (handover), and labels L1, L2, L4, L5 on AI usage People and Services, with the link to the lookup panel. Existing sources only | Table-driven tests below for C1, C2, T5; AI usage API returns `how`, `at`, `source`, `level`; frontend shows the labels; the reference test still passes |
+| 1 | Never guess, and say how: C1 (possible), C2 (Identities keys in scope), C6 (counts), T5 (handover), and labels L1, L2, L4, L5 on AI usage People and Services, with the link to the lookup panel. Existing sources only | Table-driven tests below for C1, C2, T5; AI usage API returns `how`, `at`, `source`, `level`; frontend shows the labels; the reference test still passes. Amended (row B7 below, the builder's reading of the owner's order of 2026-12-05, open to the owner's change): ADR-0054 removed the People and Services tabs; the labels go on the Activity table and under the Services panel |
 | 2 | Ends and shared addresses: T2 with User-ID timeout, C3 (port ranges, overlap, admin list), C4 (internal only), C5 evidence | Template fixtures for User-ID timeout and port ranges; shared-address tests; admin list audited |
 | 3 | More sources: S4 FortiGate FSSO and SSL VPN, S5 logon types | Fixtures per section 6, parse rate at least 95%; bench with `attribution_200.py` recorded in the PR |
 | 4 | Machines: S6 pending DHCP templates, S7 inventory | Fixtures; host label chains (L3) from the new machines |
@@ -168,7 +168,7 @@ Each slice is its own PR under about 400 lines of non-fixture diff, the AI flow 
 - Identities: `EXAMPLE\alice` and `alice@example.com` with `example.com` listed is one person; with the alias's account outside the caller's scope it stays two (D219).
 - Scope (integration): a user without the User-ID source sees addresses only; a user without the logon source sees "attributed by User-ID" where an admin sees "possible"; nothing from an unreadable source appears in any label, count, or shared flag.
 - Counts: possible and shared rows are not counted as people (D115).
-- Reference: on the same data, built-in attribution names at least what `who_had_ip` names, and never a different person.
+- Reference: on the same data, built-in attribution names at least what `who_had_ip` names, and never a different person. Amended (owner, 2026-12-05, row B3 below): the test holds "never a different person" only.
 - Templates: fixtures for the User-ID timeout and port-range lines, FortiGate FSSO and `tunnelip` lines, and logon types 2, 3, 7, 10, 11 in each Windows template; synthetic values only (10.x addresses, `alice@example.com`, `ws-014.corp.internal`).
 - Governance, once G1 to G6 are built: no names without View people in AI usage, from every AI endpoint (API test).
 - Performance: the bench numbers above, in the PR for slice 3.
@@ -198,3 +198,37 @@ Existing rows that still apply and are not renumbered: T45 (wrong mapping), T46 
 | Q6 | Are admin corrections (ADR-0029 C3) part of this slice (slice 5) or a later one? | This slice, last |
 | Q7 | Is the shared-address list a setting on Internal networks, or a tag on a watched device (ADR-0019)? | Internal networks |
 | Q8 | Should "possible" rows raise AI watch alerts (naming no one, the address and the possible count), or wait until attributed? | Alert on the address, as for unmatched devices today |
+
+## Owner answers, 2026-12-05 (D296, D297)
+
+Found while building slice 1 PR 1 (PR 783) and in its two reviews. The owner's words (items 1 and 2 of the answers in `docs/handoff.md`, "Batch of 2026-12-05 (owner answers to the batch of 2026-12-04)"): "#783: machine accounts never end a person's hold. Fix the speed to within ADR-0048's 25% (no override), and the address that moves between machines within an hour (with a test). Second review, then queue. Then continue slice 1 PRs 2 to 6." and "ADR-0048's 7 open points: take your recommendation on each that's reversible; list the rest for me."
+
+The owner's own answer (D296; it changes what D292's PR 762 shipped):
+
+| # | Point | Answer |
+|---|---|---|
+| A1 | An account that is no person (a machine, service, or built-in account by D292's one rule) seen on an address | It never starts, ends, or breaks a person's hold on that address. A logout still ends one. T2's "the next different holder on that address of the same kind" is the next different person. Since PR 762 such an account's logon named nobody but still ended the span before it (pinned by `test_observations_kept_before_the_account_rule_read_as_live_ones`); that end goes. Computed at query time: nothing stored changes |
+
+With it the owner ordered two fixes in PR 783, neither a new rule: the lookup stays within the Performance budget above (at most 25% added, measured where logons and AI use share addresses) with no speed override, and an address that goes from one machine to another and back inside an hour names nobody from the wrong machine (C1: no guess is shown as fact), with a test.
+
+Open points taken as recommended (D297). "Reversible" was judged strictly: the answer changes only what is computed at query time, stores nothing new, needs no rebuild or migration on an install, and relaxes no access check and no line of the threat model. For B2 to B5 the recommendation is what PR 783 builds, listed as undecided in its description (open point 5).
+
+| # | Point | Recommendation, taken (owner, 2026-12-05: "take your recommendation on each that's reversible") |
+|---|---|---|
+| B1 | A row one person held only in part: it starts before the login or ends after a logout, and nobody else is seen (C1 names only two or more people, or a handover) | T5 read literally: not attributed. Within the three levels it is possible with the one name and the reason ("Possible: alice", reason `partial`) |
+| B2 | One person with a gap between two holds inside the row (out at 9:20, in again at 9:40, a row from 9:10 to 9:50); T5 says "that span" | Not one hold: possible with the one name, as B1. A person is attributed only when their spans follow each other with no gap from the row's first event to its last |
+| B3 | The Tests line "names at least what `who_had_ip` names" | It cannot hold with T5: the library search answers for one moment, the built-in rule for a whole row, so the built-in names no one where the search names the holder of a moment. The reference test holds the second half only: where `who_had_ip` names a person, the built-in names the same person or lists them as possible, never a different person |
+| B4 | The AI flow reads events, one row per event, so it can name a person where AI usage's hourly row says possible | One rule, applied to the row each page reads. A row of one event has one moment, and the holder at that moment is named; the hourly row across a handover stays possible. Neither picks between two people |
+| B5 | The start time an attributed label shows | The first kept observation of the hold (the first and last of each mapping per hour, D124), so a day reads the same before and after it closes. It can be later than the start the point lookup shows; the lookup reads every observation and stays exact |
+| B6 | Handovers inside an hour on closed days, for slice 1 | No rollup change in slice 1. What the kept observations cannot show is read as possible: everyone whose first and last observation of the hour straddle the row covers it, on live and closed days alike. This only ever turns a name into possible |
+
+Where the labels and the link go. Slice 1 names "AI usage People and Services" and "the address lookup panel"; ADR-0054 row 8 (accepted later) removed both tabs, and no panel takes an address and a time. The owner named no place for either. These two rows are not the owner's answers and are in no decision row: they are the builder's reading of the order "continue slice 1 PRs 2 to 6" (PR 4 cannot be built without a place), built as planned unless the owner objects, and open to the owner's change:
+
+| # | Point | Built as planned unless the owner objects |
+|---|---|---|
+| B7 | Where labels L1, L2, L4, and L5 are shown | The Activity table's Person or device cell on Activity by hour rows, and the count line under the Services panel. The person page and the AI flow People lane follow in a later slice |
+| B8 | What a label links to | A "Who had this address at" card on the address page, opened with the row's time. Show events for each span and the spans that disagreed (C5) come in slice 2 |
+
+PR 3 of the slice builds ADR-0029 G6 as accepted (the address lookup names people only with View people in AI usage); that needs no new decision.
+
+Still open with the owner, not decided here because it is not reversible in the sense above: keeping exact handover times inside an hour for closed days (the rollup would store more: a new build version, a rebuild on every install, and an amendment to D124), which no slice 1 PR waits for. Answered since (owner, 2026-12-06, D299): C2's same-person test uses Identities aliases as well as organization domains, the alias lists bound by the server for the names found on one row only (reversing the line written for T70, "never by an alias"); built in slice 1 PR 5.

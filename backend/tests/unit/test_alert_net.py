@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from app.alerts.net import Destination, check_smtp_host, check_url
+from app.core.egress import Destination, check_smtp_host, check_url
 from app.core.errors import ParamInvalidError
 
 

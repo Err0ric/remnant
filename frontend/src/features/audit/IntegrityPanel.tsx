@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { since, stamp } from "@/features/overview/time";
+import { since, stamp } from "@/lib/time";
 import { When } from "@/components/When";
 import { ApiError, api, type IntegritySeal } from "@/lib/api";
 

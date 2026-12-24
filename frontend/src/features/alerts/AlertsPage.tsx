@@ -22,7 +22,7 @@ import { openDrill } from "@/lib/drill";
 import { StateNotice } from "@/components/StateNotice";
 import { EmptyState } from "@/components/EmptyState";
 import { Skeleton } from "@/components/Skeleton";
-import { since } from "@/features/overview/time";
+import { since } from "@/lib/time";
 import { FilterBar } from "@/components/FilterBar";
 import { useFilters } from "@/lib/filters";
 import { localTime, windowOf, type TimeChoice } from "@/lib/timeWindow";

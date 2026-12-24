@@ -2,8 +2,8 @@
 
 import time
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import structlog
 
@@ -15,9 +15,7 @@ from app.ingest.integrity import IntegrityLedger, LakeEvents, NoEvents, Verifica
 from app.ingest.lakelock import lake_lock
 from app.ingest.retention import RetentionJob, RetentionReport
 from app.ingest.sources import SourceStore
-
-if TYPE_CHECKING:
-    from app.alerts.stops import DetectionStops
+from app.ingest.status import Stops
 
 log = structlog.get_logger(__name__)
 
@@ -52,6 +50,9 @@ class LakeMaintenance:
         self.each_tick: Callable[[], object] | None = None
         # Runs with the daily retention: ingest forgets files not seen for 30 days (ADR-0051).
         self.daily: Callable[[], object] | None = None
+        # Records the retention cutoff of every configured source and every lake folder
+        # (retention.record, ADR-0058).
+        self.mark: Callable[[str, date, date, bool], None] | None = None
         self._sources = sources
         self._orphan_days = orphan_retention_days
         self._compaction_every = compaction_interval_s
@@ -65,7 +66,7 @@ class LakeMaintenance:
         self.jobs = JobStatus()
         # Jobs that finished but left something undone: (title, reason), told every tick.
         self._standing: dict[str, tuple[str, str]] = {}
-        self.stops: DetectionStops | None = None
+        self.stops: Stops | None = None
 
     def compact(self) -> CompactionReport:
         return Compactor(self._lake, events=self._events, settle_s=SETTLE_S, hold=self.hold).run()
@@ -75,7 +76,7 @@ class LakeMaintenance:
         # data ages out instead of living forever.
         days = self._sources.retention_days()
         return RetentionJob(
-            self._lake, days, default_days=self._orphan_days, events=self._events
+            self._lake, days, default_days=self._orphan_days, events=self._events, mark=self.mark
         ).run()
 
     def sweep_all(self) -> int:

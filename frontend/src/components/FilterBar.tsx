@@ -1,17 +1,7 @@
 import type { ReactNode } from "react";
 import { LOOK, Select } from "@/components/forms/Select";
 import { cn } from "@/lib/cn";
-import { utcText } from "@/lib/timeWindow";
-
-/** The five time presets every page with a time control offers (DESIGN.md 6.0). */
-export const TIME_PRESETS = [
-  { id: "1h", label: "1 hour" },
-  { id: "24h", label: "24 hours" },
-  { id: "7d", label: "7 days" },
-  { id: "30d", label: "30 days" },
-  { id: "custom", label: "Custom" },
-] as const;
-export type TimePreset = (typeof TIME_PRESETS)[number]["id"];
+import { TIME_PRESETS, utcText, type TimePreset } from "@/lib/timeWindow";
 
 export interface Segment<T extends string = string> {
   id: T;

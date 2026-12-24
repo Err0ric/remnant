@@ -40,8 +40,6 @@ from app.ops.backup import BACKUPS_DIR, TREES
 
 log = structlog.get_logger(__name__)
 
-DEFAULT_TIME = "02:15"
-DEFAULT_KEEP = 14
 MAX_KEEP = 90
 OVERDUE = timedelta(hours=48)
 RESERVE_FRACTION = 0.05

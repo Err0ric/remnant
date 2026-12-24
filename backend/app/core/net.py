@@ -26,6 +26,15 @@ def parse_trusted(entries: Iterable[str]) -> tuple[Network, ...]:
     return tuple(out)
 
 
+def is_ip(text: str) -> bool:
+    """Whether the text is one IPv4 or IPv6 address, exactly as written."""
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _address(text: str) -> Address | None:
     try:
         addr = ipaddress.ip_address(text.strip())

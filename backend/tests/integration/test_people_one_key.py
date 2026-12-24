@@ -14,9 +14,9 @@ from typing import Any
 
 import pytest
 
+from app.ai.identity import IdentityMap, page_map, people
 from app.core.schema import COLUMN_NAMES
 from app.ingest.writer import LakeWriter
-from app.search.identity import IdentityMap, page_map, people
 from tests.integration.test_ai_activity import _now, _write, lab  # noqa: F401  # fixtures
 from tests.integration.test_ai_copilot import _copilot
 from tests.integration.test_m365_consents import _row as _template_row
@@ -311,6 +311,11 @@ def test_one_person_on_investigate_and_people_and_devices(
             q = {"kind": kind, "value": value, "start": "2026-10-10T00:00:00Z"}
             s = client.get("/api/entities/summary", params=q).json()
             users = [t for t in s["targets"] if t["kind"] == "user"]
+            if client is two["ana"]:
+                # An address's or a host's page without View people in AI usage: the
+                # number, no names (owner, 2026-12-06; test_host_page_names).
+                assert s["users"] == n and users == [] and s["names_hidden"] is True
+                continue
             assert s["users"] == len(users) == n
             if on:  # one row, by its email form, with both names' sign-ins
                 assert [(u["value"], u["events"]) for u in users] == [("alice@example.com", 3)]
@@ -350,7 +355,10 @@ def test_one_person_on_the_dashboards_detections(
         ("SSH failed password", "medium", ids[src], AT + timedelta(minutes=5 + i), src, "sha")
         for i, src in enumerate(ids)
     ]
-    monkeypatch.setattr("app.search.dashboard._matches", lambda *a: (found, 1))
+    from app.detect.matches import Match
+
+    stored = [Match(e, lv, t, w.isoformat(), src, sha) for t, lv, e, w, src, sha in found]
+    monkeypatch.setattr("app.detect.matches.visible_matches", lambda *a: stored)
     monkeypatch.setattr("app.search.dashboard.rule_conditions", lambda meta, shas: {})
     _domain(two, on)
     n = 1 if on else 2  # the alias joins a.doe to alice either way
@@ -375,7 +383,8 @@ def test_one_person_on_the_identity_card_and_microsoft_365(tmp_path: Path, on: b
     from app.engine.duckdb import QueryScope
     from app.engine.lookups import Lookups
     from app.enrich.networks import Places
-    from app.search.dashboard import _identity, _Run
+    from app.search.dashboard_run import _Run
+    from app.search.dashboard_sections import _identity
     from app.search.m365 import overview
     from tests.integration.test_m365_area import NOW as M365_NOW
     from tests.integration.test_m365_area import SOURCES

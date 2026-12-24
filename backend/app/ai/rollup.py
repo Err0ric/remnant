@@ -10,6 +10,8 @@ domains change (rows 5 and 6); it is removed when its source day is removed (ret
 
 Each day's manifest also records when every service, MCP server, and agent was first seen
 that day: the first-seen index, so "New in 24 hours" never scans 30 days of events (F63).
+Service and MCP server times are also kept in the first-seen record (`app.ai.first_seen`),
+which outlives the lake day (ADR-0058 decision row 3, ADR-0035 row 7 as amended).
 Reads go through the engine's `ai_rollup` view, built per query from the caller's sources
 exactly like `events` (row 4), and carry each source's classification as the events had it.
 """
@@ -31,13 +33,15 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import structlog
 
+from app.ai.addresses import FIRST_LAST, IDENT_RAW, LOOK_BACK, REDUCE
 from app.ai.agents import ITEMS_SQL
 from app.ai.catalog import Catalog
+from app.ai.first_seen import FirstSeenRecord
 from app.ai.usage import MCP_DAY_SQL, MCP_SQL, first_services_sql, rollup_build_sql
 from app.core import clock, lake_files
-from app.engine.duckdb import IDENT_FILE, MCP_FILE, TODAY_DIR, QueryEngine, QueryScope
-from app.search.addresses import IDENT_RAW
-from app.search.m365_rollup import _start_day
+from app.core.times import aware, start_day
+from app.engine.duckdb import QueryEngine, QueryScope
+from app.engine.reads import IDENT_FILE, MCP_FILE, TODAY_DIR
 
 log = structlog.get_logger(__name__)
 
@@ -99,16 +103,14 @@ class RollupReport:
 
 
 # Who or which machine had an address on the day (logons, User-ID, VPN, DHCP, sign-ins on
-# a machine), reduced to the first and last observation of each mapping per hour: spans
-# run from one observation to the next, so the ones in between add nothing. A few
+# a machine), reduced to the first and last observation of each mapping per hour
+# (`addresses.REDUCE`, which reads live events the same way): what lies between the two is
+# not kept, and the address-to-person rule names nobody on its strength (rule O3). A few
 # thousand rows a day where the events are hundreds of thousands (owner, 2026-10-29).
 IDENT_SQL = f"""WITH r AS ({IDENT_RAW}
 )
-SELECT DISTINCT kind, ip, t, who, host, mac, fin, src, dev FROM (
-  SELECT kind, ip, who, host, mac, fin, src, dev, unnest([min(t), max(t)]) AS t
-  FROM r
-  GROUP BY kind, ip, who, host, mac, fin, src, dev, date_trunc('hour', t)
-)"""  # noqa: S608  # fixed text
+{FIRST_LAST} ({REDUCE.format(src="r")}
+)"""  # fixed text
 
 IDENT_SCHEMA = pa.schema(
     [
@@ -126,15 +128,8 @@ IDENT_SCHEMA = pa.schema(
 )
 
 
-def _ts(v: Any) -> datetime | None:
-    if v is None:
-        return None
-    d = v if isinstance(v, datetime) else datetime.fromisoformat(str(v))
-    return d if d.tzinfo else d.replace(tzinfo=UTC)
-
-
 def _iso(v: Any) -> str:
-    t = _ts(v)
+    t = aware(v)
     return t.isoformat() if t is not None else str(v)
 
 
@@ -180,8 +175,10 @@ class AiRollup:
         rollup_dir: Path,
         clock: Callable[[], datetime] = lambda: clock.now(),
         max_days_per_run: int = 60,
+        first_record: FirstSeenRecord | None = None,
     ) -> None:
         self._engine = engine
+        self._record = first_record
         self._catalog = catalog
         self._lake = lake_dir
         self._dir = rollup_dir
@@ -278,6 +275,11 @@ class AiRollup:
         rebuilds the window over several runs, oldest last: ADR-0035 row 5)."""
         report = RollupReport()
         started, t0 = self._begin()
+        if self._record is not None:  # before any day is built again
+            self._record.match_with(self._catalog.domain_table())
+            if self._record.began() is None:  # its first fill
+                today = self._clock().astimezone(UTC).date()
+                self._record.start(self._all_first(self.catalog_key()), today)
         stage = self._dir / STAGE
         if self._dir.is_dir():
             for built in [*self._dir.glob("source=*/day=*"), *stage.glob("source=*/day=*")]:
@@ -397,7 +399,7 @@ class AiRollup:
         arrays = []
         for kind, values in zip([f.type for f in SCHEMA], cols, strict=True):
             if pa.types.is_timestamp(kind):
-                arrays.append(pa.array([_ts(v) for v in values], type=kind))
+                arrays.append(pa.array([aware(v) for v in values], type=kind))
             elif pa.types.is_integer(kind):
                 arrays.append(pa.array([int(v or 0) for v in values], type=kind))
             else:
@@ -415,8 +417,8 @@ class AiRollup:
             *(pa.array([None if v is None else str(v) for v in cols[i]], pa.string())
               for i in range(6)),
             pa.array([int(v or 0) for v in cols[6]], pa.int64()),
-            pa.array([_ts(v) for v in cols[7]], pa.timestamp("us", "UTC")),
-            pa.array([_ts(v) for v in cols[8]], pa.timestamp("us", "UTC")),
+            pa.array([aware(v) for v in cols[7]], pa.timestamp("us", "UTC")),
+            pa.array([aware(v) for v in cols[8]], pa.timestamp("us", "UTC")),
             pa.array([None if v is None else str(v) for v in cols[9]], pa.string()),
             pa.array([None if v is None else str(v) for v in cols[10]], pa.string()),
             pa.array([day] * len(rows), pa.string()),
@@ -454,7 +456,7 @@ class AiRollup:
         arrays = [
             pa.array(list(cols[0]), pa.string()),
             pa.array(list(cols[1]), pa.string()),
-            pa.array([_ts(v) for v in cols[2]], pa.timestamp("us", "UTC")),
+            pa.array([aware(v) for v in cols[2]], pa.timestamp("us", "UTC")),
             *(pa.array(list(cols[i]), pa.string()) for i in (3, 4, 5)),
             pa.array([bool(v) for v in cols[6]], pa.bool_()),
             *(pa.array(list(cols[i]), pa.string()) for i in (7, 8)),
@@ -471,11 +473,18 @@ class AiRollup:
         key: str,
         inputs: list[list[Any]],
         skipped: bool = False,
-        first: dict[str, str] | None = None,
+        *,
+        first: dict[str, str],
     ) -> None:
+        if self._record is not None:  # a day indexed is in the record, with or without keys
+            self._record.add(
+                out.parent.name.removeprefix("source="),
+                date.fromisoformat(out.name.removeprefix("day=")),
+                {k: t for k, v in first.items() if (t := aware(v)) is not None},
+            )
         tmp = out / f".{MANIFEST}.tmp"
         body: dict[str, Any] = {
-            "catalog": key, "inputs": inputs, "skipped": skipped, "first": first or {},
+            "catalog": key, "inputs": inputs, "skipped": skipped, "first": first,
             "first_v": FIRST_VERSION,
         }  # fmt: skip
         tmp.write_text(json.dumps(body))
@@ -575,13 +584,29 @@ class AiRollup:
         if (out / PART).is_file():
             first |= _first_services(pq.read_table(out / PART))
         self._manifest(out, m.get("catalog", ""), m.get("inputs", []), bool(m.get("skipped")),
-                       first)  # fmt: skip
+                       first=first)  # fmt: skip
+
+    def _all_first(self, key: str) -> list[tuple[str, date, dict[str, datetime]]]:
+        """(source, day, first times) of every day indexed with this catalog key; a day
+        built with another is stale, and is written to the record when built again."""
+        out = []
+        for p in sorted(self._dir.glob(f"source=*/day=*/{MANIFEST}")):
+            try:
+                built_with = json.loads(p.read_text()).get("catalog")
+            except (OSError, ValueError):
+                continue
+            if built_with == key:
+                source = p.parent.parent.name.removeprefix("source=")
+                day = date.fromisoformat(p.parent.name.removeprefix("day="))
+                out.append((source, day, self._day_first(p)))
+        return out
 
     def first_seen(self, sources: list[str] | None) -> dict[str, datetime]:
-        """ "service:<id>", "mcp:<name>", or "agent:<key>" -> when first seen in any closed
-        day of these sources (None: all) that the rollup has indexed. Read from the day
-        manifests, cached per file, so a dashboard load reads no events for it."""
-        out: dict[str, datetime] = {}
+        """ "service:<id>", "mcp:<name>", or "agent:<key>" -> when first seen: the earliest
+        of the first-seen record (service and MCP server keys, kept past the lake day) and
+        any closed day of these sources (None: all) that the rollup has indexed, read from
+        the day manifests, cached per file, so a dashboard load reads no events for it."""
+        out: dict[str, datetime] = {} if self._record is None else self._record.read(sources)
         if not self._dir.is_dir():
             return out
         wanted = None if sources is None else set(sources)
@@ -606,9 +631,14 @@ class AiRollup:
             raw = json.loads(path.read_text()).get("first") or {}
         except (OSError, ValueError):
             raw = {}
-        parsed = {str(k): t for k, v in raw.items() if (t := _ts(v)) is not None}
+        parsed = {str(k): t for k, v in raw.items() if (t := aware(v)) is not None}
         self._first_cache[path] = (stamp, parsed)
         return parsed
+
+    def record_began(self) -> date | None:
+        """The first day the first-seen record holds (the monthly report's note); None
+        without it or before its first fill."""
+        return None if self._record is None else self._record.began()
 
     # --- today so far (D136; owner 2026-10-31: today's DNS dominated AI pages) ---------
 
@@ -765,7 +795,7 @@ class AiRollup:
         if mark.get("day") != now.date().isoformat() or mark.get("catalog") != self.catalog_key():
             return None
         cutoff = datetime.fromisoformat(str(mark["cutoff"]))
-        if _start_day(scope.start) == now.date().isoformat():
+        if start_day(scope.start) == now.date().isoformat():
             return None  # a start inside an hour of today: today from events
         if scope.end is not None and scope.end < cutoff:
             return None
@@ -787,6 +817,9 @@ class AiRollup:
         covered = self.covered(scope)
         part = self.today(scope)
         keys = covered + (part[0] if part else [])
+        if keys:
+            prior = self.before(scope)
+            covered, keys = covered + prior, keys + prior
         return covered, keys, ((part[1], part[2]) if part else None)
 
     # --- reading ------------------------------------------------------------------------
@@ -797,7 +830,7 @@ class AiRollup:
         file written: its whole hours after the start can come from the rollup, and only
         the rest of the start's hour from events (`Usage._run_use`). A day still pending,
         stale, or not built, and today, are read from events as before."""
-        partial = _start_day(scope.start)
+        partial = start_day(scope.start)
         if partial is None or scope.end is None:
             return []
         if partial >= self._clock().astimezone(UTC).date().isoformat():
@@ -813,6 +846,25 @@ class AiRollup:
                 out.append(f"{source}|{partial}")
         return sorted(out)
 
+    def before(self, scope: QueryScope) -> list[str]:
+        """ "source|YYYY-MM-DD" of the closed day before the range's first day where its
+        look-back starts (`addresses.match_scope`), for each source whose day is fresh with
+        its identity file written: who had an address then comes from that file, and the
+        day's events are never opened. For a range that reads the rollup (`plan`)."""
+        if scope.start is None:
+            return []
+        start = scope.start.astimezone(UTC)
+        day = (start - LOOK_BACK).date().isoformat()
+        if day >= start.date().isoformat():
+            return []
+        key = self.catalog_key()
+        out = []
+        for d in self._engine.rollup_dirs(scope):
+            source = d.name.removeprefix("source=")
+            if (d / f"day={day}" / IDENT_FILE).is_file() and self._fresh(source, day, key):
+                out.append(f"{source}|{day}")
+        return sorted(out)
+
     def covered(self, scope: QueryScope) -> list[str]:
         """ "source|YYYY-MM-DD" for every fresh rollup day in scope: those are read from the
         rollup, the rest of the range from events. Who had an address on those days comes
@@ -821,7 +873,7 @@ class AiRollup:
             return []
         first = scope.start.astimezone(UTC).date().isoformat()
         last = scope.end.astimezone(UTC).date().isoformat()
-        partial = _start_day(scope.start)
+        partial = start_day(scope.start)
         key = self.catalog_key()
         out = []
         for d in self._engine.rollup_dirs(scope):

@@ -7,9 +7,10 @@ from typing import Any, get_args
 
 import pytest
 
+from app.core.windows import Window
 from app.meta import page_loads
 from app.meta.page_loads import Declared, PageLoadAudit, declared
-from app.search.dashboard import PARTS, Window
+from app.search.dashboard_sections import PARTS
 
 
 class FakeAudit:

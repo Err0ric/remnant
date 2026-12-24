@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { CustomRange, FacetSelect, TIME_PRESETS } from "@/components/FilterBar";
+import { CustomRange, FacetSelect } from "@/components/FilterBar";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { navigate } from "@/lib/route";
 import { rangeStart, type LogsRange } from "@/lib/search";
-import { windowOf } from "@/lib/timeWindow";
+import { TIME_PRESETS, windowOf } from "@/lib/timeWindow";
 import { seedSearch } from "@/lib/searchSeed";
 import { AskThread } from "./AskThread";
 import { SourcesChip } from "./SourcesChip";

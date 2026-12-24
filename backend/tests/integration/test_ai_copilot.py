@@ -104,11 +104,15 @@ def test_the_callers_sources_only(lab: dict[str, Any]) -> None:  # noqa: F811
 def test_the_cap_covers_every_kind(lab: dict[str, Any], monkeypatch: Any) -> None:  # noqa: F811
     late = _copilot("2026-10-10T11:30:00", "alice@example.com", "Word", "t-9")
     _write(lab["app"], "m365_management_activity", [*LINES, late], "m365")
+    full = _get(lab["admin"])
     monkeypatch.setattr("app.ai.activity.MAX_ROWS", 2)
+    lab["app"].state.page_cache.clear()
     body = _get(lab["admin"])
     assert body["cut"] is True and len(body["rows"]) == 2
     # The newest two of all kinds: the 11:30 conversation and the 11:00 hourly row.
     assert sorted(r["kind"] for r in body["rows"]) == ["copilot", "hourly"]
+    # The conversations past the list still count (owner, 2026-12-06).
+    assert body["total_rows"] == len(full["rows"]) and body["days"] == full["days"]
 
 
 def test_a_conversation_opens_its_own_events_in_logs(lab: dict[str, Any], monkeypatch: Any) -> None:  # noqa: F811

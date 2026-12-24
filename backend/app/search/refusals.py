@@ -33,7 +33,7 @@ WHERE template_id = 'server_events' AND message LIKE 'server.refused.%'
   AND nullif(src_endpoint_ip, '') IS NOT NULL
 GROUP BY 1
 HAVING count(*) >= $threshold
-ORDER BY n DESC
+ORDER BY n DESC, ip
 LIMIT 50"""
 
 # What an item's "Open in Search" shows: that address's refusals in the window.

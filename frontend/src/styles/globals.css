@@ -163,3 +163,50 @@
     background: CanvasText !important;
   }
 }
+
+/* Full screen on Live (ADR-0059): only the page, without the top bar and rail. */
+[data-wall] [data-chrome] {
+  display: none !important;
+}
+
+/* Print (ADR-0058 row 11; DESIGN.md 6.2h): the browser's print of a page, and its Save as
+   PDF. The shell is `print:hidden` on its parts; buttons and the (i) hints do nothing on
+   paper, and links print as body text; a card is kept whole, or split only below its
+   figures; and fills keep their colors (the light tokens, tokens.css). */
+@media print {
+  @page {
+    margin: 14mm;
+  }
+  html,
+  body,
+  #root {
+    height: auto;
+  }
+  body {
+    background: var(--surface);
+  }
+  button,
+  [data-about] {
+    display: none !important;
+  }
+  [data-card] {
+    break-inside: avoid;
+  }
+  /* A card taller than what is left of a page breaks in its notes, never in its figures. */
+  [data-card-header] {
+    break-after: avoid;
+  }
+  [data-figures] {
+    break-inside: avoid;
+  }
+  a,
+  a * {
+    color: var(--text) !important;
+    text-decoration: none !important;
+  }
+  [data-report-document] {
+    max-width: none;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}

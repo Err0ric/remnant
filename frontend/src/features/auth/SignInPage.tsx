@@ -1,10 +1,10 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { AuthCard } from "./AuthCard";
-import { Field } from "./Field";
+import { Field } from "@/components/Field";
 import { FirstAdminLinkPanel } from "./FirstAdminLinkPanel";
 import { firstAdminLink, forgetFirstAdminLink } from "./firstAdminLink";
-import { FormError } from "./FormError";
+import { FormError } from "@/components/FormError";
 import { SsoButton } from "./SsoButton";
 import { ApiError, api, type SignedIn, type SsoState } from "@/lib/api";
 import { ssoMessage, takeSsoCode } from "@/lib/sso";

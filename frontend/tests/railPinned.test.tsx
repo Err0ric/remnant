@@ -60,7 +60,7 @@ describe("Rail Pinned (D259)", () => {
     expect(board).toHaveAttribute("href", "/dashboard#board=d2");
     // Not pages: the Primary nav keeps its own entries only (and Alerts' tab rows, D268).
     expect(within(nav).queryByRole("link", { name: "Team" })).toBeNull();
-    expect(nav.querySelectorAll("[data-rail-entry]")).toHaveLength(9);
+    expect(nav.querySelectorAll("[data-rail-entry]")).toHaveLength(11);
     // Above Recent, in the same column.
     expect(region.closest("#primary-nav")).not.toBeNull();
 

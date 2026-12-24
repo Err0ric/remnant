@@ -4,7 +4,7 @@ person page's "Hosts and devices" section.
 One row per device (`device_hostname` on the person's own records: the machine a sign-in,
 login, or agent record came from or landed on) and per source address, with events,
 failed sign-ins, and first and last seen. The person is matched under every form of the
-name, as on the timeline (`_mine`). Deterministic SQL on the caller's own view.
+name, as on the timeline (`person_match`). Deterministic SQL on the caller's own view.
 """
 
 from __future__ import annotations
@@ -13,10 +13,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from app.ai.addresses import address_sql
+from app.ai.identity import IdentityMap, person_match
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.addresses import address_sql
-from app.search.identity import IdentityMap
-from app.search.timeline import _mine
 
 TIMEOUT_S = 20.0
 MAX_ROWS = 100
@@ -35,7 +34,7 @@ SELECT 'ip', ip, count(*), count(*) FILTER (WHERE fail), min(t), max(t),
        list(DISTINCT source_id ORDER BY source_id)
 FROM p WHERE {address_sql("ip")} IS NOT NULL GROUP BY ip
 ORDER BY 1, 3 DESC, 2
-"""  # noqa: S608  # fixed SQL text; the person condition holds literals only (`_mine`)
+"""  # noqa: S608  # fixed SQL text; the person condition binds its values (`person_match`)
 
 
 @dataclass(slots=True)
@@ -65,9 +64,8 @@ def person_hosts(
     engine: QueryEngine, scope: QueryScope, ident: IdentityMap, person: str
 ) -> PersonHosts:
     keys = ident.keys_for(person)
-    res = engine.run(
-        SQL.format(mine=_mine(ident, keys)), scope, timeout_s=TIMEOUT_S, page=True
-    )  # the condition is literals built by _mine
+    cond, bound = person_match(ident, keys)
+    res = engine.run(SQL.format(mine=cond), scope, bound, timeout_s=TIMEOUT_S, page=True)
     out = PersonHosts(person, sources=list(res.sources))
     for kind, value, events, failed, first, last, sources in res.rows:
         u = Used(str(kind), str(value), int(events), int(failed), _iso(first), _iso(last),

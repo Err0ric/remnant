@@ -3,6 +3,7 @@
 log names the engine's error and a message with no data values, and Health and the AI
 Watch panel say what is failing until it works again."""
 
+import json
 from typing import Any
 
 import pytest
@@ -65,6 +66,14 @@ def test_check_now_runs_every_step_and_a_success_clears_the_failure(
     steps = admin.post("/api/ai/watch/check", headers=h).json()
     assert all(s["ok"] for s in steps)
     assert admin.get("/api/ai/watch/status").json()["failing"] == []
+    with lab["app"].state.meta.connect() as con:
+        rows = con.execute(
+            "SELECT outcome, detail FROM audit_log WHERE action = 'ai.watch_check'"
+            " ORDER BY audit_id"
+        ).fetchall()
+    assert [(o, json.loads(d)) for o, d in rows] == [
+        ("success", {"failed": ["review"]}), ("success", {"failed": []})
+    ]  # fmt: skip
 
 
 def test_a_failing_page_refresh_is_recorded_by_view_kind(lab: dict[str, Any]) -> None:  # noqa: F811

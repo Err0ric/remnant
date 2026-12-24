@@ -9,9 +9,10 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from app.api.access import AdminUser, CurrentUser, SqlUser, client_ip
+from app.api.access import AdminUser, CurrentUser, SqlUser, client_ip, still_may
 from app.auth.service import AuthService
 from app.core.errors import ForbiddenError, ParamInvalidError
+from app.engine.views import permitted_sources
 from app.mcp.server import McpServer
 from app.mcp.settings import McpSettingsStore
 
@@ -51,14 +52,17 @@ async def mcp_post(request: Request, user: SqlUser) -> Response:
             {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
         )
     server: McpServer = request.app.state.mcp
+    held = await run_in_threadpool(permitted_sources, request.app.state.meta, user)
     reply = await run_in_threadpool(
         server.handle,
         message,
         user,
         settings,
+        held,
         request.headers.get(SESSION_HEADER),
         client_ip(request),
     )
+    await still_may(request, held)  # a batch may take minutes
     headers = {SESSION_HEADER: reply.session_id} if reply.session_id else {}
     if reply.body is None:
         return Response(status_code=202, headers=headers)

@@ -362,6 +362,12 @@ A baseline is only ever taken after a check you have seen, never silently. Repla
 | Optional: sign-in with Microsoft Entra ID or another OIDC provider | [sso-entra.md](sso-entra.md) |
 | Recommended: an alert when a source stops sending | [quiet-sources.md](quiet-sources.md) |
 
+### Retention for Monthly reports
+
+A Monthly report can be made for a month only while every source it reads still keeps that whole month, so each source needs at least **38 days** of retention (about a quarter more disk than the default 30, at which no month is ever whole). Nothing changes retention on its own: on **Sources**, use **Change** next to Retention for each source (audited `source.retention_change`; the nightly cleanup applies it).
+
+A raise brings no removed day back. The month before it stays lost, and the month in which you raise it is the first whole one only when its first days were still kept: from 30 days, raise by about the 28th. The report's own check reads what the cleanup really removed, not the setting, and `GET /api/reports` lists the sources you read that keep fewer than 38 days.
+
 ### Backups and restore
 
 The server backs up the data folder every day at 02:15 (install time zone) and keeps 14; change the time and count under **Settings > About and licenses > Backups**, and check **Settings > System** for the last run. A backup holds the event lake, settings, users, the audit log, and `.key`, which encrypts stored passwords and tokens: without it those secrets cannot be read back. It does not hold the settings file or the code.

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from app.engine.duckdb import M365_ROLLUP_COLUMNS
+from app.engine.reads import M365_ROLLUP_COLUMNS
 from app.enrich.networks import Places
 from app.search.m365 import overview, to_dict
 from app.search.m365_rollup import M365Rollup

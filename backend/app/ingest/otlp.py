@@ -36,6 +36,7 @@ from defusedxml import DefusedXmlException
 
 from app.ai.sensitive import mask, scan
 from app.core.errors import ParamInvalidError
+from app.ingest.records import MAX_LINE
 from app.ingest.sources import SPOOL_SUFFIX, spool_name
 
 MAX_BODY = 4 * 1024 * 1024  # bytes, after decompression
@@ -218,7 +219,6 @@ class NativeLine:
     text: str
 
 
-MAX_LINE = 64 * 1024
 _EVENT_NS = re.compile(r"^\{[^}]*\}")
 _INT_FIELDS = frozenset({"EventID", "Version", "Level", "Task", "Opcode", "EventRecordID"})
 

@@ -26,7 +26,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.alerts.net import Destination, check_url
+from app.core.egress import Destination, check_url
 from app.core.errors import ParamInvalidError
 
 LIMIT = 1000  # lines per request; Loki's default cap is 5000

@@ -56,9 +56,13 @@ def numbers(
     end: datetime = NOW,
     user: User = ADMIN,
     allowed: list[str] | None = None,
+    shared_only: bool = False,
 ) -> Handling:
     lab["clock"].now = NOW
-    return handling(lab["meta"], user, allowed, start, end, NOW, lab["items"].day_of, Thresholds())
+    return handling(
+        lab["meta"], user, allowed, start, end, NOW, lab["items"].day_of, Thresholds(),
+        shared_only=shared_only,
+    )  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -238,3 +242,79 @@ def test_restricted_is_the_queues_flag_whatever_the_range(
     # An open one sets it, at any range.
     raise_at(lab, NOW - timedelta(days=90), sources=["win_dc"])
     assert numbers(lab, start=start, user=ANA, allowed=["lin_auth"]).restricted is True
+
+
+# --- Raised by kind and by severity, and raised and still open (ADR-0058 numbers row 7).
+def test_raised_by_kind_and_severity_add_up_to_opened(lab: dict[str, Any]) -> None:
+    raise_at(lab, START - timedelta(minutes=1), severity="high")  # before: not raised
+    raise_at(lab, START + timedelta(days=1), severity="high")
+    raise_at(lab, START + timedelta(days=1, hours=1))  # a rule's alert, no severity
+    raise_at(lab, START + timedelta(days=2), kind="schedule")
+    raise_at(lab, START + timedelta(days=3), kind="ai_watch", severity="medium")
+    gap = raise_at(lab, START + timedelta(days=4), kind="gap", severity="medium")
+    close_at(lab, gap, START + timedelta(days=4, hours=2))  # closed since: still raised
+    got = numbers(lab)
+    assert got.opened == 5
+    assert got.opened_by_kind == {"rule": 2, "schedule": 1, "ai_watch": 1, "gap": 1}
+    assert got.opened_by_severity == {"high": 1, "medium": 2, "other": 2}
+    assert sum(got.opened_by_kind.values()) == sum(got.opened_by_severity.values()) == 5
+
+
+def test_raised_and_still_open(lab: dict[str, Any]) -> None:
+    raise_at(lab, START - timedelta(days=2))  # open, raised before the range
+    raise_at(lab, START + timedelta(days=1), severity="high")
+    raise_at(lab, START + timedelta(days=2))
+    done = raise_at(lab, START + timedelta(days=3))
+    close_at(lab, done, START + timedelta(days=3, hours=1))
+    got = numbers(lab)
+    assert (got.opened, got.opened_open, got.open) == (3, 2, 3)
+    # Raised in a range that has ended and open now: still counted, as of now.
+    assert numbers(lab, end=START + timedelta(days=2, hours=1)).opened_open == 2
+
+
+def test_shared_only_leaves_out_an_unshared_alert_even_for_an_admin(lab: dict[str, Any]) -> None:
+    at = START + timedelta(days=1)
+    raise_at(lab, at)  # raised by the system
+    raise_at(lab, at, kind="schedule", owner_id="u-bob", shared=True)
+    raise_at(lab, at, kind="schedule", owner_id="u-bob", shared=False)
+    raise_at(lab, at, kind="schedule", owner_id="u-admin", shared=False)
+    every = numbers(lab)
+    assert (every.opened, every.open, every.opened_open) == (4, 4, 4)
+    shared = numbers(lab, shared_only=True)
+    assert (shared.opened, shared.open, shared.opened_open) == (2, 2, 2)
+    assert shared.opened_by_kind == {"rule": 1, "schedule": 1, "ai_watch": 0, "gap": 0}
+    assert shared.open_by_kind["schedule"] == 1
+    # Every viewer who reads the sources gets the same counts: Ana's own unshared alert
+    # would count for her without it, and Bob's never does.
+    raise_at(lab, at, kind="schedule", owner_id="u-ana", shared=False)
+    assert numbers(lab, user=ANA).opened == 3
+    hers = numbers(lab, user=ANA, shared_only=True)
+    assert (hers.opened, hers.open, hers.opened_by_kind) == (2, 2, shared.opened_by_kind)
+
+
+def test_a_reopened_and_a_merged_alert_count_as_documented(lab: dict[str, Any]) -> None:
+    iid = raise_at(lab, START + timedelta(days=1), severity="high")
+    close_at(lab, iid, START + timedelta(days=1, hours=2))
+    lab["clock"].now = START + timedelta(days=2)
+    lab["items"].reopen(iid, ADMIN, None)
+    merged = raise_at(lab, START + timedelta(days=4), severity="medium")
+    close_at(lab, merged, START + timedelta(days=4, hours=1))
+    with lab["meta"].connect() as con:  # folded into another alert since
+        con.execute("UPDATE alert_items SET close_reason = 'merged' WHERE item_id = ?", (merged,))
+    got = numbers(lab)
+    # Reopened: raised once, on the day it was first raised, and open again now. Merged:
+    # in no number.
+    assert (got.opened, got.opened_open) == (1, 1)
+    assert got.opened_by_kind["rule"] == 1
+    assert got.opened_by_severity == {"high": 1, "medium": 0, "other": 0}
+    close_at(lab, iid, START + timedelta(days=5))
+    again = numbers(lab)
+    assert (again.opened, again.opened_open, again.opened_by_severity["high"]) == (1, 0, 1)
+
+
+def test_overdue_days_read_the_one_mapping_handling_and_the_report_show() -> None:
+    t = Thresholds(critical=2, high=4, medium=9, low=40)
+    shown = t.by_severity()
+    assert [t.days(s) for s in ("high", "medium", "other")] == [4, 9, 40]
+    assert [t.days(s) for s in ("high", "medium")] == [shown["high"], shown["medium"]]
+    assert t.days("other") == shown["low"]

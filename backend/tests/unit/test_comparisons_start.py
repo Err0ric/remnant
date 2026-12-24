@@ -9,15 +9,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from app.ai.watch_summary import source_classes
-from app.search.dashboard import (
-    History,
-    Kpi,
-    Window,
-    _history,
-    bounds,
-    comparisons_start,
-    settle,
-)
+from app.core.windows import History, Window, bounds, comparisons_start, history_of
+from app.search.dashboard import Kpi, settle
 
 NOW = datetime(2026, 11, 16, 12, tzinfo=UTC)
 OLDEST = datetime(2026, 11, 10, tzinfo=UTC)
@@ -25,7 +18,7 @@ OLDEST = datetime(2026, 11, 10, tzinfo=UTC)
 
 def history(window: Window, now: datetime, first: dict[str, datetime], tz: str = "UTC") -> History:
     start, before, _ = bounds(window, now, tz)
-    h = _history(first, list(first), start, before)
+    h = history_of(first, list(first), start, before)
     if not h.compared and h.since is not None:
         h.starts = comparisons_start(h.since, start, before, now, window, tz)
     return h
@@ -99,7 +92,9 @@ class Part:
 
 def test_no_earlier_data_is_not_a_change_from_zero() -> None:
     start, before, _ = bounds("7d", NOW)
-    part = Part(_history({"m365": OLDEST}, ["m365"], start, before), Kpi(235, 0, drill_before="q"))
+    part = Part(
+        history_of({"m365": OLDEST}, ["m365"], start, before), Kpi(235, 0, drill_before="q")
+    )
     part.rows.append(Kpi(3, 0))
     settle(part, start, before, NOW, "7d")
     assert part.failed.before is None and part.failed.drill_before is None
@@ -110,7 +105,7 @@ def test_no_earlier_data_is_not_a_change_from_zero() -> None:
 def test_a_covered_window_before_with_zero_is_a_real_change() -> None:
     start, before, _ = bounds("7d", NOW)
     old = datetime(2026, 10, 1, tzinfo=UTC)
-    part = Part(_history({"m365": old}, ["m365"], start, before), Kpi(235, 0))
+    part = Part(history_of({"m365": old}, ["m365"], start, before), Kpi(235, 0))
     settle(part, start, before, NOW, "7d")
     assert part.failed.before == 0 and part.history.starts is None
 
@@ -118,7 +113,7 @@ def test_a_covered_window_before_with_zero_is_a_real_change() -> None:
 def test_partial_cover_counts_as_no_earlier_data_and_agrees_with_the_date() -> None:
     start, before, _ = bounds("7d", NOW)  # before: Nov 3, start: Nov 10
     half = datetime(2026, 11, 6, 12, tzinfo=UTC)  # half the window before
-    part = Part(_history({"m365": half}, ["m365"], start, before), Kpi(40, 12))
+    part = Part(history_of({"m365": half}, ["m365"], start, before), Kpi(40, 12))
     settle(part, start, before, NOW, "7d")
     assert part.history.compared is False and part.failed.before is None
     # Covered 90% from Nov 12 19:12: the window starting Nov 13 compares, on Nov 19.

@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KpiStrip } from "@/features/dashboard/KpiStrip";
+import { ViewerContext } from "@/lib/viewer";
 import type { DashboardShape } from "@/features/dashboard/shape";
 
 const ALL: DashboardShape = { m365: true, other: true, any: true };
@@ -22,7 +23,7 @@ interface Answers {
 }
 
 /** The strip for a viewer with these sources; an answer left out is still on the way. */
-function show(data: Answers, shape: DashboardShape = ALL, pending = false) {
+function show(data: Answers, shape: DashboardShape = ALL, pending = false, isAdmin = true) {
   vi.spyOn(globalThis, "fetch").mockImplementation(() =>
     pending
       ? new Promise<Response>(() => undefined)
@@ -40,9 +41,11 @@ function show(data: Answers, shape: DashboardShape = ALL, pending = false) {
   }
   if (data.overview) client.setQueryData(["overview"], data.overview);
   return render(
-    <QueryClientProvider client={client}>
-      <KpiStrip window="7d" days={7} shape={shape} />
-    </QueryClientProvider>,
+    <ViewerContext.Provider value={{ isAdmin }}>
+      <QueryClientProvider client={client}>
+        <KpiStrip window="7d" days={7} shape={shape} />
+      </QueryClientProvider>
+    </ViewerContext.Provider>,
   );
 }
 
@@ -115,11 +118,16 @@ describe("Dashboard KPI strip (DESIGN.md 6.3, redesign build row 17)", () => {
     const tile = document.querySelector(
       '[data-kpi="Sign-ins outside approved countries"]',
     ) as HTMLElement;
-    expect(tile).toHaveTextContent("Not set");
-    expect(tile).toHaveTextContent("Set approved countries to count these");
-    expect(
-      screen.getByRole("link", { name: /^Sign-ins outside approved countries: Not set/ }),
-    ).toHaveAttribute("href", "/enrichment");
+    // The Identity card's form (ADR-0038 edit 1): the setting in place of a number, and for
+    // an administrator the one control, which opens Enrichment. Nothing else in it opens.
+    expect(tile.querySelector("[data-kpi-empty]")).toHaveTextContent(/^Set approved countries$/);
+    // A real link, so it can open in a new tab; the only control in the tile.
+    expect(within(tile).getByRole("link", { name: "Set approved countries" })).toHaveAttribute(
+      "href",
+      "/enrichment",
+    );
+    expect(within(tile).getAllByRole("link")).toHaveLength(1);
+    expect(within(tile).queryByRole("button")).toBeNull();
     // No data for the window before: never a change from zero (item 9), and in the Identity
     // section's own words, its full line on hover (the review of #723).
     const failed = document.querySelector('[data-kpi="Failed sign-ins"]') as HTMLElement;
@@ -136,6 +144,57 @@ describe("Dashboard KPI strip (DESIGN.md 6.3, redesign build row 17)", () => {
       "[&>[data-change=none]]:basis-full",
     );
   });
+
+  it("says Not set from the first paint when the Overview says no country is approved", () => {
+    // The sign-ins answer is still on the way. The tile needs nothing from it, so its value
+    // and two-line context are there at once and the strip does not grow when it lands
+    // (dashboard_shift.py: every tile 98 to 136 px tall about 4 s after load).
+    show(
+      {
+        overview: {
+          approved_set: false,
+          source_summary: { total: 3, healthy: 3, quiet: [], gaps: 0, longest_wait: null },
+        },
+      },
+      ALL,
+      true,
+    );
+    const tile = document.querySelector(
+      '[data-kpi="Sign-ins outside approved countries"]',
+    ) as HTMLElement;
+    expect(tile.querySelector('[aria-busy="true"]')).toBeNull();
+    expect(tile.querySelector("[data-kpi-empty]")).toHaveTextContent(/^Set approved countries$/);
+    // Failed sign-ins still waits for its answer.
+    const failed = document.querySelector('[data-kpi="Failed sign-ins"]') as HTMLElement;
+    expect(failed.querySelector('[aria-busy="true"]')).not.toBeNull();
+  });
+
+  it.each([false, true])(
+    "shows a viewer who is not an administrator plain words, never a control (pending=%s)",
+    (pending) => {
+      // Enrichment is for administrators: a link there would do nothing for this viewer.
+      show(
+        {
+          identity: { failed: kpi(3, 1), outside: null, history: { compared: true } },
+          overview: {
+            approved_set: false,
+            source_summary: { total: 3, healthy: 3, quiet: [], gaps: 0, longest_wait: null },
+          },
+        },
+        ALL,
+        pending,
+        false,
+      );
+      const tile = document.querySelector(
+        '[data-kpi="Sign-ins outside approved countries"]',
+      ) as HTMLElement;
+      expect(tile.querySelector("[data-kpi-empty]")).toHaveTextContent(
+        /^Approved countries not set$/,
+      );
+      expect(within(tile).queryByRole("link")).toBeNull();
+      expect(within(tile).queryByRole("button")).toBeNull();
+    },
+  );
 
   it("draws its full tile count before any answer, each tile a skeleton (item 27)", () => {
     show({}, ALL, true);

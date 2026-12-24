@@ -3,8 +3,10 @@
 The AI usage table, the Dashboard AI Watch tiles and items, People & devices, and the
 person page call these; no other module decides what is first seen, new, an outlier, or
 after hours. Five flags count toward a row's score, each worth fixed points. The score
-orders rows only: it raises no alert and is not stored. Personal account and blocked or
-failed calls (D188) are shown, not scored, and stay where they are. No model is called.
+orders rows only: it raises no alert and is not stored, but for the five highest-scoring
+sessions of a stored Monthly report, kept with service, kind, flags, and day and no person,
+device, address, or row key (ADR-0058 decision row 10, T92). Personal account and blocked
+or failed calls (D188) are shown, not scored, and stay where they are. No model is called.
 """
 
 from __future__ import annotations
@@ -59,9 +61,9 @@ def moment(v: object) -> datetime | None:
 
 def first_ever(index: dict[str, datetime], key: str, *seen: object) -> datetime | None:
     """When `key` ("service:<id>", "mcp:<name>", "agent:<key>") was first seen ever: the
-    earliest of the AI rollup's first-seen index (closed days) and the times seen in rows
-    read now (today, or days the rollup does not have). The AI Watch rule (owner,
-    2026-10-29), never just the start of a window."""
+    earliest of `AiRollup.first_seen` (the first-seen record, kept past the lake day, and
+    the closed days indexed) and the times seen in rows read now (today, or days the rollup
+    does not have). The AI Watch rule (owner, 2026-10-29), never just the start of a window."""
     found = [t for t in (index.get(key), *map(moment, seen)) if t is not None]
     return min(found) if found else None
 
@@ -88,7 +90,9 @@ OUTLIER_MIN_DAYS = 7  # earlier active days needed before it can fire (owner, 20
 def volume_outlier(day_events: int, earlier: Sequence[int]) -> bool:
     """A row's events on its last active day are over 3 times the person's median daily
     events for that service on their active days in the 30 days before, and at least 20.
-    `earlier` holds the events of each earlier active day; fewer than 7 never fire."""
+    `earlier` holds the events of each earlier day of that person's and service's own use
+    still kept; fewer than 7 active never fire. Judged per row, never from one day for a
+    whole page (owner, 2026-12-06)."""
     active = [n for n in earlier if n > 0]
     if len(active) < OUTLIER_MIN_DAYS or day_events < OUTLIER_MIN_EVENTS:
         return False

@@ -13,6 +13,7 @@ alert. It looks at every open alert, where the Queue's flag reads the newest 200
   older duplicate folded into another alert, which is counted).
 - Opened: alerts first raised in the range. A grouped alert is one alert however many
   repeats joined it; a reopened alert is counted once, on the day it was first raised.
+  Also by kind and by severity (each adds up to Opened), and those of them open now.
 - Closed: alerts closed now whose close falls in the range, by a person or by the server
   (Resolved when the condition ended, Superseded by rule change). An alert closed before
   close times were kept counts on the day it was raised, as Alerts > Closed lists it. A
@@ -29,6 +30,9 @@ alert. It looks at every open alert, where the Queue's flag reads the newest 200
   config): High and Medium by their own setting, an alert with no severity by Low. No alert
   is stored as Critical today (the store holds High, Medium, or none), so that setting
   applies to none yet. A reopened alert's age runs from when it was first raised.
+
+With `shared_only` (the Monthly report, ADR-0058 decision row 12), only alerts the system
+raised and shared ones count, for every viewer an Admin included (`shared_or_system`).
 """
 
 from __future__ import annotations
@@ -39,8 +43,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
-from app.alerts.items import can_see
+from app.alerts.item_reading import can_see, shared_or_system
 from app.auth.users import User
+from app.core.config import AlertsConfig
 from app.meta.db import MetaDB
 
 SEVERITIES = ("high", "medium", "other")  # as the Queue counts them (`by_severity`)
@@ -56,7 +61,20 @@ class Thresholds:
     low: int = 30
 
     def days(self, severity: str) -> int:
-        return {"high": self.high, "medium": self.medium}.get(severity, self.low)
+        return self.by_severity()[severity] if severity in ("high", "medium") else self.low
+
+    @classmethod
+    def of(cls, cfg: AlertsConfig) -> Thresholds:
+        """The overdue days set in the config (`alerts.*`): Handling's and the report's."""
+        return cls(
+            cfg.overdue_days_critical, cfg.overdue_days_high, cfg.overdue_days_medium,
+            cfg.overdue_days_low,
+        )  # fmt: skip
+
+    def by_severity(self) -> dict[str, int]:
+        """The overdue days by severity, as Handling and the report show them."""
+        return {"critical": self.critical, "high": self.high, "medium": self.medium,
+                "low": self.low}  # fmt: skip
 
 
 @dataclass(slots=True)
@@ -81,6 +99,9 @@ class Handling:
     open_by_kind: dict[str, int]
     overdue_by_severity: dict[str, int]
     restricted: bool
+    opened_by_kind: dict[str, int]
+    opened_by_severity: dict[str, int]
+    opened_open: int  # opened in the range and open now
     open: int = field(init=False)
     overdue: int = field(init=False)
 
@@ -123,9 +144,11 @@ def handling(
     now: datetime,
     day_of: Callable[[datetime], str],
     thresholds: Thresholds,
+    shared_only: bool = False,
 ) -> Handling:
     """The numbers for [start, end] (both ends included, as Alerts > Closed filters) and
-    now, for `user`, whose readable sources are `allowed` (None: every source)."""
+    now, for `user`, whose readable sources are `allowed` (None: every source); with
+    `shared_only`, of the alerts the system raised and shared ones only."""
     lower = start.astimezone(UTC).isoformat()  # stored as UTC ISO text
     with meta.connect() as con:
         rows = con.execute(
@@ -143,9 +166,15 @@ def handling(
     open_sev = dict.fromkeys(SEVERITIES, 0)
     open_kind = dict.fromkeys(KINDS, 0)
     overdue = dict.fromkeys(SEVERITIES, 0)
+    raised_kind = dict.fromkeys(KINDS, 0)
+    raised_sev = dict.fromkeys(SEVERITIES, 0)
+    raised_open = 0
     restricted = False
     for r in rows:
-        if r["close_reason"] in LEFT_OUT or not can_see(r["owner_id"], bool(r["shared"]), user):
+        owner, shared = r["owner_id"], bool(r["shared"])
+        if r["close_reason"] in LEFT_OUT or not (
+            shared_or_system(owner, shared) if shared_only else can_see(owner, shared, user)
+        ):
             continue
         if readable is not None and not set(json.loads(r["sources"] or "[]")) <= readable:
             restricted = restricted or r["state"] == "open"  # D243: open alerts only
@@ -155,6 +184,9 @@ def handling(
         if start <= raised <= end:
             day = day_of(raised)
             opened[day] = opened.get(day, 0) + 1
+            raised_kind[r["kind"]] += 1  # one of KINDS (the table's CHECK)
+            raised_sev[sev] += 1
+            raised_open += r["state"] == "open"
         if r["state"] == "open":
             open_sev[sev] += 1
             if r["kind"] in open_kind:
@@ -191,4 +223,7 @@ def handling(
         open_by_kind=open_kind,
         overdue_by_severity=overdue,
         restricted=restricted,
+        opened_by_kind=raised_kind,
+        opened_by_severity=raised_sev,
+        opened_open=raised_open,
     )

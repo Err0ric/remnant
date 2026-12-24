@@ -23,15 +23,14 @@ from app.ai.activity import source_kind
 from app.ai.agents import agents, masked
 from app.ai.catalog import NON_USAGE, Catalog
 from app.ai.consents import CONSENTS_CTE
+from app.ai.identity import IdentityMap, page_map, people
 from app.ai.people_view import HIDDEN, mask_person
 from app.ai.usage import COPILOT, Usage
 from app.core import clock
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.meta.db import MetaDB
-from app.search.identity import IdentityMap, page_map, people
 
 ItemType = Literal["service", "agent", "mcp", "claude_account", "m365_app"]
-TYPES: tuple[ItemType, ...] = ("service", "agent", "mcp", "claude_account", "m365_app")
 TYPE_LABEL = {
     "service": "AI service",
     "agent": "Agent",
@@ -42,6 +41,7 @@ TYPE_LABEL = {
 NO_ACCOUNT = "No account reported"
 TIMEOUT_S = 30.0
 MAX_REASON = 500
+COUNT_DAYS = 30  # "to review" and "Not approved" are counted over these days (D258)
 
 # Apps with a granted consent, one row per app (D122: each operation once).
 APPS_SQL = f"""

@@ -123,3 +123,26 @@ def test_the_overdue_days_come_from_the_config(tmp_path: Path) -> None:
     assert cfg.alerts.overdue_days_high == 5 and cfg.alerts.overdue_days_low == 30
     with pytest.raises(Exception, match="overdue_days_medium"):
         load_config(Path("missing.yaml"), {"APP__ALERTS__OVERDUE_DAYS_MEDIUM": "0"})
+
+
+# The fields the answer had before raised by kind and severity were added (ADR-0058 PR 4).
+FIELDS = {
+    "start", "end", "timezone", "thresholds", "time_to_close", "time_to_close_by_severity",
+    "closed_not_timed", "days", "opened", "closed", "open", "open_by_severity", "open_by_kind",
+    "overdue", "overdue_by_severity", "restricted",
+}  # fmt: skip
+
+
+def test_raised_by_kind_and_severity_are_served_beside_the_old_fields(
+    lab: dict[str, Any],
+) -> None:
+    start = (NOW - timedelta(days=7)).isoformat()
+    a = lab["admin"].get(URL, params={"start": start}).json()
+    assert set(a) == FIELDS | {"opened_by_kind", "opened_by_severity", "opened_open"}
+    assert a["opened_by_kind"] == {"rule": 2, "schedule": 0, "ai_watch": 0, "gap": 0}
+    assert a["opened_by_severity"] == {"high": 1, "medium": 0, "other": 1}
+    assert a["opened_open"] == 1  # the Windows alert; the Linux one was closed
+    # Ana reads Linux only: the Windows alert is in none of them.
+    got = lab["ana"].get(URL, params={"start": start}).json()
+    assert got["opened_by_kind"]["rule"] == 1 and got["opened_open"] == 0
+    assert got["opened_by_severity"] == {"high": 0, "medium": 0, "other": 1}

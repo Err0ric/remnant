@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from app.ingest.watcher import SourceStatus
+from app.ingest.status import SourceStatus
 from app.ingest.writer import LakeWriter
 from app.search.gaps import Gap
 from app.search.overview import SourceVolume

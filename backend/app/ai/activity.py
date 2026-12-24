@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import ipaddress
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -26,6 +27,9 @@ from app.ai import flags
 from app.ai.accounts import tier
 from app.ai.catalog import NON_USAGE, Catalog
 from app.ai.detections import JAILBREAK, XPIA
+from app.ai.drill import events as drill_events
+from app.ai.drill import lit
+from app.ai.identity import IdentityMap, page_map, people
 from app.ai.sessions import sessions
 from app.ai.usage import (
     _ANY_HOST,
@@ -38,18 +42,20 @@ from app.ai.usage import (
     _use_ctes,
     catalog_values,
     drill_pairs,
+    names_a_host,
 )
 from app.ai.watch_summary import SIGNALS_SQL, Use, tally
-from app.alerts.items import AlertItem
+from app.alerts.item_records import AlertItem
+from app.core.clock import zone
 from app.core.ids import BROWSER_TEMPLATE
 from app.engine.ai_hosts import counted_row
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.dashboard import zone
-from app.search.drill import events as drill_events
-from app.search.drill import lit
-from app.search.identity import IdentityMap, page_map, people
+from app.engine.guard import MAX_LIMIT
+from app.templates.validator import Template
 
-MAX_ROWS = 5000  # rows scored; the newest are kept and the answer says when it cut
+# Rows the table lists: the newest of every kind together, and the answer says when it cut
+# (ADR-0054 row 3). Every row of the range counts in the totals (owner, 2026-12-06).
+MAX_ROWS = 5000
 GAP = timedelta(minutes=30)
 TOP_SERVICES = 6
 CLAUDE_CODE = "anthropic_api"  # the catalog service a Claude Code session uses
@@ -72,13 +78,50 @@ SOURCE_KIND = (
 )
 
 
+# Templates whose traffic rows carry the firewall's own user for the session (ADR-0048 S1):
+# a row named by one of these was named "by the firewall"; by any other source, on its log
+# line (W3).
+FIREWALL_USER = ("paloalto_traffic", "paloalto_threat", "fortinet_")
+OLDER = timedelta(hours=1)  # a User-ID mapping this old at the row's first event (T4, Q4)
+
+
 def source_kind(template: str | None, source_id: str) -> str:
     """DNS, Firewall, Proxy, Sign-in, Hooks, Telemetry, Browser extension, Microsoft 365;
     else the source's id."""
+    return _kind(template) or source_id
+
+
+def _kind(template: str | None) -> str | None:
     for prefix, word in SOURCE_KIND:
         if (template or "").startswith(prefix):
             return word
-    return source_id
+    return None
+
+
+# The sources that can show AI use (owner, 2026-12-08; review of PR 913), from each source's
+# template: DNS, proxy, and firewall sources by kind; the templates AI usage reads AI rows
+# from by name (hooks, Claude Code telemetry, the MCP inventory, the browser extension, and
+# Microsoft 365's activity feed with Copilot's conversations, `usage.COPILOT_WHERE`); and
+# any template whose rows can name a host AI usage reads (`usage.names_a_host`).
+AI_NETWORK_KINDS = frozenset({"DNS", "Proxy", "Firewall"})
+AI_ROW_TEMPLATES = frozenset(
+    {"claude_hooks", "claude_code_otel", "mcp_inventory", BROWSER_TEMPLATE,
+     "m365_management_activity"}
+)  # fmt: skip
+
+
+def shows_ai_use(templates: Mapping[str, Template | None], sources: Iterable[str]) -> list[str]:
+    """Of `sources`, those that can show AI use, by their template (`templates`: each
+    source's, None when it has none loaded): the one rule for every place that asks, such
+    as the Monthly report's "Needs a source that shows AI use" and its note under AI usage.
+    A source counts by what its template can show, not by the rows a month held."""
+
+    def shows(t: Template | None) -> bool:
+        if t is None:
+            return False
+        return t.id in AI_ROW_TEMPLATES or _kind(t.id) in AI_NETWORK_KINDS or names_a_host(t)
+
+    return sorted(s for s in sources if shows(templates.get(s)))
 
 
 MAX_SEEN = 50  # addresses and machines a row's drill names at most
@@ -185,37 +228,79 @@ def _chips(row: Row, marks: list[AlertItem]) -> list[str]:
     return sorted(out)
 
 
+def _gap(part: str) -> str:
+    """1 where an hour starts 30 minutes or more after the last of the hours before it."""
+    return f"""CASE WHEN first_t - max(last_t) OVER (
+                   {part} ORDER BY first_t, last_t
+                   ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) < INTERVAL 30 MINUTE
+            THEN 0 ELSE 1 END"""
+
+
+# `windows_sql`'s columns, and those a row past the list keeps: its service, key, and
+# level, its last time and sources, and the whole window's events, first, and last.
+WINDOW_COLUMNS = ("service_id", "who", "machine", "k", "first_t", "last_t", "events", "sources",
+                  "ips", "machines", "level", "mnames", "m", "whole_events", "whole_first",
+                  "whole_last")  # fmt: skip
+TOTALS = {"service_id", "k", "last_t", "sources", "level", "whole_events", "whole_first",
+          "whole_last"}  # fmt: skip
+
+
 def windows_sql(pairs: list[tuple[str, str]], rollup: bool = False) -> str:
     """Activity by hour: the hourly use rows (`_use_ctes`) of one service and one person,
     or one device when no person is matched, joined while less than 30 minutes pass
-    between one hour's last event and the next hour's first. Newest first."""
+    between one hour's last event and the next hour's first. Newest first.
+
+    How the person was found (ADR-0048): a row has one level, so hours of one device are
+    joined only with hours of the same level and possible names (W1); its match (`m`) is
+    its last hour's, ties by the match itself (W2). The flags are judged on the window
+    without that split (`whole`: its events, first, and last), as before slice 1; a split
+    window lies inside one of those.
+
+    Every window of the range, to the engine's own ceiling, so the totals count them all;
+    past the newest MAX_ROWS, the ones the table can list, a row carries only what the
+    totals need (owner, 2026-12-06)."""
+    part, whole = "PARTITION BY service_id, k, level, mnames", "PARTITION BY service_id, k"
+    out = ", ".join(c if c in TOTALS else f"CASE WHEN rn <= {MAX_ROWS} THEN {c} END AS {c}"
+                    for c in WINDOW_COLUMNS)  # fmt: skip
     return f"""
-WITH {_use_ctes(pairs, rollup)},
+WITH {_use_ctes(pairs, rollup, detail=True)},
 h AS (
-  SELECT service_id, source_id, who, machine, ip, coalesce(who, machine) AS k, n, first_t, last_t
-  FROM r WHERE last_t >= $start AND coalesce(who, machine) IS NOT NULL
+  SELECT service_id, source_id, who, machine, ip, coalesce(who, machine) AS k, n, first_t, last_t,
+         level, mnames,
+         {{'how': how, 'at': mat, 'src': msrc, 'capped': mcapped, 'stop': mstop, 'count': mcount,
+           'why': mwhy, 'ip': ip, 'first': first_t, 'source': source_id}} AS m
+  FROM rm WHERE last_t >= $start AND coalesce(who, machine) IS NOT NULL
 ),
 g AS (
-  SELECT *, CASE WHEN first_t - max(last_t) OVER (
-                   PARTITION BY service_id, k ORDER BY first_t, last_t
-                   ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) < INTERVAL 30 MINUTE
-            THEN 0 ELSE 1 END AS brk
+  SELECT *, {_gap(part)} AS brk, {_gap(whole)} AS brk0
   FROM h
 ),
 w AS (
-  SELECT *, sum(brk) OVER (PARTITION BY service_id, k ORDER BY first_t, last_t
-                           ROWS UNBOUNDED PRECEDING) AS win
+  SELECT *, sum(brk) OVER ({part} ORDER BY first_t, last_t ROWS UNBOUNDED PRECEDING) AS win,
+         sum(brk0) OVER ({whole} ORDER BY first_t, last_t ROWS UNBOUNDED PRECEDING) AS win0
   FROM g
+),
+v AS (
+  SELECT *, sum(n) OVER ({whole}, win0) AS n0, min(first_t) OVER ({whole}, win0) AS f0,
+         max(last_t) OVER ({whole}, win0) AS l0
+  FROM w
+),
+x AS (
+  SELECT service_id, any_value(who) AS who, arg_max(machine, last_t) AS machine, k,
+         min(first_t) AS first_t, max(last_t) AS last_t, sum(n)::BIGINT AS events,
+         list(DISTINCT source_id ORDER BY source_id) AS sources,
+         list(DISTINCT ip ORDER BY ip) FILTER (WHERE ip IS NOT NULL) AS ips,
+         list(DISTINCT machine ORDER BY machine) FILTER (WHERE machine IS NOT NULL) AS machines,
+         level, mnames, arg_max(m, (last_t, m)) AS m,
+         max(n0)::BIGINT AS whole_events, min(f0) AS whole_first, max(l0) AS whole_last,
+         row_number() OVER (ORDER BY max(last_t) DESC, service_id, k, level, mnames) AS rn
+  FROM v
+  GROUP BY service_id, k, level, mnames, win
 )
-SELECT service_id, any_value(who) AS who, arg_max(machine, last_t) AS machine, k,
-       min(first_t) AS first_t, max(last_t) AS last_t, sum(n)::BIGINT AS events,
-       list(DISTINCT source_id ORDER BY source_id) AS sources,
-       list(DISTINCT ip ORDER BY ip) FILTER (WHERE ip IS NOT NULL) AS ips,
-       list(DISTINCT machine ORDER BY machine) FILTER (WHERE machine IS NOT NULL) AS machines
-FROM w
-GROUP BY service_id, k, win
-ORDER BY last_t DESC, service_id, k
-LIMIT {MAX_ROWS + 1}"""  # noqa: S608  # fixed SQL text; domains checked against DOMAIN in _values
+SELECT {out}
+FROM x
+ORDER BY rn
+LIMIT {MAX_LIMIT + 1}"""  # noqa: S608  # fixed SQL text; domains checked against DOMAIN in _values
 
 
 # Browser rows (ADR-0056 row 6): the extension's records, by template only, so they never
@@ -351,6 +436,20 @@ class Row:
     upload_bytes: int | None = None
     pastes: int | None = None
     paste_chars: int | None = None
+    # How an Activity by hour row's person was found (ADR-0048 C1, L1 to L5), as its last
+    # hour's was; None on the other kinds, which take their person from their own record.
+    level: str | None = None  # attributed | possible | none (not matched)
+    how: str | None = None  # firewall | log (the row's own user), vpn | userid | logon | signin
+    at: str | None = None  # the start of the span (or the sign-in) that named the person
+    source: str | None = None  # the source that named them
+    assumed: bool = False  # no end seen: held until `assumed_until` by its cap (T3)
+    assumed_until: str | None = None
+    older: bool = False  # a User-ID mapping more than an hour old at the row's first event
+    possible: list[str] = field(default_factory=list)  # up to 3 of the people (C1)
+    possible_count: int | None = None  # how many people
+    reason: str | None = None  # handover | partial | several
+    lookup_ip: str | None = None  # the address the match was made for, to look up at `last`
+    lookup_from: str | None = None  # its hour's first event: to `last`, what the match read
 
 
 BROWSER_COUNTS = ("active_seconds", "prompts", "prompt_chars", "uploads", "upload_bytes",
@@ -384,14 +483,54 @@ class Activity:
     services: list[Slice]
     approval: dict[str, dict[str, int]]  # status -> {"services": n, "people": n}
     rows: list[Row]
-    cut: bool  # more rows than MAX_ROWS: the newest were scored
+    cut: bool  # more rows than MAX_ROWS: the table lists the newest
     hours: str  # the working hours in force, said in the popover
     sources: list[str] = field(default_factory=list)
-    # The daily rows reached `Usage.daily`'s limit: the panels may undercount, and say so.
+    # The daily rows reached `Usage.daily`'s limit, or the windows or the sessions the
+    # engine's: the panels (and the flagged and row counts) may undercount, and say so.
     panels_cut: bool = False
     # Sensitive-data signals sent to Claude Code in the window: the Dashboard AI Watch
     # card's rule (`SIGNALS_SQL`), for Needs attention.
     sensitive: int = 0
+    # Rows of the range at level possible, listed or not: counted apart from people and
+    # devices (ADR-0048 C6, D115).
+    possible_rows: int = 0
+    # People and devices over every service in the window, by `tally` as each service's:
+    # a person on two services is one person (ADR-0058 numbers row 9).
+    people: int = 0
+    devices: int = 0
+    total_rows: int = 0  # every row of the range, of every kind, listed or not
+
+
+def _iso(v: Any) -> str | None:
+    t = _utc(v)
+    return None if t is None else t.isoformat()
+
+
+def _match(
+    level: str, names: list[str] | None, m: dict[str, Any], kinds: dict[str, str | None]
+) -> dict[str, Any]:
+    """An Activity by hour row's match fields (Row.level to Row.lookup_ip) from its last
+    hour's (`windows_sql`). A row with its own user was named by its own source (W3): no
+    span, so no start or end."""
+    possible = level == "possible"
+    out: dict[str, Any] = {
+        "level": level, "how": m["how"], "lookup_ip": m["ip"], "lookup_from": _iso(m["first"]),
+        "possible": list(names or []) if possible else [],
+        "possible_count": m["count"] if possible else None,
+        "reason": m["why"] if possible else None,
+    }  # fmt: skip
+    if m["how"] == "row":
+        firewall = (kinds.get(m["source"]) or "").startswith(FIREWALL_USER)
+        return {**out, "how": "firewall" if firewall else "log", "source": m["source"]}
+    at, first = _utc(m["at"]), _utc(m["first"])
+    assumed = bool(m["capped"])
+    return {
+        **out, "at": _iso(at), "source": m["src"], "assumed": assumed,
+        "assumed_until": _iso(m["stop"]) if assumed else None,
+        "older": m["how"] == "userid" and at is not None and first is not None
+        and first - at > OLDER,
+    }  # fmt: skip
 
 
 def _sensitive(
@@ -430,7 +569,11 @@ def activity(
     """`templates`: each source's template, for the Source column's kind. `marks`: the AI
     detection items the caller may read (`AlertItems.marks`), each a chip on its row.
     `ident` and `role`: the Identities map and the caller's role, for counting people as
-    AI Watch counts them (`page_map`, `watch_summary.tally`)."""
+    AI Watch counts them (`page_map`, `watch_summary.tally`).
+
+    Every row of the range is counted (the total, the possible rows, the flagged rows per
+    day), and the newest MAX_ROWS of each kind are built; of those, the newest MAX_ROWS of
+    every kind together are listed (owner, 2026-12-06)."""
     kinds = templates or {}
     where = zone(tz)
     services = {s.id: s for s in catalog.services() if s.kind != NON_USAGE}
@@ -511,7 +654,9 @@ def activity(
 
     def outlier(sid: str, k: str | None, events: int, last: datetime) -> bool:
         """The row's own events against the person's daily totals for the service on the 30
-        days before its last active day (ADR-0054 row 6)."""
+        days before its last active day (ADR-0054 row 6). Judged per row: only that person's
+        and service's own days still kept count, never one day for the page (owner,
+        2026-12-06; ADR-0058 numbers row 10)."""
         if not k:
             return False
         days = per_day.get((sid, k), {})
@@ -524,22 +669,60 @@ def activity(
         got |= {"first_seen"} if sid in new_services else set()
         return [f for f in flags.POINTS if f in got]
 
+    total = possible = 0
+    flagged: dict[date, int] = defaultdict(int)
+
+    def count_row(kind: str, last: datetime, got: list[str], level: str | None = None) -> None:
+        """One row of the range in the totals, listed or not (owner, 2026-12-06). Browser
+        rows stay out of the panels (ADR-0056 row 6): their visits are counted there from
+        DNS, proxy, or firewall rows already."""
+        nonlocal total, possible
+        total += 1
+        possible += level == "possible"
+        if got and kind != "browser":
+            flagged[last.astimezone(where).date()] += 1
+
     rows: list[Row] = []
     res = usage.run(windows_sql, QueryScope(allowed, start, end), "ai_activity.windows",
                     {"start": start})  # fmt: skip
     read = sorted(set(read) | set(res.sources))
-    win_rows = res.rows
-    cut = len(win_rows) > MAX_ROWS
     keys: dict[str, int] = defaultdict(int)
-    for sid, who, machine, k, first_v, last_v, events, srcs, ips, machines in win_rows[:MAX_ROWS]:
-        first, last = _utc(first_v), _utc(last_v)
-        if sid not in services or first is None or last is None:
+    for i, (
+        sid,
+        who,
+        machine,
+        k,
+        first_v,
+        last_v,
+        events,
+        srcs,
+        ips,
+        machines,
+        level,
+        names,
+        m,
+        whole_events,
+        whole_first,
+        whole_last,
+    ) in enumerate(res.rows):
+        last = _utc(last_v)
+        if sid not in services or last is None:
             continue
+        if i >= MAX_ROWS and (got := scored(sid)):  # past the list, flagged by its service
+            count_row("hourly", last, got, level)
+            continue
+        first, w_first, w_last = _utc(first_v), _utc(whole_first), _utc(whole_last)
+        if w_first is None or w_last is None or (i < MAX_ROWS and first is None):
+            continue
+        # Judged on the window before its split by level (`windows_sql`), as before slice 1.
         extra = [
-            *(["volume_outlier"] if outlier(sid, str(k), int(events or 0), last) else []),
-            *(["after_hours"] if hours.outside(first, last) else []),
+            *(["volume_outlier"] if outlier(sid, str(k), int(whole_events or 0), w_last) else []),
+            *(["after_hours"] if hours.outside(w_first, w_last) else []),
         ]
         got = scored(sid, *extra)
+        count_row("hourly", last, got, level)
+        if i >= MAX_ROWS or first is None:  # past the list: counted, never listed
+            continue
         # The key never holds the person (D242); a second row of the same service, start,
         # and device (two people on one machine) is numbered.
         key = f"h|{sid}|{first.isoformat()}|{machine}"
@@ -551,14 +734,17 @@ def activity(
             last.isoformat(), read_from, got, [], flags.score(got), None,
             [str(x) for x in ips or []][:MAX_SEEN], [str(x) for x in machines or []][:MAX_SEEN],
             len(ips or []) > MAX_SEEN or len(machines or []) > MAX_SEEN,
+            **_match(level, names, m, kinds),
         ))  # fmt: skip
 
+    sessions_cut = False
     if CLAUDE_CODE in services:
         found = sessions(engine, allowed, now, 1, start=start, end=end, index=index,
-                         limit=MAX_ROWS)  # fmt: skip
-        cut = cut or bool(found and found[0].total > MAX_ROWS)
+                         limit=MAX_LIMIT)  # fmt: skip
+        # Each session carries the range's count of them: more than were read, at the ceiling.
+        sessions_cut = bool(found) and found[0].total > len(found)
         cc = services[CLAUDE_CODE]
-        for s in found:
+        for i, s in enumerate(found):
             first, last = _utc(s.started), _utc(s.last)
             if first is None or last is None:
                 continue
@@ -567,6 +753,9 @@ def activity(
                 *(["after_hours"] if hours.outside(first, last) else []),
             ]
             got = scored(CLAUDE_CODE, *extra)
+            count_row("session", last, got)
+            if i >= MAX_ROWS:
+                continue
             personal = tier(s.account, None, org_domains, False, {})[0] == "personal"
             chips = [c for c, on in (("personal_account", personal), ("blocked", s.failed > 0))
                      if on]  # fmt: skip
@@ -576,15 +765,17 @@ def activity(
                 chips, flags.score(got), s.session_id,
             ))  # fmt: skip
     newest = sorted(threads.items(), key=lambda p: (p[1][2], str(p[0][2])), reverse=True)
-    cut = cut or len(newest) > MAX_ROWS or len(copilot) >= DAILY_ROWS
-    for (who, app, thread), (n, first_v, last_v, jailbreak, xpia, resources, ips) in newest[
-        :MAX_ROWS
-    ]:
+    for i, ((who, app, thread), (n, first_v, last_v, jailbreak, xpia, resources, ips)) in enumerate(
+        newest
+    ):
         first, last = _utc(first_v), _utc(last_v)
         if first is None or last is None:
             continue
         co = services[COPILOT]
         got = scored(COPILOT, *(["after_hours"] if hours.outside(first, last) else []))
+        count_row("copilot", last, got)
+        if i >= MAX_ROWS:
+            continue
         key = f"c|{thread}|{app}"
         keys[key] += 1
         chips = [c for c, on in (("jailbreak", jailbreak), ("xpia", xpia)) if on]
@@ -619,12 +810,14 @@ def activity(
     ended = {key for key, w in wins.items() if (_utc(w["last"]) or start) < start}
     visits = sorted(((key, w) for key, w in wins.items() if key not in ended),
                     key=lambda p: (p[1]["last"], str(p[0][1])), reverse=True)  # fmt: skip
-    cut = cut or len(visits) > MAX_ROWS or len(browser) >= DAILY_ROWS
-    for (sid, _k, _w), w in visits[:MAX_ROWS]:
+    for i, ((sid, _k, _w), w) in enumerate(visits):
         first, last = _utc(w["first"]), _utc(w["last"])
         if first is None or last is None:
             continue
         got = scored(sid, *(["after_hours"] if hours.outside(first, last) else []))
+        count_row("browser", last, got)
+        if i >= MAX_ROWS:
+            continue
         key = f"b|{sid}|{first.isoformat()}|{w['machine']}"
         keys[key] += 1
         counted = dict(zip(BROWSER_COUNTS, w["counts"], strict=True))
@@ -641,16 +834,9 @@ def activity(
     # The newest MAX_ROWS of all kinds together, then by score and last active (the
     # times are UTC ISO text, so they sort as text).
     rows.sort(key=lambda r: r.last, reverse=True)
-    cut = cut or len(rows) > MAX_ROWS
     rows = rows[:MAX_ROWS]
     rows.sort(key=lambda r: -r.score)
 
-    # Browser rows stay out of the panels (ADR-0056 row 6): their visits are counted there
-    # from DNS, proxy, or firewall rows already.
-    flagged: dict[date, int] = defaultdict(int)
-    for r in rows:
-        if r.score and r.kind != "browser":
-            flagged[datetime.fromisoformat(r.last).astimezone(where).date()] += 1
     # One person under every form of their name (ADR-0018), over the names these rows show.
     seen = page_map(
         ident or IdentityMap(), role, (n for names in cur_people.values() for n in names)
@@ -679,8 +865,9 @@ def activity(
         approval[st] = {"services": len(mine), "people": n, "devices": devs}
     said = ", ".join(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][i] for i in hours.days)
     return Activity(
-        start.isoformat(), end.isoformat(), days, slices, approval, rows, cut,
+        start.isoformat(), end.isoformat(), days, slices, approval, rows, total > MAX_ROWS,
         f"{said}, {flags.hm(hours.start)} to {flags.hm(hours.end)} ({hours.tz})", read,
-        len(daily) >= DAILY_ROWS or len(copilot) >= DAILY_ROWS,
-        _sensitive(engine, allowed, start, end),
+        len(daily) >= DAILY_ROWS or len(copilot) >= DAILY_ROWS or res.truncated or sessions_cut,
+        _sensitive(engine, allowed, start, end), possible, *tally(by_service.values(), seen),
+        total,
     )  # fmt: skip

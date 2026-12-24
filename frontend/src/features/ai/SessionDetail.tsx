@@ -15,7 +15,7 @@ import { fragmentValues, setFragment, useSection } from "@/lib/route";
 import { TIER_LABEL, TierBadge } from "./TierBadge";
 import { SessionBar } from "./SessionBar";
 import { ConversationSteps, ExecutionSteps, late, shownSteps } from "./SessionSteps";
-import { duration, failedOrBlocked, FLAG_LABEL, sessionFlags } from "./sessionFlags";
+import { duration, FLAG_LABEL, sessionFlags } from "./sessionFlags";
 import { flaggedSteps } from "./sessionTurns";
 
 export const NOT_COLLECTED = "Content is not collected. Sizes and names only.";
@@ -208,7 +208,7 @@ export function SessionDetail({ id, newMcp, account, onBack }: SessionDetailProp
           <EmptyState
             kind="filtered"
             title={`None of the first ${n(steps.length)} steps is flagged.`}
-            detail={`The whole session has ${n(failedOrBlocked(s))} failed or blocked ${failedOrBlocked(s) === 1 ? "call" : "calls"}, past the steps shown.`}
+            detail={`The whole session has ${n(s.blocked)} failed or blocked ${s.blocked === 1 ? "call" : "calls"}, past the steps shown.`}
             action={{ label: "Show all", onClick: () => setShow("all") }}
           />
         ) : (
@@ -283,7 +283,7 @@ interface KpisProps {
 function Kpis({ s, loading, failed, account }: KpisProps) {
   const tile = { loading, failed };
   const muted = (v: number) => (v === 0 ? "muted" : "text");
-  const bad = s ? failedOrBlocked(s) : 0;
+  const bad = s ? s.blocked : 0;
   const flags = s ? sessionFlags(s, account) : [];
   const metered = s && s.tokens_in !== null && s.tokens_out !== null;
   return (

@@ -21,6 +21,11 @@ an `open:` step is taken twice, closed and open. Each shot is full page at 1440x
 (`--width 1280` for another width, with its own page names),
 dark then light (`localStorage` key `app.theme`), named `<label>-<name>[-open]-<theme>.png`.
 It waits for content and fonts as `capture.py` does. Needs Python Playwright with Chromium.
+
+`--print` also takes each page as the browser prints it (print media, the page's own print
+stylesheet), named `<label>-<name>-print-<theme>.png`, and saves Chromium's PDF of it as
+`<label>-<name>-<theme>.pdf`, printing its page count. Chromium's PDF does not fire
+`beforeprint`, so it writes no `report.print` row.
 """
 
 from __future__ import annotations
@@ -104,7 +109,25 @@ def open_control(page: Page, name: str) -> None:
     )
 
 
-def take(page: Page, url: str, shot: Shot, out: Path, label: str, theme: str) -> list[str]:
+def pdf_pages(pdf: bytes) -> int:
+    """Pages in a PDF Chromium wrote: its page objects (`/Type /Page`, not `/Pages`)."""
+    return pdf.count(b"/Type /Page") - pdf.count(b"/Type /Pages")
+
+
+def printed(page: Page, out: Path, label: str, name: str, theme: str) -> list[str]:
+    """The page in print media, as a screenshot and as Chromium's PDF."""
+    shot, pdf = f"{label}-{name}-print-{theme}.png", f"{label}-{name}-{theme}.pdf"
+    page.emulate_media(media="print")
+    page.screenshot(path=str(out / shot), full_page=True)
+    data = page.pdf(path=str(out / pdf), prefer_css_page_size=True)
+    page.emulate_media(media="screen")
+    print(f"  {pdf}: {pdf_pages(data)} pages")
+    return [shot, pdf]
+
+
+def take(
+    page: Page, url: str, shot: Shot, out: Path, label: str, theme: str, paper: bool = False
+) -> list[str]:
     page.goto(url + shot.path)
     settled(page, shot.name)
     for kind, name in shot.clicks:
@@ -118,11 +141,19 @@ def take(page: Page, url: str, shot: Shot, out: Path, label: str, theme: str) ->
         open_control(page, shot.open)
         files.append(f"{label}-{shot.name}-open-{theme}.png")
         page.screenshot(path=str(out / files[1]), full_page=True)
+    if paper:
+        files += printed(page, out, label, shot.name, theme)
     return files
 
 
 def run(
-    url: str, data: Path, out: Path, label: str, shots: list[Shot], width: int = SIZE["width"]
+    url: str,
+    data: Path,
+    out: Path,
+    label: str,
+    shots: list[Shot],
+    width: int = SIZE["width"],
+    paper: bool = False,
 ) -> None:
     out.mkdir(parents=True, exist_ok=True)
     login = devauth.account(data)
@@ -141,7 +172,7 @@ def run(
             for shot in shots:
                 page = ctx.new_page()
                 try:
-                    for name in take(page, url, shot, out, label, theme):
+                    for name in take(page, url, shot, out, label, theme, paper):
                         print(name)
                 except PlaywrightError as e:
                     page.screenshot(path=str(out / f"failed-{label}-{shot.name}-{theme}.png"))
@@ -160,6 +191,7 @@ def main() -> None:
     ap.add_argument("--label", choices=("before", "after"), required=True)
     ap.add_argument("--page", action="append", required=True, help="name=/path[|step...]")
     ap.add_argument("--width", type=int, default=SIZE["width"], help="viewport width in px")
+    ap.add_argument("--print", action="store_true", help="also the print media shot and PDF")
     args = ap.parse_args()
     try:
         run(
@@ -169,6 +201,7 @@ def main() -> None:
             args.label,
             [parse(s) for s in args.page],
             args.width,
+            args.print,
         )
     except ShotError as e:
         sys.exit(f"screenshot failed: {e}")

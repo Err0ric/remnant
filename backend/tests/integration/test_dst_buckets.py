@@ -13,9 +13,10 @@ from zoneinfo import ZoneInfo
 import duckdb
 import pytest
 
+from app.core.windows import bounds
 from app.ingest.writer import LakeWriter
 from app.search.buckets import bucket_sql
-from app.search.dashboard import _trend, bounds, trend_points
+from app.search.dashboard import _trend, trend_points
 from app.search.m365 import overview
 from tests.integration.test_m365_consents import _row
 from tests.integration.test_m365_rollup import PLACES, SOURCES, _lab

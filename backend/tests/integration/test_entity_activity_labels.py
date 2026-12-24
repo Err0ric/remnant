@@ -14,7 +14,7 @@ from app.engine.duckdb import QueryEngine, QueryScope
 from app.ingest.normalizer import SourceSpec
 from app.ingest.records import DecodedLine
 from app.meta.db import MetaDB
-from app.search.entities import entity_graph
+from app.search.entity_graph import entity_graph
 from app.templates.registry import STARTER_DIR, TemplateRegistry
 from app.templates.router import AutoNormalizer
 

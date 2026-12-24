@@ -93,6 +93,56 @@
   color-scheme: light;
 }
 
+/* Print (ADR-0058 row 11, open point O9): paper takes the light theme's values whatever the
+   viewer's theme. CSS cannot reuse the block above inside a media query, so this is its copy:
+   tests/reportPrint.test.tsx fails when the two differ. The selector names no theme, so
+   scripts/check-contrast.py reads only the two theme blocks. */
+@media print {
+  :root,
+  :root[data-theme] {
+    --bg: #fafafb;
+    --top: #16181d;
+    --nav: #fafafb;
+    --surface: #ffffff;
+    --surface-head: #f4f5f7;
+    --surface-expand: #f5f8fe;
+    --inset: #f1f2f4;
+    --empty-fill: #eceef1;
+    --border: #e4e6ea;
+    --border-strong: #c9cdd4;
+    --border-control: #808896;
+    --text: #16181d;
+    --text-secondary: #4a5160;
+    --text-muted: #636d7d;
+    --series-neutral: #858d9c;
+    --series-ice: #0d6a7c;
+    --series-graphite: #262e3a;
+    --accent: #2b5bd7;
+    --on-accent: #ffffff;
+    --accent-text: #2452c9;
+    --accent-subtle: #e9effd;
+    --row-selected: #eff3fe;
+    --warn-tint: #fcf5e4;
+    --ok: #1c7656;
+    --warn: #855100;
+    --danger: #b0152e;
+    --info-bg: #edeff2;
+    --info-tx: #3f4654;
+    --sev-c-solid: #b4162f;
+    --sev-c-on: #ffffff;
+    --sev-h-solid: #b8500a;
+    --sev-h-on: #ffffff;
+    --sev-m-dot: #8a5300;
+    --local-bg: #e3f4ef;
+    --local-tx: #1f6b57;
+    --cloud-bg: #f1ebfe;
+    --cloud-tx: #6d28d9;
+    --focus-ring-top: #7ea2ff;
+    --section-bg: #e6e9ee;
+    color-scheme: light;
+  }
+}
+
 /* Shape and density (DESIGN.md sections 3 and 4). Comfortable is the default for everyone;
    Compact is a per-user choice from the user menu. */
 :root {

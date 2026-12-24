@@ -7,8 +7,8 @@ from typing import Any
 import httpx
 import pytest
 
-from app.alerts.net import Destination
 from app.alerts.send import SendError, message, post, send_mail
+from app.core.egress import Destination
 
 DEST = Destination(
     url="https://hooks.slack.com/services/T0/B0/SECRETTOKEN",

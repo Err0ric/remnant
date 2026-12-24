@@ -14,7 +14,7 @@ import {
 import { navigate } from "@/lib/route";
 import { eventsSql, seedSearch } from "@/lib/searchSeed";
 import { cronLabel, fillSql } from "@/features/schedules/schedule";
-import { since, stamp } from "@/features/overview/time";
+import { since, stamp } from "@/lib/time";
 import {
   flagText,
   formatHeadline,

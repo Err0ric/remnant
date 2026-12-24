@@ -1,5 +1,5 @@
 import type { ListenerStatus, SyslogSettings } from "@/lib/api";
-import { since } from "@/features/overview/time";
+import { since } from "@/lib/time";
 
 interface ListenerSummaryProps {
   settings: SyslogSettings | null;

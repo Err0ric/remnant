@@ -9,11 +9,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.core.windows import bounds
 from app.engine.duckdb import QueryScope
 from app.enrich.networks import Places
 from app.ingest.records import DecodedLine
 from app.ingest.writer import LakeWriter
-from app.search.dashboard import _identity, _Run, bounds, first_events
+from app.search.dashboard_run import _Run, first_events
+from app.search.dashboard_sections import _identity
 from app.search.m365 import overview
 from app.templates.loader import parse_template
 from app.templates.runtime import TemplateNormalizer
@@ -46,7 +48,7 @@ def _copilot(source: str, since: datetime) -> list[dict[str, Any]]:
     return out
 
 
-def _history(engine: Any, sources: list[str]) -> Any:
+def coverage(engine: Any, sources: list[str]) -> Any:
     start, before, _ = bounds("7d", NOW)
     run = _Run(engine, QueryScope(None, before, NOW), {"start": start, "unit": "hour"})
     first = first_events(run, sources)
@@ -68,7 +70,7 @@ def test_a_later_copilot_only_source_does_not_hold_back_the_comparison(tmp_path:
         QueryScope(None),
     ).rows
     assert rows == [[3]]
-    h = _history(engine, ["m365_signin", "m365_copilot"])
+    h = coverage(engine, ["m365_signin", "m365_copilot"])
     assert h.compared is True
     # Overview counts Copilot interactions, so it waits for that source.
     o = _overview(engine, ["m365_signin", "m365_copilot"])
@@ -82,7 +84,7 @@ def test_a_sign_in_source_that_starts_late_still_does(tmp_path: Path) -> None:
         _signins("m365_signin", datetime(2026, 10, 10, 9, tzinfo=UTC), 19)
         + _signins("m365_signin_b", late, 3)
     )
-    h = _history(engine, ["m365_signin", "m365_signin_b"])
+    h = coverage(engine, ["m365_signin", "m365_signin_b"])
     assert h.compared is False and h.since == late
     # The two pages agree on a source that feeds both.
     o = _overview(engine, ["m365_signin", "m365_signin_b"])

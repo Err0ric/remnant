@@ -10,7 +10,9 @@ import pytest
 
 from app.engine.duckdb import QueryScope
 from app.enrich.networks import Places
-from app.search.dashboard import _identity, _Run, changes_drill
+from app.search.dashboard import changes_drill
+from app.search.dashboard_run import _Run
+from app.search.dashboard_sections import _identity
 from app.search.library import LIBRARY_DIR, load
 from app.search.m365 import overview
 from app.search.params import bind, compile_sql

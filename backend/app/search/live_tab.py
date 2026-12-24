@@ -1,0 +1,314 @@
+"""The Live page (ADR-0059 rows 11 to 13): one check every POLL_S for everyone
+with the same source access, and what the page shows beside the picture.
+
+A `Board` counts every event of its sources with Flow's own counter (`flow.py`), so the
+Live page and Flow on Logs give one number for one second. It starts with its first viewer
+and ends with its last. Boards are told apart by the sources, by whether names are shown,
+and by administrator or not (Identities links go by role), so a board never holds a name
+that one of its viewers may not see. All SQL here is the server's own.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import statistics
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any, Final
+
+import structlog
+from starlette.concurrency import run_in_threadpool
+
+from app.ai import drill
+from app.ai.identity import IdentityMap, IdentityStore, page_map
+from app.core import clock
+from app.core.errors import AppError, ParamInvalidError, QueryFailedError, log_detail
+from app.engine.duckdb import QueryEngine, QueryScope
+from app.engine.sqltext import lits
+from app.search import flow
+from app.search import live as lv
+from app.search.entity_graph import CLASS_NAMES, class_name
+from app.search.flow import BAD
+
+log = structlog.get_logger(__name__)
+
+EVERY_ROW: Final = "SELECT event_id FROM events"
+LAST: Final = timedelta(minutes=30)
+BAR_S: Final = 10  # one bar of the strip
+SUMMARY_EVERY: Final = timedelta(seconds=10)
+FAILS: Final = 5  # checks in a row that may fail before the viewers are told
+REPLAY_MAX: Final = timedelta(minutes=3)
+MINUTES: Final = int(LAST.total_seconds()) // 60
+STANDS_OUT: Final = 5  # failed or denied in the last minute, and times the usual
+STANDING: Final = 4
+CANDIDATES: Final = 500  # the busiest whos of the last minute that are compared
+ROWS_LISTED: Final = 50
+
+
+@dataclass(frozen=True, slots=True)
+class Key:
+    """Who shares a board."""
+
+    sources: tuple[str, ...] | None  # None: every source
+    named: bool
+    role: str  # "admin", or "other"
+
+    @property
+    def scope(self) -> list[str] | None:
+        return None if self.sources is None else list(self.sources)
+
+
+def key_for(allowed: list[str] | None, named: bool, role: str) -> Key:
+    sources = None if allowed is None else tuple(sorted(allowed))
+    return Key(sources, named, "admin" if role == "admin" else "other")
+
+
+def _window(engine: QueryEngine, key: Key, select: str, start: datetime, end: datetime,
+            people: IdentityMap, name: str, cap: int) -> list[list[Any]]:  # fmt: skip
+    """`select` over `m`: every event that happened from `start` until `end`, with Flow's
+    columns; at most `cap` rows. A select that joins linked accounts names the Identities
+    values (`flow.who_key`)."""
+    tree = lv.with_columns(lv.row_query(EVERY_ROW), flow.columns(key.named)).where(
+        "time_observed >= $since",
+        f"{flow.HAPPENED} >= $since",
+        f"{flow.HAPPENED} < $until",
+        dialect="duckdb",
+    )
+    res = engine.run(
+        # The LIMIT is written out: without one the engine stops at 10,000 rows.
+        f"WITH m AS ({tree.sql(dialect='duckdb')}) {select} LIMIT {cap + 1}",
+        QueryScope(key.scope, start - lv.LOOKBACK, None),
+        {"since": start, "until": end, **(people.sql_values() if "$id_org" in select else {})},
+        row_cap=cap, intel=False, name=name,
+    )  # fmt: skip
+    if res.truncated:
+        raise QueryFailedError("Too many events to count at once")
+    return res.rows
+
+
+STRIP_SQL = (
+    "SELECT (epoch(_live_s) - epoch($since))::BIGINT // {bar}, count(*),"  # noqa: S608
+    f" count(*) FILTER (WHERE {BAD}) FROM m GROUP BY 1 ORDER BY 1"
+)
+# Counted in SQL: a scan brings more addresses a minute than an answer may hold.
+ACTIVE_SQL = (
+    "SELECT count(DISTINCT (_live_wk, {key})) FROM m"
+    " WHERE _live_wk IN ('person', 'device', 'address')"
+)
+STANDING_SQL = (
+    # By the person (`key`), so a usual under another of their names counts; `w` names them.
+    "p AS (SELECT _live_class AS c, {key} AS g, _live_wk AS k, min(_live_who) AS w,"  # noqa: S608
+    " (epoch($until) - epoch(_live_s) - 1)::BIGINT // 60 AS ago, count(*) AS n"
+    f" FROM m WHERE {BAD} AND _live_wk IN ('person', 'device', 'address') GROUP BY ALL),"
+    f" top AS (SELECT c, g, k FROM p WHERE ago = 0 ORDER BY n DESC, c, g, k LIMIT {CANDIDATES})"
+    " SELECT p.c, p.w, p.k, p.ago, p.n FROM p JOIN top ON p.c = top.c AND p.g = top.g"
+    " AND p.k = top.k"
+)
+
+
+def standing_out(
+    rows: Sequence[Sequence[Any]], identities: IdentityMap, role: str
+) -> list[dict[str, Any]]:
+    """Who failed or was denied far more in the last minute than is usual for them: `rows`
+    are (class, who, its kind, minutes ago, events). Their usual is the median of their own
+    last 30 minutes; accounts linked to one person count together."""
+    ident = page_map(identities, role, [w for _, w, k, *_ in rows if k == "person"])
+    minutes: dict[tuple[str, str, str], list[int]] = defaultdict(lambda: [0] * MINUTES)
+    for class_uid, who, kind, ago, n in rows:
+        name = ident.key(who) if kind == "person" else str(who)
+        minutes[(class_name(class_uid), name, kind)][int(ago)] += int(n)
+    out: list[dict[str, Any]] = []
+    for (what, who, kind), counts in minutes.items():
+        usual, now = round(statistics.median(counts)), counts[0]
+        if now >= STANDS_OUT and now >= STANDS_OUT * max(1, usual):
+            out.append({"kind": what, "who": who, "who_kind": kind, "n": now, "usual": usual})
+    out.sort(key=lambda r: (-r["n"], r["kind"], r["who"]))
+    return out[:STANDING]
+
+
+def summary(engine: QueryEngine, key: Key, now: datetime, people: IdentityMap) -> dict[str, Any]:
+    """The strip, who is active, and who stands out, up to the playhead."""
+    end = now - flow.BEHIND
+    end = end.replace(second=end.second // BAR_S * BAR_S, microsecond=0)
+    start = end - LAST
+    bars = [[0, 0] for _ in range(int(LAST.total_seconds()) // BAR_S)]
+    strip = STRIP_SQL.format(bar=BAR_S)
+    for i, n, bad in _window(engine, key, strip, start, end, people, "live.strip", len(bars)):
+        bars[int(i)] = [int(n), int(bad)]
+    minute = end - timedelta(seconds=60)
+    who = flow.who_key(key.named)
+    active = ACTIVE_SQL.format(key=who)
+    ((whos,),) = _window(engine, key, active, minute, end, people, "live.active", 1)
+    rows = _window(
+        engine, key, ", " + STANDING_SQL.format(key=who), start, end, people, "live.standing",
+        CANDIDATES * MINUTES,
+    )  # fmt: skip
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "bar_s": BAR_S,
+        "bars": bars,
+        "active": int(whos),
+        "standing_out": standing_out(rows, people, key.role),
+        "names_hidden": not key.named,
+    }
+
+
+def replay(
+    engine: QueryEngine, key: Key, start: datetime, end: datetime, now: datetime,
+    people: IdentityMap,
+) -> list[dict[str, Any]]:  # fmt: skip
+    """The seconds from `start` until `end`, in the shape of the live counts."""
+    if not timedelta(0) < end - start <= REPLAY_MAX or end > now or start < now - LAST - REPLAY_MAX:
+        raise ParamInvalidError("Replay reads up to 3 minutes of the last 30")
+    res = engine.run(
+        flow.flow_sql(EVERY_ROW, key.named, until=True),
+        QueryScope(key.scope, start - lv.LOOKBACK, None),
+        {"since": start, "until": end, **(people.sql_values() if key.named else {})},
+        row_cap=flow.ROW_CAP, intel=False, name="live.replay",
+    )  # fmt: skip
+    if res.truncated:
+        raise QueryFailedError("Too many kinds of events to count at once")
+    return list(flow.seconds(res.rows, people, key.role).values())
+
+
+COLUMNS = {"source", "kind", "who", "address"}
+
+
+def pick_where(column: str, values: list[str], rest: bool, named: bool) -> str:
+    """The events of one row of the picture: its value, or with `rest` everything that is in
+    none of `values`, the rows beside it. A who is "person alice": what it is, then its name."""
+    if column not in COLUMNS:
+        raise ParamInvalidError("Pick a source, a kind, a who, or an address")
+    if column == "kind":
+        uids = {name: str(uid) for uid, name in CLASS_NAMES.items()} | {class_name(None): "0"}
+        found = [uids.get(v, v.removeprefix("Class ")) for v in values]
+        if not all(u.isascii() and u.isdecimal() for u in found):
+            raise ParamInvalidError("Unknown kind of event")
+        test = f"coalesce(class_uid, 0) IN ({', '.join(found) or 'NULL'})"
+        return f"({test}) IS NOT TRUE" if rest else test
+    cols = flow.columns(named)
+    who = f"{cols['_live_wk']} || ' ' || {cols['_live_who']}"
+    if named:  # a person by their Identities key, as the picture counts them
+        who = (
+            f"CASE {cols['_live_wk']} WHEN 'person' THEN 'person ' || {drill.PERSON} ELSE {who} END"
+        )
+    expr = {"source": "source_id", "address": cols["_live_addr"], "who": who}[column]
+    test = f"list_contains({lits(values)}, {expr})"
+    return f"({test}) IS NOT TRUE" if rest else test
+
+
+def rows_sql(where: str, named: bool) -> str:
+    """The rows of a pick, newest first, by when the picture placed them; for the list and
+    for Open in Logs, with `{from}` and `{to}` to fill. No person column for a viewer without View
+    people in AI usage (D300)."""
+    listed = drill.EVENT_COLUMNS.replace("time, ", "time, severity_id, ", 1)
+    happened = flow.HAPPENED
+    return (
+        f"SELECT {drill.columns(listed, named)}\nFROM events\nWHERE {where}\n"
+        f"  AND {happened} >= TIMESTAMPTZ '{{from}}' AND {happened} < TIMESTAMPTZ '{{to}}'\n"
+        f"ORDER BY {happened} DESC, event_id DESC"
+    )
+
+
+@dataclass(slots=True)
+class Board:
+    """One shared check. Each second and the summary carry the number of the check that
+    changed them, so a viewer takes what is newer than what they have."""
+
+    key: Key
+    counter: flow.FlowCounter
+    viewers: int = 0
+    seq: int = 0
+    seconds: dict[datetime, tuple[int, dict[str, Any]]] = field(default_factory=dict)
+    summary: tuple[int, dict[str, Any]] | None = None
+    summed: datetime | None = None
+    error: str | None = None
+    fails: int = 0
+    ticked: asyncio.Condition = field(default_factory=asyncio.Condition)
+
+    def check(self, engine: QueryEngine, identities: IdentityStore) -> None:
+        now, people = clock.now(), identities.load()
+        found = self.counter.check(engine, self.key.scope, now, people)
+        # Kept before the summary is asked for: the counter gives a second only once.
+        seq, oldest = self.seq + 1, now - flow.BEHIND - flow.WINDOW
+        fresh = {datetime.fromisoformat(s["t"]): (seq, s) for s in found}
+        # A new dict: the event loop may be reading the one before.
+        self.seconds = {t: s for t, s in {**self.seconds, **fresh}.items() if t >= oldest}
+        if self.summed is None or now - self.summed >= SUMMARY_EVERY:
+            later = summary(engine, self.key, now, people)
+            self.summary, self.summed = (seq, later), now
+        self.seq = seq
+
+    def since(self, seen: int) -> tuple[int, list[dict[str, Any]], dict[str, Any] | None]:
+        """What changed after check `seen`: the check it is up to, seconds, and summary."""
+        upto = self.seq  # first: a check that ends meanwhile is given again, never missed
+        changed = [s for _, (n, s) in sorted(self.seconds.items()) if n > seen]
+        newer = self.summary is not None and self.summary[0] > seen
+        return upto, changed, self.summary[1] if newer and self.summary else None
+
+
+class Boards:
+    """The checks running now, one per `Key`. Used on the event loop only."""
+
+    def __init__(
+        self, engine: QueryEngine, identities: IdentityStore, poll_s: float = lv.POLL_S
+    ) -> None:
+        self._engine = engine
+        self._identities = identities
+        self.poll_s = poll_s
+        self.open: dict[Key, Board] = {}
+        self.stopping = False
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    def join(self, key: Key) -> Board:
+        board = self.open.get(key)
+        if board is None:
+            begin = (clock.now() - flow.BEHIND - flow.WINDOW).replace(microsecond=0)
+            sql = flow.flow_sql(EVERY_ROW, key.named)
+            board = self.open[key] = Board(key, flow.FlowCounter(sql, begin, key.role))
+            task = asyncio.create_task(self._run(board))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        board.viewers += 1
+        return board
+
+    def leave(self, board: Board) -> None:
+        board.viewers -= 1
+
+    async def _run(self, board: Board) -> None:
+        try:
+            while board.viewers > 0 and board.error is None and not self.stopping:
+                try:
+                    await run_in_threadpool(board.check, self._engine, self._identities)
+                    board.fails = 0
+                except AppError as exc:
+                    # Counts are totals: the next check brings what this one missed.
+                    board.fails += 1
+                    log.warning("live_tab.check_failed", **log_detail(exc))
+                    if board.fails >= FAILS:
+                        board.error = str(exc)[:300]
+                except Exception as exc:  # viewers are told, never left waiting
+                    log.error("live_tab.check_failed", error=type(exc).__name__)
+                    board.error = "The live view stopped; open it again"
+                async with board.ticked:
+                    board.ticked.notify_all()
+                await asyncio.sleep(self.poll_s)
+        finally:
+            # No await between the last look at `viewers` and this: nobody joins a dead board.
+            del self.open[board.key]
+
+    async def stop(self) -> None:
+        """The server is going down. It waits for its open requests first, and a Live page
+        never ends by itself, so its viewers are told to go before that wait."""
+        self.stopping = True
+        for board in list(self.open.values()):
+            async with board.ticked:
+                board.ticked.notify_all()
+
+    async def close(self) -> None:
+        for task in list(self._tasks):
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)

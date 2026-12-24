@@ -31,16 +31,16 @@ def test_a_second_filled_button_fails_and_names_both() -> None:
     assert got == ["2 filled buttons (Save, Add alias), at most 1"]
 
 
-def test_an_eleventh_rail_entry_fails() -> None:
-    assert _script().limits({"rail": 11, "tabs": 0, "filled": []}) == [
-        "11 rail entries, at most 10"
+def test_a_twelfth_rail_entry_fails() -> None:
+    assert _script().limits({"rail": 12, "tabs": 0, "filled": []}) == [
+        "12 rail entries, at most 11"
     ]
 
 
 def test_the_recent_region_holds_at_most_five_links_apart_from_the_pages() -> None:
-    """D258: Recent is its own region under the pages; the rail's 10 counts pages only."""
+    """D258: Recent is its own region under the pages; the rail's 11 counts pages only."""
     script = _script()
-    assert script.limits({"rail": 10, "recent": 5, "tabs": 0, "filled": []}) == []
+    assert script.limits({"rail": 11, "recent": 5, "tabs": 0, "filled": []}) == []
     assert script.limits({"rail": 9, "tabs": 0, "filled": []}) == []  # no Recent drawn
     assert script.limits({"rail": 9, "recent": 6, "tabs": 0, "filled": []}) == [
         "6 Recent links, at most 5"
@@ -48,7 +48,7 @@ def test_the_recent_region_holds_at_most_five_links_apart_from_the_pages() -> No
 
 
 def test_the_pinned_region_holds_at_most_five_links_apart_from_the_pages() -> None:
-    """D259: Pinned is its own region above Recent; the rail's 10 counts pages only."""
+    """D259: Pinned is its own region above Recent; the rail's 11 counts pages only."""
     script = _script()
     assert script.limits({"rail": 10, "pinned": 5, "recent": 5, "tabs": 0, "filled": []}) == []
     assert script.limits({"rail": 9, "pinned": 6, "tabs": 0, "filled": []}) == [
@@ -145,3 +145,8 @@ def test_a_hand_built_card_header_fails_on_the_card_pages_only() -> None:
     assert script.hand_built("/sources", ["Configured sources"]) == []
     assert script.hand_built("/ai-settings", ["AI watch"]) == []
     assert "[data-card-header]" in script.HAND_JS and "[data-card]" in script.HAND_JS
+
+
+def test_only_live_is_not_waited_for_as_the_other_pages_are() -> None:
+    script = _script()
+    assert list(script.STREAMS) == ["/live"] and "/live" in script.pages()

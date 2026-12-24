@@ -138,6 +138,9 @@ RECORDED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/providers/{provider_id}"),
         ("PATCH", "/api/providers/{provider_id}"),
         ("POST", "/api/providers/{provider_id}/test"),
+        ("POST", "/api/reports"),
+        ("PUT", "/api/reports/monthly-run"),
+        ("POST", "/api/reports/{report_id}/print"),
         ("PUT", "/api/rules/builtin/refusals"),
         ("POST", "/api/rules/enabled"),
         ("POST", "/api/rules/import"),
@@ -248,20 +251,20 @@ class ServerEvents:
         self._ready = False
 
     def ensure_source(self) -> None:
-        """Create the built-in source once. Admin-only like any new source (Q4)."""
-        if any(s.source_id == SOURCE_ID for s in self._sources.list()):
+        """Create the built-in source once. Admin-only like any new source (Q4). One
+        writer at a time looks and adds: a refusal and the first flush can arrive together."""
+        with self._lock:
+            if not any(s.source_id == SOURCE_ID for s in self._sources.list()):
+                self._sources.add(
+                    SourceConfig(
+                        source_id=SOURCE_ID,
+                        format="json",
+                        kind="otlp",
+                        template_id="server_events",
+                        classification="local_only",
+                    )
+                )
             self._ready = True
-            return
-        self._sources.add(
-            SourceConfig(
-                source_id=SOURCE_ID,
-                format="json",
-                kind="otlp",
-                template_id="server_events",
-                classification="local_only",
-            )
-        )
-        self._ready = True
 
     def _record(self, event: str, attr: dict[str, Any], dropped: int) -> dict[str, Any]:
         attr = {k: v for k, v in attr.items() if v is not None and v != ""}

@@ -10,6 +10,7 @@ from typing import Any
 import duckdb
 import pytest
 
+from app.ai.identity import IdentityMap
 from app.core.config import load_config
 from app.core.schema import duckdb_create_table_sql
 from app.engine.duckdb import QueryScope
@@ -18,7 +19,6 @@ from app.main import create_app
 from app.search import entity_signals
 from app.search.dashboard import EXTERNAL_FAILURE
 from app.search.entities import entity_risk, to_json
-from app.search.identity import IdentityMap
 from tests.scale_lake import write_people
 
 # The signals query before this change, kept here as the reference.

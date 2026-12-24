@@ -7,6 +7,7 @@ from typing import Any
 
 from app.ai.accounts import accounts
 from app.ai.person_ai import activity, first_word, outside
+from app.ai.sessions import sessions
 from app.ingest.writer import LakeWriter
 from tests.integration.test_ai_usage import lab  # noqa: F401  # the fixture
 from tests.integration.test_m365_consents import _row
@@ -48,6 +49,7 @@ def _activity(lab: dict[str, Any], person: str, rollup: Any = None) -> Any:  # n
     return activity(
         app.state.engine, None, ident, cat.domain_table(),
         {s.id: s.name for s in cat.services()}, accts.rows, person, NOW, 7, rollup,
+        aliases=app.state.identities.match_aliases(),
     )  # fmt: skip
 
 
@@ -72,9 +74,9 @@ def test_one_persons_ai_activity(lab: dict[str, Any]) -> None:  # noqa: F811
     assert [s.session_id for s in a.sessions] == ["s-2", "s-1"]  # newest first
     s1 = a.sessions[1]
     assert s1.summary == (
-        "1 prompt; 5 tool calls (Bash, Edit, WebFetch); 2 files; 1 domain; 1 failed"
+        "1 prompt; 5 tool calls (Bash, Edit, WebFetch); 2 files; 1 domain; 1 blocked or failed"
     )
-    assert s1.flagged
+    assert s1.blocked == 1  # "Blocked or failed call", as on the Sessions list
     assert {c.name: c.n for c in a.tools} == {
         "Bash": 2, "Edit": 1, "Write": 1, "WebFetch": 1, "notes": 1,
     }  # fmt: skip
@@ -95,6 +97,35 @@ def test_one_persons_ai_activity(lab: dict[str, Any]) -> None:  # noqa: F811
     if a.accounts[0].tier == "personal":
         assert "personal_account" in flags
     assert "ws-0418" in a.devices  # the machine the records came from
+
+
+def test_counted_calls_and_new_mcp_match_the_session_list(lab: dict[str, Any]) -> None:  # noqa: F811
+    """Pinned before the person page took the session list's rules (refactor, item 8.1):
+    Claude Code's bookkeeping in any case is no tool call, and New MCP server reads the
+    same first use of each server in the range as the session list."""
+    LakeWriter(lab["app"].state.engine._lake).write(
+        [
+            _h(CALL, "s-7", 50, tool_name="SubAgentHANDBACK"),  # bookkeeping, any case
+            _h(FAIL, "s-7", 50, tool_name="subagenthandback"),
+            _h(CALL, "s-7", 49, tool_name="mcp__old__get", mcp_server_name="old"),
+            _h(CALL, "s-7", 48, tool_name="mcp__notes__add", mcp_server_name="notes"),
+            _h(CALL, "s-8", 10, tool_name="mcp__notes__add", mcp_server_name="notes"),
+        ]
+    )
+    index = _Index({"mcp:old": NOW - timedelta(days=60)})
+    a = _activity(lab, "erin@example.net", index)
+    assert [(s.session_id, s.summary, s.blocked) for s in a.sessions] == [
+        ("s-8", "0 prompts; 1 tool call (notes)", 0),
+        ("s-7", "0 prompts; 2 tool calls (notes, old)", 0),
+    ]
+    assert {c.name: c.n for c in a.tools} == {"notes": 2, "old": 1}
+    assert [(f.kind, f.count, f.examples) for f in a.flags if f.kind != "personal_account"] == [
+        ("new_mcp", 1, ["notes"])
+    ]
+    got = {s.session_id: s for s in sessions(lab["app"].state.engine, None, NOW, 7,
+                                              index=index.first)}  # fmt: skip
+    assert (got["s-7"].tool_calls, got["s-7"].failed, got["s-7"].new_mcp) == (2, 0, ["notes"])
+    assert got["s-8"].new_mcp == []
 
 
 def test_network_services_for_a_person(lab: dict[str, Any]) -> None:  # noqa: F811

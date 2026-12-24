@@ -1,6 +1,7 @@
 """The SQL each Ask answer produced, held for a short while so it can run (ADR-0042 slice
 1a). The client runs an answer by its id, never by sending SQL back: what runs is exactly
-what the model wrote and the self-check passed, for the person who asked."""
+what the model wrote and the self-check passed, for the person who asked, while they may
+still read every source they could when they asked."""
 
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from app.core.errors import NotFoundError
+from app.engine.views import covers
 from app.search.ask_summary import Sample
 
 KEEP_FOR = timedelta(minutes=30)
@@ -27,6 +29,7 @@ class AskRun:
     sources: list[str] | None  # the client's filter; the scope is rebuilt from grants
     call_ids: list[str]
     at: datetime
+    held: list[str] | None  # the sources the asker could read when they asked (None: all)
     origin: str = "generated"  # or a library query, "<pack>/<id>@<version>" (slice 1b)
     question: str = field(default="", repr=False)
     params: dict[str, str | int | float | bool] = field(default_factory=dict)
@@ -81,6 +84,7 @@ class AskRuns:
         sources: list[str] | None,
         call_ids: list[str],
         now: datetime,
+        held: list[str] | None,
         question: str = "",
         origin: str = "generated",
         params: dict[str, str | int | float | bool] | None = None,
@@ -93,7 +97,7 @@ class AskRuns:
         empty: str | None = None,
     ) -> AskRun:
         run = AskRun(
-            str(uuid.uuid4()), user_id, sql, start, end, sources, list(call_ids), now,
+            str(uuid.uuid4()), user_id, sql, start, end, sources, list(call_ids), now, held,
             origin=origin, question=question, params=dict(params or {}),
             provider_id=provider_id, template=template, drill=drill, tz=tz,
             counted=counted, window=window, empty=empty,
@@ -110,19 +114,24 @@ class AskRuns:
             if ask_id in self._kept:
                 self._ran[ask_id] = result
 
-    def result(self, ask_id: str, user_id: str, now: datetime) -> tuple[AskRun, Ran]:
+    def result(
+        self, ask_id: str, user_id: str, now: datetime, allowed: list[str] | None
+    ) -> tuple[AskRun, Ran]:
         """The run and what it returned, for the person who asked, while fresh."""
-        run = self.get(ask_id, user_id, now)
+        run = self.get(ask_id, user_id, now, allowed)
         with self._lock:
             got = self._ran.get(ask_id)
         if got is None:
             raise NotFoundError("Run the query first")
         return run, got
 
-    def get(self, ask_id: str, user_id: str, now: datetime) -> AskRun:
-        """The answer, only for the person who asked and only while it is fresh."""
+    def get(self, ask_id: str, user_id: str, now: datetime, allowed: list[str] | None) -> AskRun:
+        """The answer, only for the person who asked, only while it is fresh, and only when
+        `allowed`, the sources they may read now, cover those they could when they asked.
+        Its query reads no others (`_run`), so its rows are covered too."""
         with self._lock:
             run = self._kept.get(ask_id)
-        if run is None or run.user_id != user_id or now - run.at > KEEP_FOR:
-            raise NotFoundError("That answer has expired. Ask again.")
+        mine = run is not None and run.user_id == user_id and covers(allowed, run.held)
+        if run is None or not mine or now - run.at > KEEP_FOR:
+            raise NotFoundError("That answer has expired or your access changed. Ask again.")
         return run

@@ -14,11 +14,12 @@ from app.api.access import CurrentUser, client_ip
 from app.api.cache import STALE_MAX_S, PageCache, scope_key
 from app.auth.users import User
 from app.core import clock
+from app.core.windows import Window
 from app.engine.views import permitted_sources
 from app.enrich import networks
 from app.enrich.geoip import GeoInfo, GeoIP
 from app.meta.page_loads import PageLoadAudit, declared
-from app.search.dashboard import PARTS, Window, sections
+from app.search.dashboard_sections import PARTS, sections
 from app.search.entities import to_json
 
 router = APIRouter(tags=["dashboards"])
@@ -97,6 +98,16 @@ class DetectionsOut(BaseModel):
     by_rule: list[SeriesOut]
     involved: list[RowOut]
     history: HistoryOut
+    # Matched events by the highest rule level that matched each: critical, high, medium,
+    # low, informational, none. They add up to `matches.value`.
+    by_top_level: dict[str, int]
+    # Matches with no event time, in no count; the rules a run of which in the window kept
+    # only its first `kept_per_run` matches, so the counts are lower bounds (ADR-0058
+    # question 17), and the same for the window before, which the changes compare against.
+    undated: int
+    capped: list[str]
+    capped_before: list[str]
+    kept_per_run: int
 
 
 class SectionsOut(BaseModel):
@@ -149,11 +160,11 @@ async def dashboard_sections(
         geoip: GeoIP = app.state.geoip
 
         def geo(ips: list[str]) -> dict[str, GeoInfo]:
-            # Every address the card counts (at most MAX_IPS), not the page lookup cap.
+            # Every address the card counts (its section's limit), not the page lookup cap.
             return geoip.enrich(ips, limit=len(ips))
 
         out = sections(
-            app.state.engine, meta, scope, srcs, places, geo, window, app.state.ai_watch.now(),
+            app.state.engine, meta, scope, srcs, places, geo, window, clock.now(),
             app.state.m365_rollup, PARTS if part is None else (part,), tz,
             app.state.auth_rollup, app.state.identities.load(), _viewer.role,
         )  # fmt: skip

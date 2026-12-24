@@ -263,7 +263,10 @@ describe("Dashboard sections (ADR-0038 edit 10)", () => {
     expect(within(head).getByText(/^from Microsoft 365\. Changes against/)).toBeVisible();
     expect(within(identity).getByText("Failed sign-ins")).toBeVisible();
     // Not set: an admin gets the link instead of a number.
-    expect(within(identity).getByRole("button", { name: "Set approved countries" })).toBeVisible();
+    expect(within(identity).getByRole("link", { name: "Set approved countries" })).toHaveAttribute(
+      "href",
+      "/enrichment",
+    );
     expect(within(identity).getByText("12 of 400 sign-ins failed (3.0%)")).toBeVisible();
     // The line under Failed sign-ins starts at the left edge, as every other subline does.
     expect(within(identity).getByRole("button", { name: /not counted/ })).toHaveClass("text-left");

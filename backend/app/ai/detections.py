@@ -29,7 +29,10 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.ai import flags
+from app.ai.addresses import match_scope
 from app.ai.catalog import DOMAIN
+from app.ai.drill import lits
+from app.ai.identity import IdentityMap
 from app.ai.internal_tools import counted
 from app.ai.session_summary import TOKEN_KIND, TOKEN_OK, TOKEN_ROWS, TOKEN_VALUE
 from app.ai.sessions import _a, one_copy
@@ -37,8 +40,6 @@ from app.ai.test_records import NOT_TEST
 from app.ai.usage import WHO_EXPR, _use_ctes
 from app.core.errors import ParamInvalidError
 from app.engine.duckdb import QueryEngine, QueryScope
-from app.search.addresses import CAPS
-from app.search.drill import lits
 
 JAILBREAK, XPIA, LABEL, CONNECTOR = (
     "copilot_jailbreak", "copilot_xpia", "copilot_label", "copilot_connector",
@@ -87,9 +88,6 @@ PASTE_SITES = (
     "sprunge.us", "termbin.com",
 )  # fmt: skip
 MAX_PASTE_SITES = 200
-# Rule 7 reads this long before the day starts, so an address is read as the person a
-# sign-in or a lease gave it to before midnight; only the day's hours count.
-ADDRESS_BACK = timedelta(hours=max(CAPS.values()))
 _PASTE_ID = "paste_site_"  # the service id each paste-site domain is matched as
 _BOUNDS = {"failures": (1, 100), "minutes": (1, 60), "tokens": (1_000, 10_000_000_000)}
 
@@ -217,11 +215,12 @@ def check(
     tz: str,
     catalog: list[tuple[str, str]],
     ai_ids: list[str],
-    domains: list[str],
+    ident: IdentityMap,
 ) -> list[Hit]:
     """Every rule that is on, over what arrived after `since`; `tz` is the install's time
     zone (rule 7's days), `catalog` the AI catalog's (service id, domain) pairs, `ai_ids`
-    the services that are AI use, and `domains` the organization domains (`address_ctes`)."""
+    the services that are AI use, and `ident` the Identities map in force: its domains and
+    alias lists for the same-person test (`address_ctes`, D299)."""
     found: dict[tuple[str, str, str, str | None], Hit] = {}
     if (
         s.copilot_jailbreak
@@ -235,7 +234,7 @@ def check(
     if s.session_tokens:
         _merge(found, session_tokens(engine, s, since, now), add=False)
     if s.paste_site and s.paste_domains:
-        _merge(found, paste_site(engine, s, since, now, tz, catalog, ai_ids, domains), add=True)
+        _merge(found, paste_site(engine, s, since, now, tz, catalog, ai_ids, ident), add=True)
     return sorted(found.values(), key=lambda h: h.at)
 
 
@@ -363,7 +362,7 @@ NEW_TOKEN_SESSIONS = _new_sql(TOKEN_ROWS)
 _CALL, _FAIL = "claude_hooks.pre_tool_use", "claude_hooks.post_tool_use_failure"
 # Rule 5: in one session, an MCP tool call followed within $minutes by $failures or more
 # failed tool calls; the hooks cannot tell a refused call from an interrupted one. The
-# agent is keyed as AI Watch's burst alert keys it (`app.ai.watch.BLOCKED_SQL`).
+# agent is keyed as AI Watch's burst alert keys it (`app.ai.watch_base.BLOCKED_SQL`).
 MCP_FAILURES_SQL = f"""
 WITH {one_copy("one", f"{_a('session_id')} IN (SELECT unnest($sessions))")},
 s AS (
@@ -510,7 +509,7 @@ def paste_site(
     tz: str,
     catalog: list[tuple[str, str]],
     ai_ids: list[str],
-    domains: list[str],
+    ident: IdentityMap,
 ) -> list[Hit]:
     """Rule 7: every day (yesterday and today, in `tz`) that new records touch is judged
     whole, so contacts after the last check before midnight are not left out."""
@@ -520,14 +519,16 @@ def paste_site(
     if not ai_ids:
         return []
     new_sql, sql, out = _paste_new_sql(pairs), _paste_sql(pairs), []
+    # From before the day too, so an address is read as the person a sign-in or a lease gave
+    # it to before midnight (`match_scope`); only the day's hours count.
+    scope, lo = match_scope(QueryScope(None, first, now))
     offset = 0
     while True:  # page through every key with something new: none is left unjudged
         params: dict[str, Any] = {"since": since, "first": first, "tz": tz, "ai": ai_ids,
-                                  "offset": offset, "id_org": domains or [""]}  # fmt: skip
-        scope = QueryScope(None, first - ADDRESS_BACK, now)
+                                  "offset": offset, **ident.sql_values(), **lo}  # fmt: skip
         keys = [str(r[0]) for r in engine.run(new_sql, scope, params, timeout_s=TIMEOUT_S).rows]
         if keys:
-            out += _paste_page(engine, sql, keys, ai_ids, tz, now, paste, domains)
+            out += _paste_page(engine, sql, keys, ai_ids, tz, now, paste, ident)
         if len(keys) < MAX_KEYS:
             return out
         offset += MAX_KEYS
@@ -541,11 +542,11 @@ def _paste_page(
     tz: str,
     now: datetime,
     paste: dict[str, str],
-    domains: list[str],
+    ident: IdentityMap,
 ) -> list[Hit]:
     start = _midnight(min(date.fromisoformat(k.rsplit("|", 1)[1]) for k in keys), tz)
-    params = {"keys": keys, "ai": ai_ids, "tz": tz, "id_org": domains or [""]}
-    scope = QueryScope(None, start - ADDRESS_BACK, now)
+    scope, lo = match_scope(QueryScope(None, start, now))
+    params = {"keys": keys, "ai": ai_ids, "tz": tz, **ident.sql_values(), **lo}
     rows = engine.run(sql, scope, params, timeout_s=TIMEOUT_S).rows
     out = []
     for k, by_machine, at, n, first_t, last, sids, sources, ips, machines in rows:

@@ -59,30 +59,33 @@ export function windowStarts(win: PageWindow, now: Date): { start: Date; before:
 const when = (t: string): Date =>
   new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(t) ? t : `${t.replace(" ", "T")}Z`);
 
-/** What the page knows is empty before the sections answer, from the quick reads: no rule
- * enabled and no rule match since the window before (Detections: its empty state at its
- * own height; exact, so its answer is not asked for), and every source Attacks and access
- * counts, but the server's own, with its newest event before the window starts (its
+/** What the page knows is empty before the sections answer, from the quick reads, by one
+ * rule: nothing since the window before starts, which both sections count. Detections: no
+ * rule enabled and no rule match since then (its empty state at its own height; exact, so
+ * its answer is not asked for). Attacks and access: every source it counts that can hold a
+ * sign-in (`sign_ins`), but the server's own, with its newest event before then (its
  * compact empty card; its answer still loads, and shows if it has something after all). */
 export function knownEmpty(
   win: PageWindow,
-  sources: Pick<Source, "source_id" | "kind" | "template_id" | "built_in">[] | undefined,
+  sources:
+    Pick<Source, "source_id" | "kind" | "template_id" | "built_in" | "sign_ins">[] | undefined,
   overview: Overview | undefined,
   now = new Date(),
 ): { detections: boolean; attacks: boolean } {
-  const { start, before } = windowStarts(win, now);
-  const last = overview?.rules_last_match ?? null;
-  const detections = overview?.rules_enabled === 0 && (last === null || when(last) < before);
+  const { before } = windowStarts(win, now);
+  const quiet = (t: string | null) => t === null || when(t) < before;
+  const detections = overview?.rules_enabled === 0 && quiet(overview.rules_last_match ?? null);
   const health = new Map((overview?.sources ?? []).map((h) => [h.source_id, h]));
   // The server's own events (built in) arrive on every request, so they never look quiet;
   // a failed sign-in to this server from outside is rare, and the section still loads.
-  const counted = (sources ?? []).filter((s) => !isM365(s) && !s.built_in);
+  const others = (sources ?? []).filter((s) => !isM365(s) && !s.built_in);
+  // A source whose template cannot write a sign-in (a DNS log) adds nothing, however fresh.
+  const counted = others.filter((s) => s.sign_ins !== false);
   const attacks =
-    counted.length > 0 &&
+    others.length > 0 &&
     counted.every((s) => {
       const h = health.get(s.source_id);
-      const newest = h ? quietFrom(h) : undefined;
-      return newest === null || (newest !== undefined && when(newest) < start);
+      return h !== undefined && quiet(quietFrom(h));
     });
   return { detections, attacks };
 }

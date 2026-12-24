@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { Field } from "@/features/auth/Field";
+import { Field } from "@/components/Field";
 import { ApiError, api, type LokiSettings } from "@/lib/api";
 import { Select } from "@/components/forms/Select";
 

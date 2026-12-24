@@ -21,11 +21,13 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
+from app.ai.drill import EVENT_COLUMNS, columns
+from app.engine.sqltext import const, in_code, sub_code
 from app.search.params import PERSON, PLACEHOLDER
 
 Scalar = str | int | float | bool | None
 COLUMN = "__ask_col__"  # stands for the filtered output column in a filter condition
-COLUMNS = "time, source_id, device_hostname, actor_user_name, src_endpoint_ip, message, event_id"
+_COLUMN = re.compile(COLUMN)
 ROWS = 1000
 
 
@@ -49,14 +51,16 @@ def _marker(name: str) -> str:
 _PERSON_FN = "__ask_person__"
 _PERSON_BACK = re.compile(_PERSON_FN + r"\(([a-z_][a-z0-9_]{0,63})\)", re.IGNORECASE)
 KEPT = ("start", "end", "org_domains")  # filled at run time, not written in
+_KEPT_BACK = re.compile("__p_(" + "|".join(KEPT) + ")__")
 
 
 def base(sql: str, keys: list[str], filtered: list[str] | None = None) -> Base:
     """The query's WHERE and the expression behind each key and each column Ask filtered
     on, or DrillError saying why not. Neither may be an aggregate: an aggregate describes
     the group, not an event, so it cannot pick out events."""
-    text = PERSON.sub(lambda m: f"{_PERSON_FN}({m.group(1)})", sql)
-    text = PLACEHOLDER.sub(lambda m: _marker(m.group(1)), text)
+    # Outside literals only: a row's value written in is never rewritten (T104).
+    text = sub_code(PERSON, lambda m: f"{_PERSON_FN}({m.group(1)})", sql)
+    text = sub_code(PLACEHOLDER, lambda m: _marker(m.group(1)), text)
     try:
         tree = sqlglot.parse_one(text, read="duckdb")
     except sqlglot.errors.ParseError as exc:
@@ -92,6 +96,7 @@ def drill_sql(
     values: dict[str, Scalar],
     params: dict[str, Any],
     filters: list[tuple[str, str]] | None = None,
+    named: bool = True,
 ) -> str:
     """Events behind one row: the query's WHERE with its parameters written in (except
     `{{start}}` and `{{end}}`, which the Search range fills), each filter Ask added on
@@ -100,13 +105,15 @@ def drill_sql(
     opens. Values become SQL literals; the guard still checks the result.
 
     `filters` are (output column, condition) with `__ask_col__` standing for the column,
-    as `ask_route.plan` wrote them, and their values in `params`."""
+    as `ask_route.plan` wrote them, and their values in `params`. Not `named`, the rows
+    show no person column (`drill.columns`)."""
     if set(values) != set(keys):
         raise DrillError("give a value for each key, and only those")
     from app.search.library import literal  # library imports this module
 
     def fill(text: str) -> str:
-        out = PLACEHOLDER.sub(
+        out = sub_code(
+            PLACEHOLDER,
             lambda m: (
                 m.group(0)
                 if m.group(1) in KEPT
@@ -116,7 +123,7 @@ def drill_sql(
             ),
             text,
         )
-        if set(PLACEHOLDER.findall(out)) - set(KEPT):
+        if {m.group(1) for m in in_code(PLACEHOLDER, out)} - set(KEPT):
             raise DrillError("a parameter has no value")
         return out
 
@@ -126,7 +133,8 @@ def drill_sql(
     for col, cond in filters:
         inner = b.filtered[col].sql(dialect="duckdb")
         try:
-            tree = sqlglot.parse_one(fill(cond).replace(COLUMN, f"({inner})"), read="duckdb")
+            text = sub_code(_COLUMN, const(f"({inner})"), fill(cond))
+            tree = sqlglot.parse_one(text, read="duckdb")
         except sqlglot.errors.ParseError as exc:
             raise DrillError(f"filter on {col} does not parse") from exc
         conds.append(exp.Paren(this=tree))
@@ -142,13 +150,12 @@ def drill_sql(
             conds.append(exp.EQ(this=e, expression=right))
     where = exp.and_(*conds)
     query = (
-        exp.select(*[c.strip() for c in COLUMNS.split(",")])
+        exp.select(*[c.strip() for c in columns(EVENT_COLUMNS, named).split(",")])
         .from_("events")
         .where(where)
         .order_by("coalesce(time, time_observed) DESC")
         .limit(ROWS)
     )
     out = query.sql(dialect="duckdb", pretty=True)
-    for name in KEPT:
-        out = out.replace(_marker(name), "{{" + name + "}}")
-    return _PERSON_BACK.sub(lambda m: "{{person:" + m.group(1).lower() + "}}", out)
+    out = sub_code(_KEPT_BACK, lambda m: "{{" + m.group(1) + "}}", out)
+    return sub_code(_PERSON_BACK, lambda m: "{{person:" + m.group(1).lower() + "}}", out)

@@ -8,6 +8,7 @@ templates use this envelope as if it came from a header; the line itself is unch
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -91,3 +92,21 @@ def labels_envelope(
         app_name=app_name,
         procid=_first(labels, m["procid"]),
     )
+
+
+def json_object(text: Any) -> dict[str, Any]:
+    if not text:
+        return {}
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def keep_labels(row: dict[str, Any], labels: Any) -> None:
+    """A Loki line's stream labels go into the row's `envelope`, beside what the parser put
+    there: at ingest, and from the stored row when it is parsed again."""
+    env = json_object(row.get("envelope"))
+    env["loki_labels"] = labels
+    row["envelope"] = json.dumps(env, separators=(",", ":"))

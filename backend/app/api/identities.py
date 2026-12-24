@@ -5,13 +5,13 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.ai.identity import IdentityMap, IdentityStore, suggestions
 from app.api.access import AdminUser, client_ip
 from app.auth.service import AuthService
 from app.auth.users import User
 from app.core.times import UtcDateTime
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.search.entities import to_json
-from app.search.identity import IdentityMap, IdentityStore, suggestions
 
 router = APIRouter(tags=["identities"])
 

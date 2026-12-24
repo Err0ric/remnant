@@ -74,6 +74,13 @@ export const AREAS: Area[] = [
     ],
   },
   {
+    // A page of its own, so the Dashboard stays still (owner, 2026-12-22; ADR-0059).
+    id: "live",
+    label: "Live",
+    aliases: ["live dashboard", "live logs", "flow", "wall screen"],
+    tabs: [{ label: "Live", page: "live" }],
+  },
+  {
     // One name per thing (D206): Logs is the manual search; saved searches are its tab.
     id: "logs",
     label: "Logs",
@@ -206,12 +213,23 @@ export const AREAS: Area[] = [
       { label: "Delivery", page: "health", tab: "delivery", aliases: ["alert delivery"] },
     ],
   },
+  {
+    // The Monthly report (ADR-0058 row 17): the list, and Generate report for Admins and
+    // Analysts. A stored report (`/reports/<id>`) belongs to it.
+    id: "reports",
+    label: "Reports",
+    aliases: ["monthly report", "leadership report", "executive report"],
+    tabs: [{ label: "Reports", page: "reports" }],
+  },
 ];
+
+/** Pages without a rail entry of their own, by the page whose entry they mark (DESIGN.md 5). */
+const BELONGS_TO: Partial<Record<PageId, PageId>> = { report: "reports" };
 
 /** The rail (ADR-0052 section 3.2): three labeled groups of pages, then a pinned cluster at
  * the bottom (Health, and Settings, which keeps its own sub-nav). Only the current page lists
- * its tabs under it (D268); nothing else expands. Reports joins the pinned cluster when its
- * page exists. */
+ * its tabs under it (D268); nothing else expands. The pinned cluster is Health, Reports, and
+ * Settings (ADR-0058 row 17), 11 entries in all (Live: owner, 2026-12-22). */
 export interface RailGroup {
   id: string;
   /** Empty for the pinned cluster, which has no label. */
@@ -221,10 +239,10 @@ export interface RailGroup {
 }
 
 export const RAIL_GROUPS: RailGroup[] = [
-  { id: "monitor", label: "Monitor", areas: ["dashboard", "alerts"] },
+  { id: "monitor", label: "Monitor", areas: ["dashboard", "alerts", "live"] },
   { id: "investigate", label: "Investigate", areas: ["logs", "ask", "people", "m365"] },
   { id: "ai", label: "AI", areas: ["ai"] },
-  { id: "pinned", label: "", areas: ["health"], pinned: true },
+  { id: "pinned", label: "", areas: ["health", "reports"], pinned: true },
 ];
 
 /** One plain line per rail entry, its tooltip and accessible description (D268): what the
@@ -232,12 +250,14 @@ export const RAIL_GROUPS: RailGroup[] = [
 export const RAIL_DESCRIPTIONS: Record<string, string> = {
   dashboard: "What needs you today, at a glance",
   alerts: "Open alerts and the rules that raise them",
+  live: "Every source as it happens",
   logs: "Search every event",
   ask: "Ask about your logs in plain words",
   people: "Who and what is active, ranked by risk",
   m365: "Sign-ins, mail, and admin changes",
   ai: "Which AI services people use",
   health: "Whether every source and collector is sending",
+  reports: "Monthly reports for leadership",
   settings: "Sources and app settings",
 };
 
@@ -254,7 +274,8 @@ export function visibleTabs(
 }
 
 /** The area a page belongs to, and which of its tabs is open. */
-export function areaOf(page: PageId, tab: string): { area: Area; tab: AreaTab } | null {
+export function areaOf(at: PageId, tab: string): { area: Area; tab: AreaTab } | null {
+  const page = BELONGS_TO[at] ?? at;
   for (const area of AREAS) {
     const hits = area.tabs.filter((t) => t.page === page);
     if (hits.length === 0) continue;

@@ -9,8 +9,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
-from app.api.access import CurrentUser, client_ip
-from app.auth.service import AuthService
+from app.api.access import CurrentUser, audit
 from app.core.times import UtcDateTime
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.views import permitted_sources
@@ -81,15 +80,6 @@ def _out(m: Match) -> MatchOut:
     return MatchOut(**{f: getattr(m, f) for f in MatchOut.model_fields})
 
 
-async def _audit(
-    request: Request, user: CurrentUser, action: str, detail: dict[str, object]
-) -> None:
-    auth: AuthService = request.app.state.auth
-    await run_in_threadpool(
-        auth.audit.write, action, "success", user.user_id, client_ip(request), detail
-    )
-
-
 @router.get("/inventory/matches")
 async def matches(
     request: Request,
@@ -105,7 +95,7 @@ async def matches(
     rows = await run_in_threadpool(inventory_rows, engine, QueryScope(allowed, first, last))
     values = [v[:256] for v in dict.fromkeys(value)]
     found = {v: [_out(m) for m in match_rows(rows, v, first)] for v in values}
-    await _audit(
+    await audit(
         request,
         user,
         "inventory.match",
@@ -144,7 +134,7 @@ async def address_coverage(
         allowed is not None,
     )
     rows = await run_in_threadpool(inventory_rows, engine, scope)
-    await _audit(
+    await audit(
         request,
         user,
         "address.coverage",

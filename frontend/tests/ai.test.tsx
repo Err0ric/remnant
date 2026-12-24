@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mockApi, type MockAuth } from "./mockApi";
 import { choose, optionLabels } from "./choose";
+import { NEEDS_VIEW_PEOPLE } from "@/features/alerts/kinds";
 
 /** A rail area, then one of its tabs in the page header (ADR-0038). */
 async function goTo(area: string, tab?: string) {
@@ -713,7 +714,7 @@ describe("Agents session detail (BACKLOG P1)", () => {
     };
     const bookkeeping = { ...failure, event: "pre_tool_use", tool: "SubagentHandback" };
     const { detail } = await openSession({
-      summary: { new_mcp: [], failed: 1, unanswered: 1 },
+      summary: { new_mcp: [], failed: 1, unanswered: 1, blocked: 2 },
       steps: (steps) => [
         ...steps.slice(0, 3),
         failure,
@@ -949,7 +950,7 @@ describe("Agents session detail (BACKLOG P1)", () => {
     });
     const { detail } = await openSession(
       {
-        summary: { new_mcp: [], unanswered: 1 },
+        summary: { new_mcp: [], unanswered: 1, blocked: 1 },
         steps: (steps) => [
           steps[0]!,
           steps[1]!,
@@ -983,7 +984,7 @@ describe("Agents session detail (BACKLOG P1)", () => {
       type: i % 2 ? "tool_result" : "tool_call",
     }));
     const { detail } = await openSession(
-      { summary: { new_mcp: [], state: "open", failed: 1 }, steps: () => many },
+      { summary: { new_mcp: [], state: "open", failed: 1, blocked: 1 }, steps: () => many },
       "open=s-77&show=flagged",
     );
     const bar = await within(detail).findByRole("img", { name: /^Session timeline:/ });
@@ -1531,6 +1532,59 @@ describe("AI usage Activity (ADR-0054, D283)", () => {
     expect(asked).not.toContain("person=");
   });
 
+  it("says the list holds the newest rows of how many (ADR-0058)", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openWithActivity((body) => {
+      body.cut = true;
+      body.total_rows = 6004;
+    });
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    expect(
+      await within(table).findByText("Top risks are from the newest 3 of 6,004 rows"),
+    ).toBeInTheDocument();
+    // The count by kind is the list's, not the range's.
+    expect(
+      within(table).getByText("In the list: 1 session · 2 Activity by hour rows"),
+    ).toBeInTheDocument();
+  });
+
+  it("says Volume outlier is judged on each row's own kept days, never from one day for the page (owner, 2026-12-06)", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openWithActivity(() => undefined);
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    const about = await within(table).findByRole("img", { name: /^How this is counted/ });
+    expect(about).toHaveAccessibleName(
+      expect.stringContaining(
+        "Volume outlier: the last active day has over 3 times the person's usual daily events " +
+          "for that service, at least 20. A row can get this flag only if that person used that " +
+          "service on at least 7 days in the 30 days before, and those days are still stored. " +
+          "After hours: ",
+      ),
+    );
+    expect(about.getAttribute("aria-label")).not.toMatch(/judged from|in this range yet/);
+  });
+
+  it("has no cut note when the list holds every row", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openWithActivity(() => undefined);
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    await within(table).findAllByRole("row");
+    expect(within(table).queryByText(/Top risks are from the newest/)).toBeNull();
+    expect(within(table).getByText("1 session · 2 Activity by hour rows")).toBeInTheDocument();
+  });
+
+  it("says one event, not one events, after a row's Activity of 1", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openWithActivity(() => undefined);
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    expect(
+      await within(table).findByRole("button", { name: "1 event: open in Logs" }),
+    ).toBeInTheDocument();
+    expect(
+      within(table).getByRole("button", { name: "4 events: open in Logs" }),
+    ).toBeInTheDocument();
+  });
+
   it("offers no open control on a row with nothing to open", async () => {
     window.history.replaceState(null, "", "/ai");
     await openWithActivity((body) => {
@@ -1766,5 +1820,268 @@ describe("AI usage Activity (ADR-0054, D283)", () => {
     expect(
       await screen.findByText(/Includes all activity from this device in this time\.$/),
     ).toBeInTheDocument();
+  });
+});
+
+describe("Match labels on AI usage Activity (ADR-0048 L1 to L5, B7, B8)", () => {
+  const json = (body: unknown) =>
+    new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+  const at = "2026-10-10T07:58:00+00:00";
+  // One Activity by hour row per way a person was found, beside the mock's own rows.
+  const matched: Record<string, Record<string, unknown>> = {
+    firewall: { how: "firewall", source: "paloalto_threat", person: "corp\\frank" },
+    log: { how: "log", source: "proxy", person: "carol@example.com" },
+    userid: {
+      how: "userid",
+      at,
+      source: "paloalto_userid",
+      person: "corp\\bob",
+      assumed: true,
+      assumed_until: "2026-10-10T19:58:00+00:00",
+    },
+    older: { how: "userid", at, source: "paloalto_userid", person: "corp\\bob", older: true },
+    vpn: { how: "vpn", at, source: "paloalto_globalprotect", person: "corp\\carol" },
+    logon: {
+      how: "logon",
+      at,
+      source: "dc",
+      person: "dave@example.com",
+      assumed: true,
+      assumed_until: "2026-10-10T19:58:00+00:00",
+    },
+    signin: { how: "signin", at, source: "m365_signin", person: "erin@example.com" },
+  };
+
+  function addRows(body: Record<string, unknown>, masked = false) {
+    const rows = body.rows as Record<string, unknown>[];
+    const hourly = rows[1]!;
+    for (const [k, m] of Object.entries(matched))
+      rows.push({
+        ...hourly,
+        key: `h|${k}`,
+        service: `Service ${k}`,
+        level: "attributed",
+        lookup_ip: "10.20.1.11",
+        ...m,
+        ...(masked ? { person: "ws-0041", masked: true } : {}),
+      });
+    rows.push(
+      {
+        ...hourly,
+        key: "h|handover",
+        service: "Service handover",
+        person: null,
+        device: "10.20.3.40",
+        level: "possible",
+        possible: masked ? [] : ["corp\\dave", "corp\\erin"],
+        possible_count: 2,
+        reason: "handover",
+        lookup_ip: "10.20.3.40",
+        lookup_from: "2026-10-10T11:10:00+00:00",
+        last: "2026-10-10T11:50:00+00:00",
+        masked,
+      },
+      {
+        ...hourly,
+        key: "h|many",
+        service: "Service many",
+        person: null,
+        device: "ws-0050",
+        level: "possible",
+        possible: masked ? [] : ["alice@example.com", "bob@example.com", "carol@example.com"],
+        possible_count: 5,
+        reason: "several",
+        lookup_ip: "10.20.1.30",
+        masked,
+      },
+    );
+    // The mock's own hourly rows were not matched, and its session has no match fields.
+    for (const r of rows) if (r.kind === "hourly" && !r.level) r.level = "none";
+    body.possible_rows = 2;
+  }
+
+  const rowOf = (table: HTMLElement, service: string) =>
+    within(table)
+      .getAllByRole("row")
+      .find((r) => r.textContent?.includes(service)) as HTMLElement;
+  const label = (row: HTMLElement) =>
+    within(row).getAllByRole("cell")[1]!.querySelector<HTMLElement>(".text-xs");
+  // The whole sentence, the label's hover before the link's own line.
+  const said = (row: HTMLElement) => label(row)?.getAttribute("title")?.split("\n")[0];
+
+  it("says how each person was found in a short word, the sentence on hover", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openWithActivity((body) => addRows(body));
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    await within(table).findAllByRole("row");
+    const row = (service: string) => rowOf(table, `Service ${service}`);
+    const shortWords = Object.fromEntries(
+      [...Object.keys(matched), "handover", "many"].map((k) => [k, label(row(k))?.textContent]),
+    );
+    expect(shortWords).toEqual({
+      firewall: "Firewall log",
+      log: "Log line",
+      userid: "User-ID",
+      older: "User-ID",
+      vpn: "GlobalProtect",
+      logon: "Logon",
+      signin: "Sign-in",
+      handover: "Possible: 2 people",
+      many: "Possible: 5 people",
+    });
+    expect(said(row("firewall"))).toBe("Named in the firewall's log (paloalto_threat)");
+    expect(said(row("log"))).toBe("Named on the log line (proxy)");
+    expect(said(row("userid"))).toMatch(
+      /^Attributed by User-ID at Oct 10, \d+:58 [AP]M \(paloalto_userid\), no sign-out seen, assumed until Oct 10, \d+:58 [AP]M$/,
+    );
+    expect(said(row("older"))).toMatch(
+      /^Attributed by User-ID at .+ \(paloalto_userid\), more than an hour before this use$/,
+    );
+    expect(said(row("vpn"))).toMatch(
+      /^Attributed by GlobalProtect login at .+ \(paloalto_globalprotect\)$/,
+    );
+    expect(said(row("logon"))).toMatch(
+      /^Attributed by logon at .+ \(dc\), no sign-out seen, assumed until /,
+    );
+    expect(said(row("signin"))).toMatch(/^Attributed by company sign-in at .+ \(m365_signin\)$/);
+    expect(said(row("handover"))).toBe(
+      "Possible: corp\\dave or corp\\erin; the address changed hands in this hour",
+    );
+    expect(said(row("many"))).toBe(
+      "Possible: alice@example.com, bob@example.com or carol@example.com and 2 more; several " +
+        "people signed in on this machine",
+    );
+    // Muted, on the name's line, never link blue; names are text, never links.
+    expect(label(row("userid"))).toHaveClass("text-text-secondary", "truncate");
+    expect(label(row("userid"))).not.toHaveClass("text-accent-text");
+    expect(within(row("handover")).queryByRole("link", { name: "corp\\dave" })).toBeNull();
+    // A session, and a row matched to nobody, carry no label.
+    for (const r of within(table).getAllByRole("row").slice(1))
+      if (/Session|10\.20\.1\.5/.test(r.textContent ?? "")) expect(label(r)).toBeNull();
+  });
+
+  it("opens who had the address in the row's hour, naming the people the label names", async () => {
+    window.history.replaceState(null, "", "/ai");
+    const span = (person: string, start: string) => ({
+      kind: "userid",
+      start,
+      end: null,
+      capped: false,
+      person,
+      machine: null,
+      mac: null,
+      source: "paloalto_userid",
+    });
+    const spy = await openWithActivity(
+      (body) => addRows(body),
+      { mode: "open" },
+      (u) =>
+        u.includes("/api/addresses/10.20.3.40?")
+          ? json({
+              ip: "10.20.3.40",
+              at: "2026-10-10T11:50:00+00:00",
+              max_age_hours: 24,
+              holders: [],
+              masked: false,
+              spans: [
+                span("corp\\erin", "2026-10-10T11:35:00+00:00"),
+                span("corp\\dave", "2026-10-10T11:05:00+00:00"),
+              ],
+            })
+          : null,
+    );
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    await within(table).findAllByRole("row");
+    const link = within(rowOf(table, "Service handover")).getByRole("link", {
+      name: "Possible: 2 people",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      "/investigate/people#ip=10.20.3.40&at=2026-10-10T11%3A50%3A00%2B00%3A00" +
+        "&since=2026-10-10T11%3A10%3A00%2B00%3A00",
+    );
+    await userEvent.click(link);
+    const card = await screen.findByRole("region", {
+      name: "Who had this address at Oct 10, 11:10 AM to 11:50 AM",
+    });
+    // One line per holder: the name a link, then the label's words, the source in mono.
+    for (const name of ["corp\\dave", "corp\\erin"])
+      expect(await within(card).findByRole("link", { name })).toBeVisible();
+    const lines = [...card.querySelectorAll("p")].map((p) => p.textContent);
+    expect(lines).toEqual([
+      "corp\\erin, by User-ID at Oct 10, 11:35 AM (paloalto_userid)",
+      "corp\\dave, by User-ID at Oct 10, 11:05 AM (paloalto_userid)",
+    ]);
+    expect(within(card).getAllByText("paloalto_userid")[0]).toHaveClass("font-mono");
+    // Below the summary and its KPI row, as the page's other cards are.
+    const summary = screen.getByRole("region", { name: "Summary" });
+    expect(summary).toContainElement(card);
+    expect(
+      spy.mock.calls.some(([u]) =>
+        String(u).includes(
+          "/api/addresses/10.20.3.40?at=2026-10-10T11%3A50%3A00%2B00%3A00" +
+            "&since=2026-10-10T11%3A10%3A00%2B00%3A00",
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("counts the rows possible under Services and lists them in the table", async () => {
+    // Another filter is on: the line turns it off, so the table lists the rows it counts.
+    window.history.replaceState(null, "", "/ai#kind=session");
+    await openWithActivity((body) => addRows(body));
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    await within(table).findAllByRole("row");
+    const services = screen.getByRole("region", { name: "Services" });
+    await userEvent.click(within(services).getByRole("button", { name: "2 rows possible" }));
+    expect(window.location.hash).toContain("match=possible");
+    expect(window.location.hash).not.toContain("kind=");
+    // The table agrees with the line: the server's count, the rows it lists.
+    expect(within(table).getByText("2 Activity by hour rows")).toBeInTheDocument();
+    expect(within(table).getByRole("combobox", { name: "Match" })).toHaveTextContent("Possible");
+    await userEvent.click(within(table).getByRole("button", { name: "Reset" }));
+    expect(window.location.hash).not.toContain("match=");
+  });
+
+  it("says how many of the rows possible are in the list when the list is cut", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openWithActivity((body) => {
+      addRows(body);
+      body.cut = true;
+      body.total_rows = 6004;
+      body.possible_rows = 12;
+    });
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    await within(table).findAllByRole("row");
+    const services = screen.getByRole("region", { name: "Services" });
+    await userEvent.click(
+      within(services).getByRole("button", { name: "12 rows possible, 2 in the list" }),
+    );
+    // The table lists those 2 and says they are the list's.
+    expect(within(table).getByText("In the list: 2 Activity by hour rows")).toBeInTheDocument();
+  });
+
+  it("names no possible person without View people in AI usage", async () => {
+    window.history.replaceState(null, "", "/ai");
+    await openWithActivity((body) => {
+      addRows(body, true);
+      const rows = body.rows as Record<string, unknown>[];
+      rows[0] = { ...rows[0]!, person: "Hidden", device: null, masked: true };
+    });
+    const table = await screen.findByRole("region", { name: "Use by person and service" });
+    await within(table).findAllByRole("row");
+    expect(said(rowOf(table, "Service handover"))).toBe(
+      "Possible: 2 people; the address changed hands in this hour",
+    );
+    expect(said(rowOf(table, "Service many"))).toBe(
+      "Possible: 5 people; several people signed in on this machine",
+    );
+    // An attributed label names its source and time, never the person.
+    expect(said(rowOf(table, "Service userid"))).toMatch(/^Attributed by User-ID/);
+    expect(table).not.toHaveTextContent(/corp\\|example\.com/);
+    for (const el of table.querySelectorAll(".text-xs[title]"))
+      expect(el.getAttribute("title")).not.toMatch(/corp\\|example\.com/);
+    // "Hidden" says what it needs on hover.
+    expect(within(table).getByText("Hidden")).toHaveAttribute("title", NEEDS_VIEW_PEOPLE);
   });
 });

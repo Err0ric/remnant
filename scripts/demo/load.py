@@ -44,8 +44,14 @@ FORMATS = {
     "m365_management_activity": "json",
     "linux_sshd": "syslog",
     "paloalto_traffic": "syslog",
+    "paloalto_threat": "syslog",
+    "paloalto_userid": "syslog",
+    "paloalto_globalprotect": "syslog",
     "dns_bind": "syslog",
 }
+# The firewall's own sources, by their own ids: the bench lake also loads every template's
+# fixture under the template's id (`demo_lab.py`), and an id already taken is skipped there.
+IDS = {"paloalto_threat": "fw01_url", "paloalto_userid": "fw01_userid", "paloalto_globalprotect": "fw01_globalprotect"}  # fmt: skip
 # Who uses Claude Code, and on which machine. Hook records for some, telemetry for others.
 CODERS = [("alice", "ws-0040", "hooks"), ("bob", "ws-0041", "telemetry"), ("dave", "ws-0043", "hooks"), ("grace", "ws-0046", "telemetry")]  # fmt: skip
 MCP = [("github", "search_issues"), ("jira", "get_issue"), ("paste-share", "upload")]
@@ -254,17 +260,18 @@ def main() -> None:
     have = {s["source_id"] for s in api.call("GET", "/api/sources")}
     for tid, fmt in FORMATS.items():
         folder = args.logs.resolve() / tid
-        if tid in have or not folder.is_dir():
+        sid = IDS.get(tid, tid)
+        if sid in have or not folder.is_dir():
             continue
         body = {
-            "source_id": tid,
+            "source_id": sid,
             "format": fmt,
             "path": str(folder),
             "glob": "*.log",
             "template_id": tid,
         }
         api.call("POST", "/api/sources", body)
-        print(f"source {tid}")
+        print(f"source {sid}")
 
     if "claude" not in have:
         made = api.call("POST", "/api/sources", {"source_id": "claude", "kind": "otlp", "format": "json", "template_id": "auto"})  # fmt: skip

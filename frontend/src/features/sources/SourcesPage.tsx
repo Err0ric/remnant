@@ -37,7 +37,7 @@ import { SourceState } from "./SourceState";
 import { TimeZoneEditor } from "./TimeZoneEditor";
 import { RetentionEditor } from "./RetentionEditor";
 import { ConnectorSettingsButton } from "./ConnectorSettingsEditor";
-import { since } from "@/features/overview/time";
+import { since } from "@/lib/time";
 import { SectionTitle } from "@/components/SectionTitle";
 
 interface SourcesPageProps {

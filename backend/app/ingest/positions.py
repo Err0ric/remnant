@@ -7,7 +7,7 @@ changes only that column, two files never share a record, and one file never has
 record is used only when the open file matches it (`same_content`); the name is never
 trusted.
 
-EVTX files, syslog spools, Loki, and connectors keep their own positions.
+EVTX files, spool files (`ingest/spool.py`), Loki, and connectors keep their own positions.
 """
 
 from __future__ import annotations
@@ -24,7 +24,9 @@ from typing import BinaryIO
 
 import structlog
 
+from app.ingest.sources import POSITION_COLUMNS as _COLUMNS
 from app.ingest.sources import open_regular
+from app.ingest.sources import signed as _signed
 from app.meta.db import MetaDB
 
 log = structlog.get_logger(__name__)
@@ -92,19 +94,6 @@ class FilePositions:
             ).fetchone()
         return None if row is None else _position(source_id, row)
 
-    def on_other_devices(self, source_id: str, inode: int) -> list[FilePosition]:
-        """Records for this inode number when none has the file's own device number. A
-        device number is not stable across a restart or a remount (LVM, NVMe, NFS, a
-        container bind mount), so the file may be one of these, under any name (it may
-        have been rotated meanwhile); the caller checks its content."""
-        with self._meta.connect() as con:
-            rows = con.execute(
-                f"SELECT {_COLUMNS} FROM file_positions"  # noqa: S608  # fixed column list
-                " WHERE source_id = ? AND inode = ?",
-                (source_id, _signed(inode)),
-            ).fetchall()
-        return [_position(source_id, r) for r in rows]
-
     def for_file(self, device: int, inode: int, source_id: str | None = None) -> list[FilePosition]:
         """The records that may stand for this file, by one identity rule for a source's
         own record and for another source's (ADR-0051 row 2, D251): per source, its record
@@ -126,6 +115,20 @@ class FilePositions:
             exact = [p for p in found if p.device == device]
             out += exact or found
         return out
+
+    def own(
+        self, source_id: str, fh: BinaryIO, info: os.stat_result
+    ) -> tuple[FilePosition | None, FilePosition | None]:
+        """The source's record for this open file, and that record again when it is under
+        another device number, which a restart or remount can change: the same inode with
+        matching content is the same file, under any name (it may have been rotated
+        meanwhile). Saving with it as `replaces` moves the record to the new number."""
+        mine = self.for_file(info.st_dev, info.st_ino, source_id)
+        pos = next((p for p in mine if p.device == info.st_dev), None)
+        if pos is not None:
+            return pos, None
+        pos = next((p for p in mine if p.offset and same_content(fh, p, info.st_size)), None)
+        return pos, pos
 
     def save(
         self,
@@ -235,14 +238,7 @@ class FilePositions:
                     info = os.fstat(fh.fileno())
                     if info.st_ino != r["inode"] or r["offset"] > info.st_size:
                         continue  # another file has the name now
-                    has = self.get(sid, info.st_dev, info.st_ino)
-                    moved = None
-                    if has is None:  # known under another device number, by its content?
-                        moved = has = next(
-                            (p for p in self.on_other_devices(sid, info.st_ino)
-                             if p.offset and same_content(fh, p, info.st_size)),
-                            None,
-                        )  # fmt: skip
+                    has, moved = self.own(sid, fh, info)
                     if has is None:
                         take = owed or r["updated_at"] > newest
                     else:
@@ -323,12 +319,6 @@ class FilePositions:
             )
 
 
-_COLUMNS = (
-    "device, inode, path, offset, size, mtime_ns, head, tail, csv_header, skip_to_newline,"
-    " updated_at, seen_at"
-)
-
-
 def _position(source_id: str, row: sqlite3.Row) -> FilePosition:
     return FilePosition(
         source_id, _unsigned(row["device"]), _unsigned(row["inode"]), row["path"], row["offset"],
@@ -362,9 +352,9 @@ def _path(key: str) -> Path:
     return Path(key)
 
 
-def _signed(n: int) -> int:
-    """SQLite integers are signed 64-bit; a device or inode number may use the top bit."""
-    return n - (1 << 64) if n >= 1 << 63 else n
+def file_name(key: str) -> str:
+    """The file name in a `path_key`."""
+    return _path(key).name
 
 
 def _unsigned(n: int) -> int:

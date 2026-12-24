@@ -9,11 +9,11 @@ every source the run read. Every change and acknowledgement is audited.
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
-from app.api.access import CurrentUser, client_ip, require_role
+from app.api.access import AnalystUser, CurrentUser, audit
 from app.api.schedules import _get_visible, _visible_to
 from app.auth.users import User
 from app.core.errors import ConflictError
@@ -28,7 +28,6 @@ from app.search.dashboards import (
 from app.search.schedules import ScheduleService
 
 router = APIRouter(tags=["dashboards"])
-Author = Annotated[User, Depends(require_role("admin", "analyst"))]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Section = Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)]
 
@@ -124,10 +123,6 @@ def _panel(p: Panel) -> PanelOut:
     )
 
 
-def _audit(request: Request, action: str, user: User, detail: dict[str, Any]) -> None:
-    request.app.state.auth.audit.write(action, "success", user.user_id, client_ip(request), detail)
-
-
 @router.get("/dashboards")
 async def list_dashboards(request: Request, user: CurrentUser) -> list[DashboardOut]:
     """Dashboards the viewer sees, their own first. A user with none yet gets an empty
@@ -137,13 +132,12 @@ async def list_dashboards(request: Request, user: CurrentUser) -> list[Dashboard
 
 
 @router.post("/dashboards", status_code=status.HTTP_201_CREATED)
-async def create_dashboard(body: DashboardIn, request: Request, user: Author) -> DashboardOut:
+async def create_dashboard(body: DashboardIn, request: Request, user: AnalystUser) -> DashboardOut:
     d = await run_in_threadpool(_store(request).create, user, body.name, body.shared)
-    await run_in_threadpool(
-        _audit,
+    await audit(
         request,
-        "dashboard.create",
         user,
+        "dashboard.create",
         {"dashboard_id": d.dashboard_id, "name": d.name, "shared": d.shared},
     )
     return _out(d, user)
@@ -156,11 +150,10 @@ async def update_dashboard(
     before, after = await run_in_threadpool(
         _store(request).update, dashboard_id, user, body.name, body.shared
     )
-    await run_in_threadpool(
-        _audit,
+    await audit(
         request,
-        "dashboard.update",
         user,
+        "dashboard.update",
         {
             "dashboard_id": dashboard_id,
             "from": {"name": before.name, "shared": before.shared},
@@ -174,11 +167,10 @@ async def update_dashboard(
 async def delete_dashboard(dashboard_id: str, request: Request, user: CurrentUser) -> Response:
     """Deletes the dashboard and its panel layout; the schedules keep running."""
     d = await run_in_threadpool(_store(request).delete, dashboard_id, user)
-    await run_in_threadpool(
-        _audit,
+    await audit(
         request,
-        "dashboard.delete",
         user,
+        "dashboard.delete",
         {"dashboard_id": dashboard_id, "name": d.name, "panels": len(d.panels)},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -195,11 +187,10 @@ async def set_panel(
     added, d = await run_in_threadpool(
         lambda: _store(request).set_panel(dashboard_id, user, schedule_id, **changes)
     )
-    await run_in_threadpool(
-        _audit,
+    await audit(
         request,
-        "dashboard.panel_add" if added else "dashboard.panel_update",
         user,
+        "dashboard.panel_add" if added else "dashboard.panel_update",
         {"dashboard_id": dashboard_id, "schedule_id": schedule_id, **changes},
     )
     return _out(d, user)
@@ -213,11 +204,10 @@ async def remove_panel(
 ) -> Response:
     """Takes the panel off this dashboard; the schedule keeps running."""
     await run_in_threadpool(_store(request).remove_panel, dashboard_id, user, schedule_id)
-    await run_in_threadpool(
-        _audit,
+    await audit(
         request,
-        "dashboard.panel_remove",
         user,
+        "dashboard.panel_remove",
         {"dashboard_id": dashboard_id, "schedule_id": schedule_id},
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -228,11 +218,10 @@ async def reorder(
     dashboard_id: str, body: OrderIn, request: Request, user: CurrentUser
 ) -> DashboardOut:
     d = await run_in_threadpool(_store(request).reorder, dashboard_id, user, body.schedule_ids)
-    await run_in_threadpool(
-        _audit,
+    await audit(
         request,
-        "dashboard.panel_update",
         user,
+        "dashboard.panel_update",
         {"dashboard_id": dashboard_id, "order": body.schedule_ids},
     )
     return _out(d, user)
@@ -257,11 +246,10 @@ async def set_layout(
             for n in names
         ]
 
-    await run_in_threadpool(
-        _audit,
+    await audit(
         request,
-        "dashboard.layout",
         user,
+        "dashboard.layout",
         {"dashboard_id": dashboard_id, "from": shape(before), "to": shape(after)},
     )
     return _out(after, user)
@@ -274,11 +262,10 @@ async def rename_section(
     d = await run_in_threadpool(
         _store(request).rename_section, dashboard_id, user, body.old, body.new
     )
-    await run_in_threadpool(
-        _audit,
+    await audit(
         request,
-        "dashboard.section_rename",
         user,
+        "dashboard.section_rename",
         {"dashboard_id": dashboard_id, "from": body.old, "to": body.new},
     )
     return _out(d, user)
@@ -302,11 +289,10 @@ async def acknowledge(
     await run_in_threadpool(
         _store(request).acknowledge, dashboard_id, user, body.schedule_id, body.run_id
     )
-    await run_in_threadpool(
-        _audit,
+    await audit(
         request,
-        "dashboard.acknowledge",
         user,
+        "dashboard.acknowledge",
         {
             "dashboard_id": dashboard_id,
             "schedule_id": body.schedule_id,

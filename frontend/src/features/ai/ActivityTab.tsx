@@ -7,15 +7,17 @@ import { InlineError } from "@/components/InlineError";
 import { Skeleton } from "@/components/Skeleton";
 import { When } from "@/components/When";
 import { TrendChart, TrendLegend } from "@/features/dashboard/TrendChart";
+import { KIND_LABEL } from "./rowKinds";
 import { ApiError, api, type AiActivity, type AiActivityRow, type AiStatus } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { StateNotice } from "@/components/StateNotice";
-import { NAMES_HIDDEN } from "@/features/alerts/kinds";
+import { NAMES_HIDDEN, NEEDS_VIEW_PEOPLE } from "@/features/alerts/kinds";
 import { EntityLink } from "@/components/EntityLink";
 import { kindOf } from "@/features/investigate/entityKind";
 import { devicesNote, openDrill } from "@/lib/drill";
 import { fragmentValues, setFragment, useSection } from "@/lib/route";
 import type { PageTime } from "@/lib/timeChoice";
+import { MatchLabel } from "./MatchLabel";
 import { ServiceDonut } from "./ServiceDonut";
 import { useAiActivity } from "./useAiActivity";
 import { SessionDetail } from "./SessionDetail";
@@ -29,12 +31,6 @@ const HIDDEN = "Hidden";
 // still lists their points.
 const STATUS_FLAGS = new Set(["not_approved", "unreviewed"]);
 const STATUSES: AiStatus[] = ["approved", "unreviewed", "not_approved"];
-const KIND_LABEL: Record<AiActivityRow["kind"], string> = {
-  session: "Session",
-  hourly: "Activity by hour",
-  copilot: "Copilot conversation",
-  browser: "Browser session",
-};
 // Shown, never scored (D188, D284, ADR-0056 row 6).
 const CHIP_LABEL: Record<string, string> = {
   personal_account: "Personal account",
@@ -51,7 +47,7 @@ const CHIP_LABEL: Record<string, string> = {
 const CHIP =
   "whitespace-nowrap rounded-badge border border-border px-1.5 py-px text-xs text-text-secondary";
 // Filters kept in the address beside the page's time (DESIGN.md 6.0).
-type Key = "svc" | "status" | "kind" | "flagged" | "page" | "open";
+type Key = "svc" | "status" | "kind" | "match" | "flagged" | "page" | "open";
 
 interface ActivityTabProps {
   time: PageTime;
@@ -71,6 +67,24 @@ function shorter(time: PageTime, data: AiActivity): boolean {
 
 const say = (n: number, one: string, many: string) =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/** The table's filters: one rule for the rows it lists and for the counts of them. */
+interface Filters {
+  svc: string;
+  status: string;
+  kind: string;
+  match: string;
+  flagged: boolean;
+}
+
+const NO_FILTERS: Filters = { svc: "", status: "", kind: "", match: "", flagged: false };
+
+const keeps = (r: AiActivityRow, f: Filters) =>
+  (!f.svc || r.service_id === f.svc) &&
+  (!f.status || r.status === f.status) &&
+  (!f.kind || r.kind === f.kind) &&
+  (!f.match || r.level === f.match) &&
+  (!f.flagged || r.score > 0);
 
 /** AI usage Activity (ADR-0054, D283): three panels and one table of scored rows, every
  * number from the server's one answer; nothing is recounted here. */
@@ -100,17 +114,11 @@ export function ActivityTab({ time }: ActivityTabProps) {
   const svc = get("svc");
   const status = get("status");
   const kind = get("kind");
+  const match = get("match");
   const flagged = get("flagged") === "1";
   const rows = useMemo(
-    () =>
-      (data?.rows ?? []).filter(
-        (r) =>
-          (!svc || r.service_id === svc) &&
-          (!status || r.status === status) &&
-          (!kind || r.kind === kind) &&
-          (!flagged || r.score > 0),
-      ),
-    [data, svc, status, kind, flagged],
+    () => (data?.rows ?? []).filter((r) => keeps(r, { svc, status, kind, match, flagged })),
+    [data, svc, status, kind, match, flagged],
   );
   // The page in the address, kept inside the rows there are (a shorter time has fewer).
   const page = Math.min(
@@ -156,8 +164,24 @@ export function ActivityTab({ time }: ActivityTabProps) {
       onChange: (v) => set({ kind: v }),
       fit: "value",
     },
+    // Only while there are rows it can list (ADR-0048 C6): the Services panel's possible
+    // line opens it.
+    ...(data?.possible_rows || match
+      ? [
+          {
+            name: "Match",
+            value: match,
+            options: [
+              { id: "", label: "All" },
+              { id: "possible", label: "Possible" },
+            ],
+            onChange: (v: string) => set({ match: v }),
+            fit: "value" as const,
+          },
+        ]
+      : []),
   ];
-  const isDefault = !svc && !status && !kind && !flagged;
+  const isDefault = !svc && !status && !kind && !match && !flagged;
   if (q.isError)
     return (
       <InlineError
@@ -211,6 +235,13 @@ export function ActivityTab({ time }: ActivityTabProps) {
                   onPick={(key) => set({ svc: key })}
                 />
                 <CopilotNote data={data} />
+                {/* Every other filter off, so the table lists exactly the rows counted. */}
+                <PossibleNote
+                  data={data}
+                  onPick={() =>
+                    set({ match: "possible", svc: "", status: "", kind: "", flagged: "" })
+                  }
+                />
               </div>
             ) : (
               <EmptyState kind="default-empty" title="No AI use in this time." />
@@ -231,7 +262,7 @@ export function ActivityTab({ time }: ActivityTabProps) {
         <Card
           title="Use by person and service"
           about={data ? howCounted(data) : undefined}
-          note={data?.cut ? "the newest 5,000 rows are scored" : undefined}
+          note={data?.cut ? cutNote(data) : undefined}
         >
           <div className="px-3 pt-2">
             <FilterBar
@@ -246,9 +277,11 @@ export function ActivityTab({ time }: ActivityTabProps) {
                 ],
                 onChange: (v) => set({ flagged: v === "flagged" ? "1" : "" }),
               }}
-              count={data ? countWords(rows, data.rows) : null}
+              count={
+                data ? `${data.cut ? "In the list: " : ""}${countWords(rows, data.rows)}` : null
+              }
               isDefault={isDefault}
-              onReset={() => set({ svc: "", status: "", kind: "", flagged: "" })}
+              onReset={() => set({ svc: "", status: "", kind: "", match: "", flagged: "" })}
             />
           </div>
           {drillError ? (
@@ -358,9 +391,18 @@ function howCounted(data: AiActivity): string {
     "what was typed or the files; it is kept apart from DNS, proxy, and firewall rows and is " +
     "not counted in the panels above, which count the same visits from those rows. First seen: the " +
     "service's first use ever falls in this time. Volume outlier: the last active day has over " +
-    "3 times the person's usual daily events for that service, at least 20, after at least 7 " +
-    `earlier active days. After hours: any activity outside ${data.hours}.`
+    "3 times the person's usual daily events for that service, at least 20. A row can get this " +
+    "flag only if that person used that service on at least 7 days in the 30 days before, and " +
+    "those days are still stored. " +
+    `After hours: any activity outside ${data.hours}.`
   );
+}
+
+/** The table's note when it lists only the newest rows of the range; the panels and every
+ * count above still cover all of them (owner, 2026-12-06). It counts the same `data.rows` the
+ * filter row's count by kind does, so both name them rows. */
+function cutNote(data: AiActivity): string {
+  return `Top risks are from the newest ${data.rows.length.toLocaleString()} of ${say(data.total_rows, "row", "rows")}`;
 }
 
 /** An Activity by hour row's, a Copilot conversation's, or a Browser row's own events in Logs,
@@ -441,12 +483,41 @@ function CopilotNote({ data }: { data: AiActivity }) {
   );
 }
 
+interface PossibleNoteProps {
+  data: AiActivity;
+  onPick: () => void;
+}
+
+/** "4 rows possible" (ADR-0048 C6): Activity by hour rows whose person is only possible,
+ * counted by the server over the whole range apart from people and devices; it lists them in
+ * the table. When the table lists only the newest rows, "12 rows possible, 3 in the list":
+ * the 3 are the rows the link lists, by the table's own filter rule. */
+function PossibleNote({ data, onPick }: PossibleNoteProps) {
+  if (!data.possible_rows) return null;
+  const listed = data.rows.filter((r) => keeps(r, { ...NO_FILTERS, match: "possible" })).length;
+  return (
+    <p className="mt-2 text-xs">
+      <button
+        type="button"
+        onClick={onPick}
+        title="List the rows whose person is only possible"
+        className="text-accent-text hover:underline"
+      >
+        {say(data.possible_rows, "row", "rows")} possible
+        {data.cut && listed < data.possible_rows ? `, ${listed.toLocaleString()} in the list` : ""}
+      </button>
+    </p>
+  );
+}
+
 /** The Services card's (i). */
 function servicesCounted(data: AiActivity): string {
   const slice = copilotSlice(data);
   return (
     "Events per service in this time: the top 6, the rest as Other. People and devices not matched " +
-    "to a person are said apart, never added together. Browser extension records are not " +
+    "to a person are said apart, never added together. A row whose person is only possible " +
+    "counts as its device, never as a person, and such rows are counted on their own line. " +
+    "Browser extension records are not " +
     "counted here; the same visits are counted from DNS, proxy, or firewall rows." +
     (slice
       ? ` ${slice.name} counts its Copilot interactions and the DNS, proxy, and other events ` +
@@ -519,12 +590,20 @@ function opens(r: AiActivityRow): boolean {
   return r.addresses.length + r.machines.length > 0;
 }
 
-const OPEN_WORDS: Record<AiActivityRow["kind"], string> = {
-  session: " tool calls: open the session",
-  hourly: " events: open in Logs",
-  copilot: " interactions: open in Logs",
-  browser: " records: open in Logs",
+// What a row's Activity number counts, one and many, and what its control opens.
+const OPEN_WORDS: Record<AiActivityRow["kind"], [string, string, string]> = {
+  session: ["tool call", "tool calls", "open the session"],
+  hourly: ["event", "events", "open in Logs"],
+  copilot: ["interaction", "interactions", "open in Logs"],
+  browser: ["record", "records", "open in Logs"],
 };
+
+/** "1 event: open in Logs", "4 events: open in Logs": the open control's name for a screen
+ * reader, its visible text being the number alone. */
+function openWords(r: AiActivityRow): string {
+  const [one, many, open] = OPEN_WORDS[r.kind];
+  return `${say(r.activity, one, many)}: ${open}`;
+}
 
 const kb = (bytes: number) =>
   bytes < 1024 * 1024
@@ -553,7 +632,13 @@ function browserCounts(r: AiActivityRow): string[] {
 function Who({ r }: { r: AiActivityRow }) {
   if (r.person && !r.masked) return <EntityLink kind="user" value={r.person} />;
   const device = (r.masked ? r.person : null) ?? r.device;
-  if (!device || device === HIDDEN) return <>{device ?? "·"}</>;
+  if (device === HIDDEN)
+    return (
+      <span className="text-text-muted" title={NEEDS_VIEW_PEOPLE}>
+        {HIDDEN}
+      </span>
+    );
+  if (!device) return <>·</>;
   return <EntityLink kind={kindOf(device) ?? "host"} value={device} />;
 }
 
@@ -593,8 +678,16 @@ function Table({ data, rows, open, onOpen }: TableProps) {
               >
                 {r.score}
               </td>
-              <td className="min-w-48 max-w-64 break-all px-3 py-1.5 font-mono">
-                <Who r={r} />
+              {/* From 1400px, room for a name and how it was found on one line. Narrower, the
+                  column keeps its old width so the table fits (F54), and a label that does not
+                  fit beside the name goes under it. */}
+              <td className="min-w-48 max-w-64 break-all px-3 py-1.5 font-mono min-[1400px]:min-w-60">
+                <span className="flex flex-wrap items-baseline gap-x-2 min-[1400px]:flex-nowrap">
+                  <span className="min-w-0">
+                    <Who r={r} />
+                  </span>
+                  {r.kind === "hourly" ? <MatchLabel r={r} /> : null}
+                </span>
               </td>
               <td className="px-3 py-1.5">
                 <span className="flex flex-wrap items-center gap-x-2">
@@ -610,6 +703,7 @@ function Table({ data, rows, open, onOpen }: TableProps) {
                   <button
                     type="button"
                     onClick={() => onOpen(r)}
+                    aria-label={openWords(r)}
                     title={
                       r.kind === "session"
                         ? "Open the session"
@@ -620,7 +714,6 @@ function Table({ data, rows, open, onOpen }: TableProps) {
                     className="text-accent-text hover:underline"
                   >
                     {r.activity.toLocaleString()}
-                    <span className="sr-only">{OPEN_WORDS[r.kind]}</span>
                   </button>
                 ) : (
                   r.activity.toLocaleString()

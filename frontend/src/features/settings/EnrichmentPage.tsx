@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type FormEvent } from "react";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { PlacesSettings } from "./PlacesSettings";
-import { since, stamp } from "@/features/overview/time";
+import { since, stamp } from "@/lib/time";
 import { ApiError, api, type EnrichmentFeed, type FeedLevel } from "@/lib/api";
 import { SectionTitle } from "@/components/SectionTitle";
 

@@ -8,7 +8,7 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { InlineError } from "@/components/InlineError";
 import { SectionTitle } from "@/components/SectionTitle";
 import { Select } from "@/components/forms/Select";
-import { since, stamp } from "@/features/overview/time";
+import { since, stamp } from "@/lib/time";
 import { CopyValue } from "./CopyValue";
 import {
   DEVICE_PLACEHOLDER,

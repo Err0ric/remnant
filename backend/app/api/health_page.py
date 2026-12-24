@@ -10,8 +10,9 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.alerts.external_cap import MAX_TARGETS
 from app.api.access import AdminUser, CurrentUser, client_ip
-from app.api.ai import FailingOut, failing_out
+from app.api.ai_watch import FailingOut, failing_out
 from app.auth.service import AuthService
 from app.core import clock
 from app.core.client_errors import ClientErrors
@@ -122,7 +123,7 @@ class DeviceIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     match: str = Field(min_length=1, max_length=253)
     silence_s: int
-    target_ids: list[str] = Field(default_factory=list, max_length=10)
+    target_ids: list[str] = Field(default_factory=list, max_length=MAX_TARGETS)
 
 
 def _svc(request: Request) -> HealthService:
@@ -237,6 +238,7 @@ def _failing(request: Request) -> list[FailingOut]:
     state = request.app.state
     jobs = state.startup_jobs.failing() + state.ai_watch.jobs.failing()
     jobs += state.maintenance.jobs.failing()  # lake maintenance (retention, compaction, ...)
+    jobs += state.monthly_run.failures()  # the monthly report run, last month's (ADR-0058 row 19)
     return failing_out(jobs + state.refresher.jobs.failing(), admin=True)
 
 

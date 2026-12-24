@@ -63,6 +63,31 @@ export function parseEntityRange(section: string): EntityRange | null {
   return m ? (m[1] as EntityRange) : null;
 }
 
+/** The address page at a moment, or over a stretch of one hour (`since` to `at`: an AI
+ * usage row's hour, ADR-0048 B8): an AI usage match label opens it, and the page shows
+ * who had the address then. */
+export function addressAtSection(ip: string, at: string, since?: string | null): string {
+  const from = since && since !== at ? `&since=${encodeURIComponent(since)}` : "";
+  return `${entitySection({ kind: "ip", value: ip })}&at=${encodeURIComponent(at)}${from}`;
+}
+
+function timeIn(section: string, key: string): string | null {
+  const m = new RegExp(`(?:^|&)${key}=([^&]+)`).exec(section);
+  try {
+    const t = m ? decodeURIComponent(m[1] ?? "") : "";
+    return t && !Number.isNaN(Date.parse(t)) ? t : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The moment, and the start of the stretch, named in an address page's address
+ * (`ip=10.20.1.5&at=...&since=...`), if any. */
+export function parseEntityAt(section: string): { at: string; since: string | null } | null {
+  const at = timeIn(section, "at");
+  return at ? { at, since: timeIn(section, "since") } : null;
+}
+
 /** A person's page can open on a tab: AI usage and Agents open "AI use" (D189). */
 export type EntityTab = "ai";
 

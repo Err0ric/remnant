@@ -5,6 +5,7 @@ daily AI rollup, the Dashboard, the AI watch alert path, the AI flow, and the ad
 
 import os
 import shutil
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ from app.ai import usage as usage_mod
 from app.ai.catalog import NON_USAGE
 from app.ai.rollup import AiRollup
 from app.ai.usage import Usage
+from app.core.ids import new_event_id
 from app.engine.ai_hosts import ONE_KIND
 from app.engine.duckdb import QueryScope
 from app.ingest.writer import LakeWriter
@@ -432,9 +434,8 @@ def test_the_library_dns_queries_count_lookups_per_second(lab: dict[str, Any]) -
     """Each fails if its per-second count is taken out: the same name twice in one second
     from one client (api.openai.com, RANDOM), and two answers in one second with no client
     (githubcopilot.com) are one lookup each."""
-    from app.search.identity import identity_values
     from app.search.library import LIBRARY_DIR, load_dir
-    from app.search.params import bind, compile_sql
+    from app.search.params import bind, compile_sql, identity_values
 
     start, end = NOW - timedelta(days=7), NOW + timedelta(hours=1)
     queries = {f"{p.id}/{q.id}": q for p in load_dir(LIBRARY_DIR) for q in p.queries}
@@ -514,9 +515,8 @@ def test_the_ai_flow_for_one_machine_takes_the_line_kind_of_the_whole_day(
 def test_the_library_dns_queries_key_a_client_by_host_name_too(lab: dict[str, Any]) -> None:
     """Two machines named only by host name asking one name in one second: two lookups,
     as AI usage counts them (review of PR 766)."""
-    from app.search.identity import identity_values
     from app.search.library import LIBRARY_DIR, load_dir
-    from app.search.params import bind, compile_sql
+    from app.search.params import bind, compile_sql, identity_values
 
     start, end = NOW - timedelta(days=7), NOW + timedelta(hours=1)
     queries = {f"{p.id}/{q.id}": q for p in load_dir(LIBRARY_DIR) for q in p.queries}
@@ -530,3 +530,30 @@ def test_the_library_dns_queries_key_a_client_by_host_name_too(lab: dict[str, An
     assert {r["service"]: r["queries"] for r in run("dns_ai/ai_services_dns")}["Mistral"] == 4
     top = {r["name"]: (r["queries"], r["clients"]) for r in run("dns_ai/dns_top_domains")}
     assert top["chat.mistral.ai"] == (4, 2)
+
+
+def test_the_ai_watch_check_reads_a_busy_dns_source_well_inside_its_cap(
+    lab: dict[str, Any],
+) -> None:
+    """A source that logs queries and answers, tens of thousands a day: the check of the
+    last hour decides each answer by its source's day once, not once per answer (it timed
+    out at 30 s on such a source and then failed every hour)."""
+    app = lab["app"]
+    watch = app.state.ai_watch
+    day = NOW.replace(hour=0)
+    (base,) = _rows("dns_busy", "dns_unbound", day, 1)
+    rows = []
+    for i in range(60_000):
+        at = day + timedelta(seconds=i * 13 * 3600 // 60_000)
+        client = f"10.20.{i % 200 // 100}.{i % 100 + 1}"
+        name = "chatgpt.com" if i % 50 == 0 else f"n{i % 997}.example.org"
+        rows.append({**base, "event_id": new_event_id(), "activity_id": 1 + i % 2,
+                     "message": name, "src_endpoint_ip": client, "device_hostname": SERVER,
+                     "time": at, "time_observed": at})  # fmt: skip
+    LakeWriter(app.state.engine._lake).write(rows)
+    start = time.monotonic()
+    watch._check_events(watch.settings(), NOW + timedelta(hours=1))
+    assert time.monotonic() - start < 10.0
+    with app.state.meta.connect() as con:
+        cursor = con.execute("SELECT cursor FROM ai_watch WHERE id = 1").fetchone()["cursor"]
+    assert datetime.fromisoformat(cursor) > NOW + timedelta(minutes=59)  # it moved

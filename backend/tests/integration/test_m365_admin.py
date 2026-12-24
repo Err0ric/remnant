@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
+from app.ai import drill
 from app.engine.duckdb import QueryScope
 from app.ingest.writer import LakeWriter
-from app.search import drill
 from app.search.admin_changes import ADMIN_SQL
 from tests.integration.test_m365_consents import _row
 from tests.integration.test_schedules import make_lab

@@ -19,7 +19,7 @@ import {
   type SectionSeries,
 } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { navigate } from "@/lib/route";
+import { navigate, pathFor } from "@/lib/route";
 import { openDrill } from "@/lib/drill";
 import { EntityLink } from "@/components/EntityLink";
 import { Truncate } from "@/components/Truncate";
@@ -34,6 +34,7 @@ import { PanelTitle } from "@/components/PanelTitle";
 import { notCountedExtra, useSignInAbout } from "@/features/m365/signInCounting";
 import { COUNTED } from "./counted";
 import { KpiTile } from "@/components/KpiTile";
+import { KpiEmpty } from "@/components/KpiEmpty";
 import type { DashboardShape } from "./shape";
 import { Slot } from "./slot";
 
@@ -182,7 +183,7 @@ export function Kpi({
           {partial ? null : <Delta kpi={kpi} label={label} noun={noun} />}
         </span>
       ) : (
-        <span className="py-1.5 text-sm text-text-muted">{empty}</span>
+        <KpiEmpty>{empty}</KpiEmpty>
       )}
       {openExtra && extra ? (
         <button
@@ -204,13 +205,17 @@ export function Kpi({
 export function SetCountries() {
   const { isAdmin } = useViewer();
   return isAdmin ? (
-    <button
-      type="button"
-      onClick={() => navigate("enrichment")}
+    <a
+      href={pathFor("enrichment")}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        navigate("enrichment");
+      }}
       className="text-accent-text hover:underline"
     >
       Set approved countries
-    </button>
+    </a>
   ) : (
     <>Approved countries not set</>
   );
@@ -247,6 +252,8 @@ interface SectionProps {
   history: SectionHistory;
   /** The first row of the body: a sentence about the counting, or a state notice. */
   note?: ReactNode;
+  /** A small status tag in the header: a fact about every number here. */
+  badge?: ReactNode;
   /** The full list behind the section ("View all"). */
   action?: ReactNode;
   kpis: ReactNode;
@@ -263,6 +270,7 @@ function Section({
   window,
   history,
   note,
+  badge,
   action,
   kpis,
   count,
@@ -273,7 +281,12 @@ function Section({
   const compare = compareLine(history.compared, history.starts, before);
   return (
     <Compare.Provider value={{ history, before, title, s, area: "Dashboard" }}>
-      <Card title={title} note={from ? `from ${from}. ${compare}` : compare} action={action}>
+      <Card
+        title={title}
+        note={from ? `from ${from}. ${compare}` : compare}
+        badge={badge}
+        action={action}
+      >
         {note ? <div className="border-b border-border px-3 py-1.5 text-sm">{note}</div> : null}
         <div
           className={cn(
@@ -367,11 +380,14 @@ interface MultiplesProps {
   /** What a row's name opens instead of its events (a rule opens Alerts > Rules on it);
    * the total then opens the events. */
   onName?: (label: string) => void;
+  /** Rows whose counts are lower bounds, and the muted words said under their name
+   * ("stopped at 1,000 matches"). */
+  cut?: { rules: string[]; note: string };
 }
 
 /** Small multiples: one row of bars per host or rule on its own scale, with its peak and
  * total, instead of a stack of colors (severity colors stay reserved; call 5). */
-function Multiples({ title, series, buckets, window, mono, empty, onName }: MultiplesProps) {
+function Multiples({ title, series, buckets, window, mono, empty, onName, cut }: MultiplesProps) {
   const drill = useDrill();
   return (
     <figure className="min-w-0">
@@ -409,7 +425,12 @@ function Multiples({ title, series, buckets, window, mono, empty, onName }: Mult
                   )}
                 >
                   <td
-                    className={cn("max-w-0 truncate py-1.5 pr-3", mono ? "font-mono" : "")}
+                    // A rule's name is a sentence: two lines before it is cut.
+                    className={cn(
+                      "max-w-0 py-1.5 pr-3",
+                      !onName && "truncate",
+                      mono && "font-mono",
+                    )}
                     title={s.label}
                     style={{ width: "34%" }}
                   >
@@ -421,7 +442,7 @@ function Multiples({ title, series, buckets, window, mono, empty, onName }: Mult
                           onName(s.label);
                         }}
                         title={`Open the rule ${s.label}`}
-                        className="max-w-full truncate text-left text-accent-text hover:underline"
+                        className="line-clamp-2 max-w-full break-words text-left text-accent-text hover:underline"
                       >
                         {s.label}
                       </button>
@@ -441,6 +462,11 @@ function Multiples({ title, series, buckets, window, mono, empty, onName }: Mult
                     ) : (
                       s.label
                     )}
+                    {cut?.rules.includes(s.label) ? (
+                      <span data-cut="" className="block text-xs text-text-muted">
+                        {cut.note}
+                      </span>
+                    ) : null}
                   </td>
                   <td className="py-1.5 pr-3" style={{ width: "46%" }}>
                     <div
@@ -872,6 +898,41 @@ function NoRules() {
   );
 }
 
+interface LowerBoundsProps {
+  /** The rules a run of which kept only part of its matches, in this window and before. */
+  now: string[];
+  before: string[];
+  /** "the previous 7 days" */
+  previous: string;
+  /** "stopped at 1,000 matches" */
+  stopped: string;
+}
+
+/** The card's counts are lower bounds: a run of each rule named kept only part of its
+ * matches (ADR-0058 question 17), in this window or in the one the changes compare
+ * against. "At least" in the header, which window and rules on hover. */
+function LowerBounds({ now, before, previous, stopped }: LowerBoundsProps) {
+  const part = (rules: string[]) =>
+    `${rules.length} ${rules.length === 1 ? "rule" : "rules"} ${stopped}: ${rules.join(", ")}.`;
+  const sentence = [
+    now.length ? `In this window, ${part(now)} Counts on this card are lower bounds.` : "",
+    before.length
+      ? `In ${previous}, ${part(before)} The changes compare against lower bounds.`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <span
+      data-lower-bounds=""
+      title={sentence}
+      className="whitespace-nowrap rounded-badge border border-warn px-1.5 py-px text-xs text-warn"
+    >
+      At least<span className="sr-only">: {sentence}</span>
+    </span>
+  );
+}
+
 /** Detections (DESIGN.md 6.3, ADR-0052): matched events, the rules that matched, and the
  * hosts and people involved. When the system paused detection (D236) the header says so and
  * a zero reads "Not running". With no rule enabled an administrator is offered Enable rules. */
@@ -883,6 +944,8 @@ function Detections({ s }: { s: DashboardSections }) {
   const stopped = (overview.data?.paused ?? []).filter((p) => p.kind === "rule" && !p.by_person);
   const blind = stopped.length > 0;
   if (!d) return <NoRules />;
+  // One source for the 1,000: the tag's hover and the chart's rows say the same words.
+  const cutNote = `stopped at ${d.kept_per_run.toLocaleString()} matches`;
   const kpis = [
     <Kpi
       key="m"
@@ -951,6 +1014,16 @@ function Detections({ s }: { s: DashboardSections }) {
           </StateNotice>
         ) : undefined
       }
+      badge={
+        d.capped.length || d.capped_before.length ? (
+          <LowerBounds
+            now={d.capped}
+            before={d.capped_before}
+            previous={previousPhrase(s.window)}
+            stopped={cutNote}
+          />
+        ) : undefined
+      }
       kpis={kpis}
       count={kpis.length}
       chart={
@@ -962,16 +1035,20 @@ function Detections({ s }: { s: DashboardSections }) {
           empty={blind ? "Not running." : "No rule matched in this window."}
           // A rule's name opens Alerts > Rules filtered by that name; its total opens the events.
           onName={(rule) => navigate("rules", `rule=${encodeURIComponent(rule)}`)}
+          cut={{ rules: d.capped, note: cutNote }}
         />
       }
       table={
         <Top
           title="Hosts and people involved"
-          columns={["", "Name", "Rules", "Last match", "Matches"]}
+          columns={["Kind", "Name", "Rules", "Last match", "Matches"]}
+          // Kind and the numbers take their content's width; the name is the column cut.
+          widths={["w-px", "", "w-px", "w-px", "w-px"]}
+          fit
           rows={d.involved}
           cells={(r) => [
             <span key="k" className="text-text-muted">
-              {r.kind === "host" ? "Host" : "User"}
+              {r.kind === "host" ? "Host" : "Person"}
             </span>,
             <EntityLink
               key="v"
@@ -1100,7 +1177,7 @@ export function Empty({ title, children }: { title: string; children: ReactNode 
   );
 }
 
-/** Attacks and access when every source it counts went quiet before the window: its
+/** Attacks and access when every source it counts went quiet before the window before: its
  * compact empty card from the first paint. Its answer still loads; should it have
  * something after all (a sign-in to this server from outside), the section shows it. */
 function QuietAttacks({ window }: { window: PageWindow }) {

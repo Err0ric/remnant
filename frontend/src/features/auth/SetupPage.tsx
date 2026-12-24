@@ -1,8 +1,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { AuthCard } from "./AuthCard";
-import { Field } from "./Field";
-import { FormError } from "./FormError";
+import { Field } from "@/components/Field";
+import { FormError } from "@/components/FormError";
 import { ApiError, api, type SignedIn } from "@/lib/api";
 
 const MIN_PASSWORD = 12;

@@ -3,11 +3,11 @@ never to text from the client, and a headline counts people, not labels."""
 
 import pytest
 
+from app.ai.identity import IdentityMap
 from app.core.errors import QueryRejectedError
 from app.search.ask_summary import headline
-from app.search.identity import IdentityMap, identity_values
 from app.search.live import live_sql
-from app.search.params import compile_sql, placeholders, uses_identities
+from app.search.params import compile_sql, identity_values, placeholders, uses_identities
 
 
 def test_placeholders_compile_to_bound_parameters_only() -> None:

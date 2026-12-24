@@ -39,7 +39,13 @@ class JobStatus:
         with self._lock:
             self._failing.pop(job, None)
 
-    def failed(self, job: str, exc: BaseException, now: datetime | None = None) -> Failure:
+    def failed(
+        self,
+        job: str,
+        exc: BaseException,
+        now: datetime | None = None,
+        extra: dict[str, str] | None = None,
+    ) -> Failure:
         at = now or clock.now()
         d = log_detail(exc)
         with self._lock:
@@ -52,6 +58,7 @@ class JobStatus:
                 error=d["error"],
                 engine_error=d.get("engine_error"),
                 detail=d.get("detail"),
+                extra=extra or {},
             )
             self._failing[job] = f
             return f

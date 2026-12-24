@@ -11,13 +11,13 @@ from typing import Any
 
 import pytest
 
+from app.ai.identity import IdentityMap
 from app.core.config import load_config
 from app.engine.duckdb import QueryScope
 from app.ingest.records import DecodedLine
 from app.ingest.writer import LakeWriter
 from app.main import create_app
 from app.search.entities import entity_risk
-from app.search.identity import IdentityMap
 from app.templates.loader import parse_template
 from app.templates.runtime import TemplateNormalizer
 

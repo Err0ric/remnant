@@ -134,8 +134,8 @@ def test_ingest_status_is_seeded_from_stored_events(
 ) -> None:
     pin_now(datetime(2026, 10, 10, 13, 0, tzinfo=UTC))  # after this file's event dates
     # QA F8: after a restart, Health showed "never" for sources that had data.
+    from app.background import _seed_last_events
     from app.ingest.watcher import IngestService
-    from app.main import _seed_last_events
 
     ingest: IngestService = lab["app"].state.ingest
     with ingest._lock:
@@ -176,9 +176,58 @@ def test_a_steady_source_that_stops_has_a_gap_and_rates_are_per_minute(
     assert all(isinstance(s["rate_per_min"], float) for s in o["sources"])
 
 
+def test_volume_is_whole_when_sources_times_hours_pass_the_row_limit(
+    lab: dict[str, Any],
+) -> None:
+    """The volume read is one row per source, so the engine's row limit (100,000; 20 here)
+    is never reached by hours: with a row per source and hour, 521 sources sending every
+    hour of the 192 read passed it, and the sources sorted last lost their newest hours
+    (a false gap, a low total) with no sign."""
+    from datetime import datetime, timedelta
+
+    from app.ingest.writer import LakeWriter
+    from tests.integration.test_schedules import _lake_rows
+
+    first = datetime.fromisoformat(lab["admin"].get("/api/overview").json()["hours"][0])
+    lake = lab["app"].state.engine._lake
+    for i in range(-24, 23):  # every complete hour, and the day before for the baseline
+        LakeWriter(lake).write(
+            _lake_rows("zz_last", "generic_syslog", first + timedelta(hours=i), 3)
+        )
+    lab["app"].state.engine._max_limit = 20
+    fresh(lab)
+    o = lab["admin"].get("/api/overview").json()
+    (last,) = [v for v in o["volume"] if v["source_id"] == "zz_last"]
+    assert last["counts"] == [3] * 23 + [0] and last["total"] == 69 and last["gaps"] == []
+    assert o["events_24h"] == sum(v["total"] for v in o["volume"])
+
+
+def test_last_received_and_rates_read_every_source_past_the_row_limit(
+    lab: dict[str, Any],
+) -> None:
+    """LAST_SEEN_SQL and RATE_SQL ended in a literal LIMIT 10000, which the engine never
+    marks as cut, so past it the sources sorted last lost their last-received time and rate
+    with no sign. Their LIMIT is now the number of sources read: with a default row limit of
+    2, all three sources are there."""
+    from datetime import timedelta
+
+    from app.ingest.writer import LakeWriter
+    from tests.integration.test_schedules import _lake_rows
+
+    svc, now = lab["app"].state.overview, lab["clock"]()
+    lake = lab["app"].state.engine._lake
+    LakeWriter(lake).write(_lake_rows("zz_last", "generic_syslog", now - timedelta(minutes=5), 2))
+    three = {"lin_auth", "win_dc", "zz_last"}
+    assert set(svc._rates(None, now)) == three and set(svc._last_seen(None, now)[0]) == three
+    lab["app"].state.engine._default_limit = 2
+    assert set(svc._rates(None, now)) == three and set(svc._last_seen(None, now)[0]) == three
+    newest = svc.newest_event("zz_last", 1, now)
+    assert newest is not None and newest.received == now - timedelta(minutes=5)
+
+
 def test_health_and_the_footer_read_one_source_summary(lab: dict[str, Any]) -> None:
     """Handoff item 4: one condition per source and one summary, from the server."""
-    from app.ingest.watcher import SourceStatus
+    from app.ingest.status import SourceStatus
 
     lab["app"].state.server_events.ensure_source()
     ingest = lab["app"].state.ingest
@@ -203,3 +252,22 @@ def test_health_and_the_footer_read_one_source_summary(lab: dict[str, Any]) -> N
     assert listed["server_events"]["built_in"] is True
     assert listed["server_events"]["quiet_expected"] is True
     assert not any(s["built_in"] for k, s in listed.items() if k != "server_events")
+
+
+def test_paused_schedules_are_listed_for_those_who_see_the_schedule(lab: dict[str, Any]) -> None:
+    # One rule (`schedule_definitions.sees`): the owner, an administrator, or anyone when shared.
+    sid = schedule(lab["ana"]).json()["schedule_id"]
+    lab["ana"].patch(f"/api/schedules/{sid}", json={"paused": True})
+
+    def listed(who: str) -> tuple[list[str], list[str]]:
+        fresh(lab)
+        h = lab["h"] if who == "admin" else {}
+        paused = lab[who].get("/api/overview", headers=h).json()["paused"]
+        mine = lab[who].get("/api/schedules", headers=h).json()
+        return [p["schedule_id"] for p in paused], [s["schedule_id"] for s in mine]
+
+    assert listed("ana") == ([sid], [sid])
+    assert listed("admin") == ([sid], [sid])
+    assert listed("bob") == ([], [])
+    lab["ana"].patch(f"/api/schedules/{sid}", json={"shared": True})
+    assert listed("bob") == ([sid], [sid])

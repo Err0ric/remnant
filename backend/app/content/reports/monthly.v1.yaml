@@ -1,0 +1,289 @@
+# The Monthly report's words, version 1 (ADR-0058 decision row 9), rendered on the server
+# by backend/app/search/report_text.py and checked whole when the server starts. A stored
+# report keeps the version it was made with: once a release ships this file, new words go in
+# monthly.v2.yaml, so an old report still reads as it was made.
+#
+# Slots are plain {name} fields, nothing else: numbers, days, these words, and ids from lists
+# an administrator controls (source ids, catalog service names, rule titles). No value read
+# from an event ever fills a slot (T103). The app's own words (Unreviewed, Not approved,
+# High); no flavor names and no em dashes (CLAUDE.md).
+#
+# A count has forms: `one` for 1, `many` for the rest, `none` for 0 where a zero reads
+# differently, and `at_least` where "at least" needs other words.
+version: 1
+months: [January, February, March, April, May, June, July, August, September, October,
+         November, December]
+nouns:
+  event: [event, events]
+  source: [source, sources]
+  person: [person, people]
+  service: [AI service, AI services]
+  matched: [matched event, matched events]
+  hour: [hour, hours]
+  minute: [minute, minutes]
+  day: [day, days]
+  time: [time, times]
+  row: [row, rows]
+  signal: [sensitive-data signal, sensitive-data signals]
+  review: [item to review, items to review]
+  marked: [item marked Not approved, items marked Not approved]
+zero: "no {noun}"
+at_least: "at least {n}"
+dates:
+  on_one: "on {date}"
+  on_two: "on {date} and {last}"
+  on_more: "from {date} to {last}"
+  start_of: "the start of {month}"
+change:
+  up: up
+  down: down
+  percent: "{way} {percent}% from {before} in {before_month}"
+  under_one: "{way} less than 1% from {before} in {before_month}"
+  both: "{way} from {before} in {before_month} to {now} in {month}"
+  floor: "{now} in {month}, compared with {before} in {before_month}"
+  from_none: "up from none the month before"
+  same: "the same as in {before_month}"
+  not_compared: "No comparison yet: {why}."
+  no_report: "no report was made for {before_month}"
+  added: "the {source} source was added on {day}"
+  other_sources: "the {before_month} report read other sources"
+
+funnel:
+  title: From events to open alerts
+  counted: >-
+    Events are what the stored logs held for the month when the report was made, per source
+    and hour, as Health counts them. A matched event counts once however many rules matched
+    it. Alerts are those the system raised or a person shared, raised in the month; a person's
+    unshared saved-search alerts are in no report, and Muted and Merged alerts are left out.
+    Rule matched also holds refused-credential bursts and other products' alerts, and Source
+    stopped sending also holds missed backups and undelivered hook records. Closed, open, and
+    overdue are as of when the report was made.
+  stored:
+    many: "In {month} the system stored {events} from {sources}."
+    none: "In {month} the system stored no events."
+  matched:
+    many: "Detection rules matched {n} of them."
+    none: "No detection rule matched an event in {month}."
+  raised:
+    one: "{n} alert was raised: {kinds}."
+    many: "{n} alerts were raised: {kinds}."
+    none: "No alerts were raised in {month}."
+  kind: "{n} {kind}"
+  kinds:
+    rule: Rule matched
+    schedule: Saved search flagged
+    ai_watch: AI Watch
+    gap: Source stopped sending
+  still_open:
+    one: "{n} of them is still open as of {as_of}."
+    many: "{n} of them are still open as of {as_of}."
+    none: "None of them is still open as of {as_of}."
+  change: "Alerts are {change}."
+  closed:
+    one: "{n} alert was closed as of {as_of}."
+    many: "{n} alerts were closed as of {as_of}."
+    none: "No alert was closed in {month}, as of {as_of}."
+  by_person:
+    one: "A person closed {n} of them, within {took}{other}."
+    many: "People closed {n} of them, half within {took}{other}."
+    none: "No alert was closed by a person in {month}."
+  other:
+    one: "; the other {n} ended on its own or has no close time"
+    many: "; the other {n} ended on their own or have no close time"
+    none: ""
+  open_now:
+    one: "{n} alert is open as of {as_of}, {overdue}."
+    many: "{n} alerts are open as of {as_of}, {overdue}."
+    none: "No alert is open as of {as_of}."
+  # Open now, when some were raised outside the month (owner, 2026-12-08): only outside it,
+  # or both in it and outside it.
+  open_outside:
+    one: "{n} alert raised outside {month} is open as of {as_of}, {overdue}."
+    many: "{n} alerts raised outside {month} are open as of {as_of}, {overdue}."
+  open_both:
+    many: >-
+      {n} alerts are open as of {as_of}, {overdue}: {inside} raised in {month} and {outside}
+      raised outside it.
+  overdue:
+    one: "{n} of them overdue"
+    many: "{n} of them overdue"
+    none: "none overdue"
+
+detections:
+  title: Detections by severity
+  counted: >-
+    Each matched event counts once, under the highest level of the rules that matched it;
+    High or Critical is two of those levels added. These are the levels of detection rules,
+    not the severity of alerts. A rule run keeps at most its first {kept} matches. Rules
+    switched on is a count when the report was made, not during the month.
+  high:
+    one: "{n} of the {matched} was matched by a rule marked High or Critical."
+    many: "{n} of the {matched} were matched by a rule marked High or Critical."
+    none: "None of the {matched} was matched by a rule marked High or Critical."
+    at_least: "{n} of {matched} were matched by a rule marked High or Critical."
+  rules:
+    one: "{n} detection rule matched at least once."
+    many: "{n} detection rules matched at least once."
+  busiest: "The busiest was '{rule}' with {n}."
+  no_match: "No detection rule matched an event in {month}."
+  rules_on:
+    one: "{n} detection rule is switched on as of {as_of}."
+    many: "{n} detection rules are switched on as of {as_of}."
+    none: "No detection rule is switched on as of {as_of}."
+  capped:
+    one: "One rule run kept only its first {kept} matches."
+    many: "Runs of {n} rules kept only their first {kept} matches."
+  undated:
+    one: "{n} match had no event time and is not counted."
+    many: "{n} matches had no event time and are not counted."
+
+ai:
+  title: AI usage
+  counted: >-
+    From AI usage over the month. A person who used several services counts once. A
+    service's status is the one when the report was made. A session's score is the points
+    of its flags; it orders sessions only and raises nothing. No person or device is named.
+  used: "{people} used {services} in {month}."
+  no_use: "No AI use was seen in {month}."
+  no_source: "Needs a source that shows AI use."
+  statuses: "As of {as_of}, {statuses}{people}."
+  of_those:
+    one: "that service"
+    many: "{n} of those services"
+  status:
+    approved:
+      one: "{n} is Approved"
+      many: "{n} are Approved"
+    unreviewed:
+      one: "{n} is Unreviewed"
+      many: "{n} are Unreviewed"
+    not_approved:
+      one: "{n} is marked Not approved"
+      many: "{n} are marked Not approved"
+  not_approved_people:
+    one: "; {people} used it"
+    many: "; {people} used them"
+  session: "The highest-scoring session scored {score} of {most}: {flags}."
+  flag: "{flag} ({points})"
+  flags:
+    not_approved: a service that is Not approved
+    unreviewed: a service that is Unreviewed
+    new_mcp: "an MCP server first used in {month}"
+    first_seen: "first seen in {month}"
+    volume_outlier: a Volume outlier
+    after_hours: used outside working hours
+  no_session: "No session was flagged in {month}."
+  sensitive: "Claude Code telemetry reported {signals}."
+  inventory: "As of {as_of}, the AI inventory has {review} and {marked}."
+  partial: "Too much to read at once, so counts are partial."
+  newest: "The highest-scoring sessions are from the newest {newest} of {rows}."
+  outlier: >-
+    Volume outlier: the last active day has over {factor} times the person's usual daily
+    events for that service, at least {least}. A row can get this flag only if that person
+    used that service on at least {days} days in the {within} days before, and those days
+    are still stored.
+  first_seen_from: "First seen is judged against a record that began on {day}."
+
+risks:
+  title: Top risks
+  counted: >-
+    At most five findings, from seven fixed checks on this report's own figures, in a fixed
+    order; nothing is scored or ranked. Alerts from detection rules and saved searches carry
+    no severity, so they are never called High.
+  none: "None of the checks on this list found anything in {month}."
+  checks:
+    overdue: Alerts open longer than their severity allows
+    unwatched: Sources that sent nothing for part of the month, are quiet now, or were removed
+    not_approved: AI services used in the month that are marked Not approved
+    high_alerts: Alerts marked High raised in the month
+    more_high_matches: More events matched by a rule marked High or Critical than the month before
+    unreviewed: AI services used in the month that are Unreviewed
+    sensitive: Sensitive-data signals in Claude Code telemetry
+  overdue:
+    one: "{n} alert has been open longer than allowed: {split}."
+    many: "{n} alerts have been open longer than allowed: {split}."
+  severities:
+    high: "{n} marked High (over {days})"
+    medium: "{n} marked Medium (over {days})"
+    other: "{n} with no severity (over {days})"
+  # Check 2 is one sentence, so the five-sentence limit holds (owner, 2026-12-08): its parts
+  # joined by semicolons, the one place a silence is said. One silent source has its own
+  # sentence; several are
+  # grouped by what happened (`what`): those that sent nothing all month, then the rest,
+  # said with their day when their silences are the same, else with the longest, then
+  # those whose silence could not be judged (the plain fact, as the Sources table gives it).
+  unwatched: "{parts}."
+  silent: "{n} sources {what}: {sources}"
+  silent_groups: "{n} sources went silent in {month}: {groups}"
+  group: "{n} {what} ({sources})"
+  what:
+    all_month: "sent nothing all of {month}"
+    until: "sent nothing until {day}"
+    from_day: "sent nothing from {day} until the end of {month}"
+    span: "sent nothing for {hours} {days}"
+    longest: "sent nothing for part of {month}, the longest silence {hours}"
+    only: "sent events in only some hours of {month}"
+  quiet_now:
+    one: "the {sources} source is quiet as of {as_of}"
+    many: "the {sources} sources are quiet as of {as_of}"
+  removed: "at least one source was removed during {month}"
+  not_approved:
+    one: "{n} AI service marked Not approved as of {as_of} was used by {people}."
+    many: "{n} AI services marked Not approved as of {as_of} were used by {people}."
+  high_alerts:
+    one: "{n} alert marked High was raised in {month}."
+    many: "{n} alerts marked High were raised in {month}."
+  more_high_matches:
+    one: "{n} event was matched by a rule marked High or Critical in {month}, {change}."
+    many: "{n} events were matched by a rule marked High or Critical in {month}, {change}."
+  unreviewed:
+    one: "{n} AI service that is Unreviewed as of {as_of} was used by {people}."
+    many: "{n} AI services that are Unreviewed as of {as_of} were used by {people}."
+
+sources:
+  title: Sources
+  counted: >-
+    Covers the sources set up when the report was made; a source removed before then is not
+    read. A silence is two hours or more with no event, judged on the hours around it, from
+    when the source was added. Sending normally is as of when the report was made, as Health
+    shows it.
+  # The card opens with the month (owner, 2026-12-09): how many sources sent all month,
+  # how many were silent, and how many are not judged, joined by semicolons. Each silence
+  # is said once, in Top risks; sending normally now is a small note, never the headline.
+  steady:
+    one: "During {month}, {steady} of {n} source sent data all month"
+    many: "During {month}, {steady} of {n} sources sent data all month"
+  silent:
+    one: "{n} was silent (see Top risks)"
+    many: "{n} were silent (see Top risks)"
+  unjudged:
+    one: "{n} is not judged for gaps, as quiet is normal for it ({sources})"
+    many: "{n} are not judged for gaps, as quiet is normal for them ({sources})"
+  # A source added during the month did not send all of it; one marked Quiet is normal
+  # for up to N days (D260) is judged only on longer silences, so it is not "all month".
+  added_in:
+    one: "{n} was added during {month}"
+    many: "{n} were added during {month}"
+  quiet_for:
+    one: "{n} had no silence longer than the quiet that is normal for it ({sources})"
+    many: "{n} had no silence longer than the quiet that is normal for them ({sources})"
+  quiet_up_to: "{source}, up to {days}"
+  sending:
+    one: "As of {as_of}, {healthy} of {n} source is sending normally."
+    many: "As of {as_of}, {healthy} of {n} sources are sending normally."
+  # A silent source's one sentence, said in Top risks when it is the only one.
+  for_hours: "The {source} source sent nothing for {hours} {days}."
+  from_start: "The {source} source sent nothing from the start of {month} until {day}."
+  to_end: "The {source} source sent nothing from {day} until the end of {month}."
+  times: "The {source} source sent nothing {times}, {hours} in all; the longest was {longest} from {day}."
+  nothing: "The {source} source sent nothing in {month}."
+  only: "The {source} source sent events in only {hours} of {month}."
+  added: "The {source} source was added on {day}, so its numbers are not compared with {before_month}."
+  removed: >-
+    At least one source was removed during {month} and is not counted. The audit log has
+    the details.
+  restricted: Built from the sources its author may read.
+  # Under the numbers a silent source feeds: its name only, the silence is in Top risks.
+  low:
+    one: "The {sources} source was silent during {month} (see Top risks), so these numbers may be low."
+    many: "The {sources} sources were silent during {month} (see Top risks), so these numbers may be low."

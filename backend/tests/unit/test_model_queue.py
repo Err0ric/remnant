@@ -66,10 +66,16 @@ def test_two_requests_with_one_slot_run_one_after_the_other(lab: Lab) -> None:
     fake = Scripted([OK], hold_s=0.3)
     use(lab, fake)
     out: list[Any] = []
-    threads = [
-        threading.Thread(target=lambda: out.append(lab.gate.call(request(lab, pid, ["fw_edge"]))))
-        for _ in range(2)
-    ]
+    # Both arrive together, so the second waits for the whole hold, however late its thread
+    # starts (a late start made it wait less, seen on CI: 192 ms).
+    both = threading.Barrier(2)
+
+    def ask() -> None:
+        req = request(lab, pid, ["fw_edge"])
+        both.wait()
+        out.append(lab.gate.call(req))
+
+    threads = [threading.Thread(target=ask) for _ in range(2)]
     for t in threads:
         t.start()
     for t in threads:

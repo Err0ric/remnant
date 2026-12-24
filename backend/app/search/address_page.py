@@ -19,14 +19,15 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
+from app.ai.addresses import match_scope
+from app.ai.people_view import mask_person
 from app.ai.usage import answer_sql, events_sql
 from app.core.errors import NotFoundError, ParamInvalidError
 from app.core.ids import AUTO_PARSER
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.search.ask_drill import DrillError, drill_sql
-from app.search.identity import identity_values
 from app.search.library import Library
-from app.search.params import bind, compile_sql
+from app.search.params import bind, compile_sql, identity_values
 
 Name = Literal["dhcp", "dns", "access", "ai"]
 # The library query (pack, query) behind each section; the AI section is AI usage's own.
@@ -110,19 +111,23 @@ def section(
     templates: set[str] | None,
     end: datetime,
     services: Sequence[Any] = (),
-    identities: Callable[[str], dict[str, Any]] | None = None,
+    identities: Callable[[str, QueryScope], dict[str, Any]] | None = None,
+    named: bool = True,
 ) -> Section:
     """One section on the caller's scope. `templates` are those the caller's sources are
     set to (None: any), so a section whose query needs others runs nothing. `services`
     are the live AI catalog's entries, for the AI section. `identities` gives the
-    Identities values a query's `{{person:...}}` needs for the caller (`identity_values`):
-    the AI section counts people by person. Without it (Ask's brief, which shows only the
-    section's count) nothing is bound and every name is its own person."""
+    Identities values a query's `{{person:...}}` needs for the caller on the range the
+    section reads (`identity_values`): the AI section counts people by person. Without it
+    (Ask's brief, which shows only the section's count) nothing is bound and every name is
+    its own person. Not `named` (without View people in AI usage), the Logs links show no
+    person column (`drill.columns`, owner, 2026-12-06)."""
     ip = address(ip)
     ref = SECTIONS[name]
     keys: list[str] = []
-    if ref is None:
-        sql, params, requires = answer_sql(services, from_ip=True), {"ip": ip}, []
+    if ref is None:  # who had the address is read from before the range too
+        scope, lo = match_scope(scope)
+        sql, params, requires = answer_sql(services, from_ip=True), {"ip": ip, **lo}, []
         out = Section(name, AI_ORIGIN, AI_QUERY, "ok")
     else:
         found = library.find(*ref)
@@ -135,7 +140,7 @@ def section(
     if requires and templates is not None and not templates & set(requires):
         out.state, out.needs = "no_source", requires
         return out
-    params |= identities(sql) if identities else identity_values(sql, None)
+    params |= identities(sql, scope) if identities else identity_values(sql, None)
 
     def run(text: str, cap: int | None, label: str) -> Any:
         return engine.run(
@@ -150,10 +155,11 @@ def section(
     if name == "ai" and "service_id" in at:
         # Each service's events from this address, for Logs: built by code (usage.events_sql).
         pairs = [(s.id, d) for s in services for d in s.domains]
-        out.links = [events_sql(pairs, str(r[at["service_id"]]), ip) for r in res.rows]
+        out.links = [events_sql(pairs, str(r[at["service_id"]]), ip, named) for r in res.rows]
     for row in res.rows if keys else []:
         try:
-            out.links.append(drill_sql(sql, keys, {k: row[at[k]] for k in keys}, {"ip": ip}))
+            values = {k: row[at[k]] for k in keys}
+            out.links.append(drill_sql(sql, keys, values, {"ip": ip}, named=named))
         except (DrillError, KeyError):
             out.links.append(None)
     out.count = _count(name, at, res.rows)
@@ -162,6 +168,24 @@ def section(
         total = run(f"SELECT count(*) FROM (\n{LIMIT.sub('', sql)}\n) AS q", None, f"{name}.n")  # noqa: S608  # the same shipped or server-built SQL
         out.count = int(total.rows[0][0])
     return out
+
+
+# Columns that name a person (`who_had_ip`'s GlobalProtect user); the AI section counts them.
+PERSON_COLUMNS = ("person",)
+
+
+def hide_people(s: Section) -> bool:
+    """Without View people in AI usage (owner, 2026-12-06): every name in a person column
+    reads as G2's `mask_person` says ("Hidden"; an empty cell stays empty). True when a name
+    was hidden. The count, the other columns, and the links are as for every viewer."""
+    cols = [i for i, c in enumerate(s.columns) if c in PERSON_COLUMNS]
+    hidden = False
+    for row in s.rows:
+        for i in cols:
+            if row[i]:  # an empty name is no name: the same cell for every viewer
+                hidden = True
+                row[i] = mask_person(row[i], None)
+    return hidden
 
 
 def _found(at: dict[str, int], rows: list[list[Any]], read: list[str]) -> list[str]:

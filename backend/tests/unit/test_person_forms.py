@@ -2,7 +2,7 @@
 people. Forms with one key merge, with the others listed; names on the same devices that
 read as one person are suggested, never merged without an administrator."""
 
-from app.search.identity import IdentityMap
+from app.ai.identity import IdentityMap
 from app.search.lookup import Hit, merge_people
 from app.search.timeline import related
 

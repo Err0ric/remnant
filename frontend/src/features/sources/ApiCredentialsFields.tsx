@@ -1,4 +1,4 @@
-import { Field } from "@/features/auth/Field";
+import { Field } from "@/components/Field";
 import type { ApiCredentials } from "@/lib/api";
 
 interface ApiCredentialsFieldsProps {

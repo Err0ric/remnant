@@ -43,6 +43,9 @@ interface TrendChartProps {
   /** Counts per day as bars side by side, one group per point (owner, 2026-11-16): a
    * count has no value between two days, so no line is drawn. `previous` is not drawn. */
   bars?: boolean;
+  /** Counts drawn as a dot on each point above zero, along the bottom of the plot on the
+   * same x scale as the lines, never a line (the Monthly report's Flagged). In the tooltip. */
+  marks?: TrendSeries;
 }
 
 /** The first point whose bucket holds `since` (when data starts), or undefined when the
@@ -159,6 +162,7 @@ export function TrendChart({
   details,
   bare = false,
   bars = false,
+  marks,
 }: TrendChartProps) {
   const n = Math.max(0, ...series.map((s) => s.values.length));
   const last = Math.min(n - 1, lastWithData ?? n - 1);
@@ -225,6 +229,12 @@ export function TrendChart({
             },
           ]
         : [
+            ...(marks ? [marks] : []).map((s) => ({
+              key: s.key,
+              label: s.label,
+              value: s.values[at] ?? 0,
+              color: s.color,
+            })),
             ...[...series].reverse().map((s) => ({
               key: s.key,
               label: s.label,
@@ -407,6 +417,18 @@ export function TrendChart({
                   })
                 : null}
             </svg>
+          )}
+          {marks?.values.map((v, i) =>
+            v > 0 && has(i) ? (
+              <span
+                key={i}
+                aria-hidden="true"
+                data-mark={marks.key}
+                data-point={i}
+                className="absolute bottom-1 size-2 -translate-x-1/2 rounded-full"
+                style={{ left: `${pct(i)}%`, background: `var(--${marks.color})` }}
+              />
+            ) : null,
           )}
           {at !== null ? (
             <>

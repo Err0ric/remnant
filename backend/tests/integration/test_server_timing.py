@@ -1,10 +1,12 @@
 """Server-Timing on query endpoints, and rollup status on Health (owner, 2026-11-01)."""
 
 import re
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
-from app.main import _each_tick, _rollups
-from tests.integration.test_schedules import make_lab
+from app.background import _each_tick, _rollups
+from tests.integration.test_schedules import NOW, make_lab
 
 TIMING = re.compile(
     r'(cache;desc="(hit|miss)", )?wait;dur=[\d.]+, db;dur=[\d.]+;desc="(\d+) queries",'
@@ -91,7 +93,12 @@ def test_parallel_queries_report_wall_time_not_their_sum() -> None:
     )
 
 
-def test_health_speed_lists_routes_by_template_for_administrators(tmp_path: Path) -> None:
+def test_health_speed_lists_routes_by_template_for_administrators(
+    tmp_path: Path, pin_now: Callable[[datetime], None]
+) -> None:
+    # One "now" for both requests: the page cache keys Activity on its window to the
+    # minute, so two requests either side of a minute boundary both missed it.
+    pin_now(NOW)
     lab = make_lab(tmp_path)
     admin = lab["admin"]
     admin.get("/api/ai/activity")

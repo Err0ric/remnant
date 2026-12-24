@@ -4,32 +4,27 @@ Runs use the caller's source scope and the caller's audit identity, never the au
 """
 
 from datetime import timedelta
-from typing import Annotated, Any
+from typing import Any
 
 import yaml
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from app.api.access import AdminUser, CurrentUser, SqlUser, client_ip, require_role
+from app.api.access import AdminUser, AnalystUser, CurrentUser, SqlUser, audit
 from app.api.query import QueryResponse
-from app.auth.service import AuthService
-from app.auth.users import User
 from app.core import clock, safeyaml
 from app.core.errors import AppError, PayloadTooLargeError, SearchInvalidError
 from app.core.times import UtcDateTime
 from app.engine.duckdb import QueryEngine, QueryScope
 from app.engine.views import permitted_sources, scope_sources
 from app.meta.db import MetaDB
-from app.search.identity import identity_values
-from app.search.params import bind, compile_sql
+from app.search.params import bind, compile_sql, identity_values
 from app.search.saved import SavedSearch, SavedSearchIn, SavedSearchStore
 from app.search.schedules import ScheduleService
 
 router = APIRouter(tags=["searches"])
 
-# Auditors are read-only (SPEC 3.6): they run shared searches but do not author them.
-AuthorUser = Annotated[User, Depends(require_role("admin", "analyst"))]
 MAX_IMPORT_BYTES = 256 * 1024
 SERVER_FIELDS = ("schema_version", "owner_id", "created_at", "updated_at", "verified")
 
@@ -46,11 +41,6 @@ def _store(request: Request) -> SavedSearchStore:
     return store
 
 
-def _audit(request: Request, action: str, outcome: str, user: User, detail: dict[str, Any]) -> None:
-    auth: AuthService = request.app.state.auth
-    auth.audit.write(action, outcome, user.user_id, client_ip(request), detail)  # type: ignore[arg-type]  # outcome literal checked by callers
-
-
 @router.get("/searches")
 async def list_searches(
     request: Request, user: CurrentUser, tag: str | None = None
@@ -63,32 +53,27 @@ async def get_search(search_id: str, request: Request, user: CurrentUser) -> Sav
     return await run_in_threadpool(_store(request).get, search_id, user)
 
 
+# Auditors are read-only (SPEC 3.6): they run shared searches but do not author them.
 @router.post("/searches", status_code=status.HTTP_201_CREATED)
-async def create_search(body: SavedSearchIn, request: Request, user: AuthorUser) -> SavedSearch:
+async def create_search(body: SavedSearchIn, request: Request, user: AnalystUser) -> SavedSearch:
     created = await run_in_threadpool(_store(request).create, body, user)
-    await run_in_threadpool(
-        _audit, request, "search.create", "success", user, {"search_id": body.id}
-    )
+    await audit(request, user, "search.create", {"search_id": body.id})
     return created
 
 
 @router.put("/searches/{search_id}")
 async def update_search(
-    search_id: str, body: SavedSearchIn, request: Request, user: AuthorUser
+    search_id: str, body: SavedSearchIn, request: Request, user: AnalystUser
 ) -> SavedSearch:
     updated = await run_in_threadpool(_store(request).update, search_id, body, user)
-    await run_in_threadpool(
-        _audit, request, "search.update", "success", user, {"search_id": search_id}
-    )
+    await audit(request, user, "search.update", {"search_id": search_id})
     # The editor's own schedules of this search take the change and note it (F37).
     schedules: ScheduleService = request.app.state.schedules
     for schedule_id in await run_in_threadpool(schedules.accept_search_change, search_id, user):
-        await run_in_threadpool(
-            _audit,
+        await audit(
             request,
-            "schedule.update",
-            "success",
             user,
+            "schedule.update",
             {"schedule_id": schedule_id, "definition_change": "saved search edited"},
         )
     return updated
@@ -97,13 +82,8 @@ async def update_search(
 @router.delete("/searches/{search_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_search(search_id: str, request: Request, user: CurrentUser) -> Response:
     removed = await run_in_threadpool(_store(request).delete, search_id, user)
-    await run_in_threadpool(
-        _audit,
-        request,
-        "search.delete",
-        "success",
-        user,
-        {"search_id": search_id, "owner_id": removed.owner_id},
+    await audit(
+        request, user, "search.delete", {"search_id": search_id, "owner_id": removed.owner_id}
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -156,10 +136,10 @@ async def run_search(
             "error": type(exc).__name__,
             "sources_in_scope": "all" if sources is None else sources,
         }
-        await run_in_threadpool(_audit, request, "search.run", "failure", user, detail)
+        await audit(request, user, "search.run", detail, "failure")
         raise
     detail |= {"rows": len(result.rows), "sources_in_scope": result.sources}
-    await run_in_threadpool(_audit, request, "search.run", "success", user, detail)
+    await audit(request, user, "search.run", detail)
     return QueryResponse(
         columns=result.columns,
         rows=result.rows,
@@ -181,13 +161,8 @@ async def verify_search(
 ) -> SavedSearch:
     """Admins mark shared searches as verified Ask examples. Edits clear the mark."""
     updated = await run_in_threadpool(_store(request).set_verified, search_id, body.verified, admin)
-    await run_in_threadpool(
-        _audit,
-        request,
-        "search.verify",
-        "success",
-        admin,
-        {"search_id": search_id, "verified": body.verified},
+    await audit(
+        request, admin, "search.verify", {"search_id": search_id, "verified": body.verified}
     )
     return updated
 
@@ -202,9 +177,7 @@ def to_yaml(search: SavedSearch) -> str:
 @router.get("/searches/{search_id}/export")
 async def export_search(search_id: str, request: Request, user: CurrentUser) -> Response:
     search = await run_in_threadpool(_store(request).get, search_id, user)
-    await run_in_threadpool(
-        _audit, request, "search.export", "success", user, {"search_id": search_id}
-    )
+    await audit(request, user, "search.export", {"search_id": search_id})
     return Response(
         to_yaml(search),
         media_type="application/yaml",
@@ -213,7 +186,7 @@ async def export_search(search_id: str, request: Request, user: CurrentUser) -> 
 
 
 @router.post("/searches/import", status_code=status.HTTP_201_CREATED)
-async def import_search(request: Request, user: AuthorUser) -> SavedSearch:
+async def import_search(request: Request, user: AnalystUser) -> SavedSearch:
     raw = await request.body()
     if len(raw) > MAX_IMPORT_BYTES:
         raise PayloadTooLargeError(f"Imports are limited to {MAX_IMPORT_BYTES // 1024} KB")
@@ -235,7 +208,5 @@ async def import_search(request: Request, user: AuthorUser) -> SavedSearch:
             f"Invalid saved search: {exc.errors()[0].get('msg', 'invalid')}"
         ) from exc
     created = await run_in_threadpool(_store(request).create, spec, user)
-    await run_in_threadpool(
-        _audit, request, "search.import", "success", user, {"search_id": spec.id}
-    )
+    await audit(request, user, "search.import", {"search_id": spec.id})
     return created

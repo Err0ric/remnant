@@ -23,11 +23,10 @@ from app.engine.views import permitted_sources, scope_sources
 from app.enrich.geoip import GeoIP
 from app.enrich.intel import ThreatIntel
 from app.meta.db import MetaDB
-from app.search.entities import CLASS_NAMES
+from app.search.entity_graph import CLASS_NAMES
 from app.search.facet_days import Newest, newest_with_matches
-from app.search.identity import identity_values
 from app.search.newest import newest_first
-from app.search.params import IDENTITY_PARAMS, RESERVED, compile_sql, placeholders
+from app.search.params import IDENTITY_PARAMS, RESERVED, compile_sql, identity_values, placeholders
 from app.search.presets import presets
 from app.search.refine import refine_sql
 from app.search.simple import MAX_TEXT, compile_search
@@ -178,12 +177,14 @@ async def _run_audited(
     action: str,
     extra: dict[str, object] | None = None,
     max_rows: int | None = None,
+    held: list[str] | None = None,
 ) -> QueryResult:
     engine: QueryEngine = request.app.state.engine
     auth: AuthService = request.app.state.auth
     meta: MetaDB = request.app.state.meta
     # Scope comes from the caller's grants; the client list can only narrow it (rule 13).
-    allowed = await run_in_threadpool(permitted_sources, meta, user)
+    # `held`: for a query made earlier, the sources the caller could read then.
+    allowed = scope_sources(await run_in_threadpool(permitted_sources, meta, user), held)
     sources = scope_sources(allowed, body.sources)
     scope = QueryScope(sources=sources, start=body.start, end=body.end)
     detail: dict[str, object] = {

@@ -21,10 +21,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-import app.alerts.net as net
-from app.alerts.net import Egress, configure_egress
+import app.core.egress as net
 from app.alerts.send import post
 from app.core.config import NetworkConfig
+from app.core.egress import Egress, configure_egress
 from app.ingest.connectors.anthropic import AnthropicClient
 from app.ingest.connectors.base import ConnectorError
 

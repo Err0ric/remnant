@@ -42,7 +42,7 @@ ACTION = "dashboard.view"
 LOAD_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
 OVERVIEW = "overview"
 AI_WATCH = "ai_watch"  # the Dashboard's AI Watch, when it names no one (see below)
-# The sections of `app.search.dashboard.PARTS` and its `Window` values (a test checks);
+# The sections of `app.search.dashboard_sections.PARTS` and its `Window` values (a test checks);
 # not imported, as `app.meta` imports no search module.
 KNOWN_PARTS = frozenset(("identity", "attacks", "detections", OVERVIEW, AI_WATCH))
 WINDOWS = frozenset(("24h", "7d", "30d"))

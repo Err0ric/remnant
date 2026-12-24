@@ -1,4 +1,4 @@
-import { stamp } from "@/features/overview/time";
+import { stamp } from "@/lib/time";
 import { zoneIfRepeated } from "@/lib/localTime";
 
 interface WhenProps {

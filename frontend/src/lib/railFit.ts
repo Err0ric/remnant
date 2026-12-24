@@ -15,12 +15,12 @@ export function useWindowHeight(): number {
 export const ROW_STEP = 30;
 export const REGION_STEP = 40;
 
-/** How many rows of Recent or Pinned fit (DESIGN.md 5): five from 700px tall, three from
- * 620px, none below, each threshold raised by `above` px of rows that give way later, so
+/** How many rows of Recent or Pinned fit (DESIGN.md 5): five from 753px tall, three from
+ * 673px, none below, each threshold raised by `above` px of rows that give way later, so
  * the rail never scrolls. */
 export function fitRows(height: number, above: number): number {
-  if (height >= 700 + above) return 5;
-  if (height >= 620 + above) return 3;
+  if (height >= 753 + above) return 5;
+  if (height >= 673 + above) return 3;
   return 0;
 }
 
@@ -40,8 +40,8 @@ export function railFit(
 }
 
 /** The current page's tab rows on a window `height` tall: all of them, or none once the
- * pages and the tabs no longer fit (from 470px tall the pages alone fit, plus 30px a row).
+ * pages and the tabs no longer fit (from 536px tall the pages alone fit, plus 30px a row).
  * They give way last, after Recent and Pinned, so the rail never scrolls. */
 export function fitTabs(height: number, tabRows: number): number {
-  return height >= 470 + tabRows * ROW_STEP ? tabRows : 0;
+  return height >= 536 + tabRows * ROW_STEP ? tabRows : 0;
 }

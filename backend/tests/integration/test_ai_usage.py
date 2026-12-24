@@ -11,10 +11,10 @@ from typing import Any
 import pytest
 
 from app.ai.catalog import NON_USAGE
+from app.ai.identity import people
 from app.ai.usage import ServiceUse
 from app.engine.duckdb import QueryScope
 from app.engine.views import permitted_sources
-from app.search.identity import people
 from tests.integration.test_schedules import NOW, make_lab
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "fixtures"))
@@ -225,14 +225,26 @@ def test_review_is_admin_only_audited_and_applied(lab: dict[str, Any]) -> None:
         headers=h,
     )
     assert bad.status_code == 422
+    assert a.delete("/api/ai/services/internal_llm", headers=h).status_code == 204
+    admin_id = a.get("/api/auth/state").json()["user"]["user_id"]
     with lab["app"].state.meta.connect() as con:
-        actions = [
-            r[0]
+        rows = [
+            (r[0], r[1], r[2], json.loads(r[3]))
             for r in con.execute(
-                "SELECT action FROM audit_log WHERE action LIKE 'ai.%' ORDER BY audit_id"
+                "SELECT action, outcome, user_id, detail FROM audit_log WHERE action IN"
+                " ('ai.service_change', 'ai.mcp_change') ORDER BY audit_id"
             )
         ]
-    assert actions.count("ai.service_change") == 2 and "ai.mcp_change" in actions
+    added_def = {"id": "internal_llm", "name": "Internal LLM", "vendor": "", "kind": "chat",
+                 "domains": ["example.com"]}  # fmt: skip
+    change, ok = "ai.service_change", "success"
+    assert rows == [
+        (change, ok, admin_id,
+         {"service_id": "chatgpt", "from": "unreviewed", "to": "not_approved"}),
+        ("ai.mcp_change", ok, admin_id, {"pattern": "git*", "to": "approved"}),
+        (change, ok, admin_id, {"service_id": "internal_llm", "added": added_def}),
+        (change, ok, admin_id, {"service_id": "internal_llm", "removed": True}),
+    ]  # fmt: skip
 
 
 def test_scope_follows_source_groups(lab: dict[str, Any]) -> None:

@@ -1,7 +1,8 @@
 import { act, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FilterBar, TIME_PRESETS, type Segment } from "@/components/FilterBar";
+import { FilterBar, type Segment } from "@/components/FilterBar";
+import { TIME_PRESETS } from "@/lib/timeWindow";
 import { useFilters } from "@/lib/filters";
 
 const STATES: Segment<"open" | "closed">[] = [

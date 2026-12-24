@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
-from app.api.access import client_ip
+from app.api.access import client_ip, still_may
 from app.api.ask import AskProvider, AskUser, _enabled, _one_at_a_time
 from app.api.cancel import watch_disconnect
 from app.auth.service import AuthService
@@ -92,6 +92,7 @@ async def explain(body: ExplainRequest, request: Request, user: AskUser) -> Expl
     await run_in_threadpool(
         auth.audit.write, "explain.request", "success", user.user_id, client_ip(request), detail
     )
+    await still_may(request, allowed)
     return ExplainResponse(
         claims=[
             ClaimOut(text=c.text, event_ids=c.event_ids, verified=c.verified) for c in out.claims

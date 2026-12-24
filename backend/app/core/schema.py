@@ -208,11 +208,6 @@ COLUMNS: Final[tuple[Column, ...]] = (
 COLUMN_NAMES: Final[tuple[str, ...]] = tuple(c.name for c in COLUMNS)
 COLUMNS_BY_NAME: Final[dict[str, Column]] = {c.name: c for c in COLUMNS}
 
-PARSE_STATUSES: Final[frozenset[str]] = frozenset(
-    {"ok", "partial", "envelope_only", "failed", "template_missing"}
-)
-CLASSIFICATIONS: Final[frozenset[str]] = frozenset({"local_only", "cloud_allowed"})
-
 
 def get_column(name: str) -> Column:
     """Return a column by name or raise KeyError."""
