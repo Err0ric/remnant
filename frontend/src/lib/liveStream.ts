@@ -85,7 +85,15 @@ export async function followLive(o: LiveOptions): Promise<void> {
 
 /** One server-sent event of the Live page, `/api/live/stream` (ADR-0059). */
 export type LiveTabEvent =
-  | { type: "start"; now: string; behind_s: number }
+  | {
+      type: "start";
+      now: string;
+      behind_s: number;
+      /** This open page, for the list of its events. */
+      page: string;
+      /** The same as before while the viewer's access is. */
+      access: string;
+    }
   | { type: "counts"; seconds: FlowSecond[] }
   | ({ type: "summary" } & LiveSummary)
   | { type: "end"; reason: "access" | "error" | "restart"; message: string };

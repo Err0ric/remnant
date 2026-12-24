@@ -1,13 +1,15 @@
-"""The Live page (ADR-0059): its shared stream, the seconds of a replay, and the
-rows of what was clicked. Router only; the check is `search/live_tab.py`."""
+"""The Live page (ADR-0059): its shared stream, the seconds of a replay, and the list of
+events under the picture. Router only; the check is `search/live_tab.py`."""
 
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime, timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
@@ -18,24 +20,33 @@ from app.api.live import _sse
 from app.api.query import QueryResponse
 from app.auth.users import User
 from app.core import clock
-from app.core.errors import ParamInvalidError
-from app.core.times import UtcDateTime
+from app.core.errors import ConflictError, ForbiddenError, ParamInvalidError
+from app.core.times import UtcDateTime, utc_of
 from app.engine.sqltext import lit
 from app.engine.views import permitted_sources
 from app.search import flow, live_tab
 from app.search import live as lv
+from app.search.entity_graph import class_name
 
 router = APIRouter(tags=["dashboards"])
 MAX_VALUE = 500
 Value = Annotated[str, Query(max_length=MAX_VALUE)]
 
 
-class PickedRows(QueryResponse):
-    # The same events for Logs, and the range to read them in: wider than the minute, since
-    # Logs goes by an event's own time and a late one is drawn when it arrived.
+class Placed(BaseModel):
+    """Where the picture draws one event of the list: its second, how many events that
+    second has in all (a flood lists only some of them), its lane, and its outcome."""
+
+    t: datetime
+    of: int
+    kind: str
+    outcome: str | None
+
+
+class ListedRows(QueryResponse):
+    placed: list[Placed]  # one for each row
+    # The same events for Logs, with `{from}` and `{to}` to fill.
     drill: str
-    reads_from: datetime
-    reads_to: datetime
 
 
 async def _key(request: Request, user: User) -> live_tab.Key:
@@ -81,7 +92,10 @@ async def stream(request: Request, user: CurrentUser) -> StreamingResponse:
     `live.stop`."""
     key = await _key(request, user)
     boards: live_tab.Boards = request.app.state.live_boards
-    detail: dict[str, object] = {"sources_in_scope": _scope(key), "names_shown": key.named}
+    page = str(uuid.uuid4())
+    detail: dict[str, object] = {
+        "page": page, "sources_in_scope": _scope(key), "names_shown": key.named,
+    }  # fmt: skip
     places: lv.LiveRegistry = request.app.state.live
     places.enter_page(user.user_id)
     try:
@@ -93,9 +107,11 @@ async def stream(request: Request, user: CurrentUser) -> StreamingResponse:
     async def body() -> AsyncIterator[bytes]:
         began, seen, reason = time.monotonic(), 0, "disconnect"
         board = boards.join(key)
+        boards.pages[page] = live_tab.Page(user.user_id, key)
         try:
             yield _sse("start", {"now": clock.now().isoformat(),
-                                 "behind_s": flow.BEHIND.total_seconds()})  # fmt: skip
+                                 "behind_s": flow.BEHIND.total_seconds(),
+                                 "page": page, "access": key.mark})  # fmt: skip
             while not await request.is_disconnected():
                 now = await access_now(request, sql=False)
                 if now is None or _key_of(*now) != key:
@@ -123,6 +139,7 @@ async def stream(request: Request, user: CurrentUser) -> StreamingResponse:
                         await board.ticked.wait()
         finally:
             boards.leave(board)
+            del boards.pages[page]
             await audit(request, user, "live.stop", {
                 **detail, "reason": reason, "duration_s": round(time.monotonic() - began),
             })  # fmt: skip
@@ -152,30 +169,56 @@ async def seconds(
 async def rows(
     request: Request,
     user: SqlUser,
-    column: Literal["source", "kind", "who", "address"],
-    value: Annotated[list[Value], Query(max_length=20)],
+    page: Annotated[str, Query(max_length=64)],
     start: UtcDateTime,
     end: UtcDateTime,
+    column: Literal["source", "kind", "who", "address"] | None = None,
+    value: Annotated[list[Value], Query(max_length=20)] = [],  # noqa: B006  # FastAPI copies it
     rest: bool = False,
     bad: bool = False,
     source: Value | None = None,
-) -> PickedRows:
-    """The newest 50 events of what was clicked in the picture, for someone who may search
-    Logs: `value` is the row (a who as "person alice"), or with `rest` the rows it is none
-    of; `bad` keeps failed and denied ones, `source` one source."""
-    if not timedelta(0) < end - start <= live_tab.REPLAY_MAX:
-        raise ParamInvalidError("Up to 3 minutes at once")
-    named = can_view_people(user)
-    where = live_tab.pick_where(column, value, rest, named)
+) -> ListedRows:
+    """The events the picture draws from `start` until `end` (a minute at most), newest
+    first, for the open Live page `page` of someone who may search Logs; of a second with
+    more than 20, 20, failed, denied, and High ones first. With `column`, only what was
+    clicked: `value` is the row (a who as "person alice"), or with `rest` the rows it is none
+    of. `bad` keeps failed and denied ones, `source` one source. The page asks again as it
+    plays: each list is audited once, `query.view`, and ends with the page's `live.stop`."""
+    if not timedelta(0) < end - start <= live_tab.LIST_MAX:
+        raise ParamInvalidError("Up to a minute at once")
+    boards: live_tab.Boards = request.app.state.live_boards
+    opened = boards.pages.get(page)
+    if opened is None or opened.user_id != user.user_id:
+        raise ConflictError("This Live page is not open any more")
+    # The access the page was opened with, now and again once the events are read (row 9).
+    if await _key(request, user) != opened.key:
+        raise ForbiddenError(lv.MSG_ACCESS)
+    named = opened.key.named
+    where = "true" if column is None else live_tab.pick_where(column, value, rest, named)
     if bad:
         where += f"\n  AND {flow.columns(True)['_live_out']} IN ('failed', 'denied')"
     if source is not None:
         where += f"\n  AND source_id = {lit(source)}"
-    sql = _fill(live_tab.rows_sql(where, named), start, end)
+    now = clock.now()
+    recent = start >= now - live_tab.LAST - live_tab.REPLAY_MAX and end <= now
     try:
         since, until = start - lv.LOOKBACK, end + timedelta(days=1)
     except OverflowError as exc:
         raise ParamInvalidError("No such time") from exc
-    newest = f"{sql}\nLIMIT {live_tab.ROWS_LISTED}"
-    got = await _rows(request, user, newest, "live.rows", since, until)
-    return PickedRows(**dict(got), drill=sql, reads_from=since, reads_to=until)
+    sql = _fill(live_tab.list_sql(where, named), start, end)
+    # Only what the page can play goes on without a row of its own.
+    got = await _rows(request, user, sql, "live.rows", since, until,
+                      detail={"page": page}, quiet=recent and where in opened.asked)  # fmt: skip
+    if recent:
+        opened.asked.add(where)
+    now_may = await access_now(request, sql=True)
+    if now_may is None or _key_of(*now_may) != opened.key:
+        raise ForbiddenError(lv.MSG_ACCESS)
+    own, found = 4, cast(list[list[Any]], got.rows)  # its own columns, before the event's
+    placed = [
+        Placed(t=utc_of(t), of=n, kind=class_name(uid), outcome=out) for t, n, uid, out, *_ in found
+    ]
+    return ListedRows(
+        **{**dict(got), "columns": got.columns[own:], "rows": [r[own:] for r in found]},
+        placed=placed, drill=live_tab.rows_sql(where, named),
+    )  # fmt: skip

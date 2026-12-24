@@ -4,12 +4,13 @@ everyone signed in, in their own scope; changing watched devices is for administ
 Router only."""
 
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.ai.watch import AiWatch
 from app.alerts.external_cap import MAX_TARGETS
 from app.api.access import AdminUser, CurrentUser, client_ip
 from app.api.ai_watch import FailingOut, failing_out
@@ -23,6 +24,8 @@ from app.search.health import HealthService
 from app.search.rollup_status import status as rollup_status
 
 router = APIRouter(tags=["health"])
+# The check of new events follows the clock by a few minutes: past this it is behind.
+AI_WATCH_BEHIND = timedelta(minutes=15)
 
 
 class DeviceOut(BaseModel):
@@ -99,6 +102,17 @@ class BackupHealthOut(BaseModel):
     reason: str | None
 
 
+class SpanOut(BaseModel):
+    start: datetime
+    end: datetime
+
+
+class AiWatchBehindOut(BaseModel):
+    behind: bool
+    checked_to: datetime
+    skipped: list[SpanOut]
+
+
 class HealthOut(BaseModel):
     devices: list[DeviceOut]
     agents: list[AgentOut]
@@ -114,6 +128,9 @@ class HealthOut(BaseModel):
     # refreshes, and a step at start that waits for the next start (the backup before the
     # alert rewrite): when they started failing and why; for administrators only.
     background_failures: list[FailingOut] = []
+    # How far AI Watch has read new events when that is far behind, and what it had to leave
+    # out in the last 7 days; for administrators only, null when neither.
+    ai_watch_behind: AiWatchBehindOut | None = None
     # Scheduled backups (handoff item 8): the last run, its age, size, and result. For
     # administrators only (Settings > System); null for everyone else.
     backup: BackupHealthOut | None = None
@@ -173,6 +190,7 @@ async def health_checks(request: Request, user: CurrentUser) -> HealthOut:
         rollups=await run_in_threadpool(_rollups, request) if system else [],
         client_errors=_client_errors(request) if admin else [],
         background_failures=_failing(request) if admin else [],
+        ai_watch_behind=await run_in_threadpool(_ai_watch_behind, request) if admin else None,
         backup=await run_in_threadpool(_backup, request) if system else None,
     )
 
@@ -232,6 +250,20 @@ async def put_backup_settings(
         client_ip(request),
     )  # fmt: skip
     return await run_in_threadpool(_settings_out, request)
+
+
+def _ai_watch_behind(request: Request) -> AiWatchBehindOut | None:
+    watch: AiWatch = request.app.state.ai_watch
+    got = watch.progress()
+    if got is None or not request.app.state.config.schedules.enabled:
+        return None
+    behind = watch.now() - got.upto > AI_WATCH_BEHIND
+    if not behind and not got.skipped:
+        return None
+    return AiWatchBehindOut(
+        behind=behind, checked_to=got.upto,
+        skipped=[SpanOut(start=a, end=b) for a, b in got.skipped],
+    )  # fmt: skip
 
 
 def _failing(request: Request) -> list[FailingOut]:

@@ -27,6 +27,7 @@ import {
   type PageId,
 } from "@/lib/route";
 import { SpeedTable } from "./SpeedTable";
+import { AiWatchBehind } from "./AiWatchBehind";
 import { BackgroundFailures } from "./BackgroundFailures";
 import { EntityLink } from "@/components/EntityLink";
 import { openGaps } from "./flow";
@@ -598,6 +599,9 @@ export function HealthPage({ isAdmin, scope = "health" }: HealthPageProps) {
         {o && scope !== "system" ? <StatusLine overview={o} now={now} /> : null}
         {isAdmin && checks.data?.background_failures?.length ? (
           <BackgroundFailures rows={checks.data.background_failures} now={now} />
+        ) : null}
+        {isAdmin && checks.data?.ai_watch_behind ? (
+          <AiWatchBehind info={checks.data.ai_watch_behind} now={now} />
         ) : null}
         {isAdmin && checks.data?.client_errors?.length ? (
           <BrowserErrors rows={checks.data.client_errors} now={now} />

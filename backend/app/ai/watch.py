@@ -17,6 +17,7 @@ sightings are kept, so restarts do not repeat alerts.
 from __future__ import annotations
 
 import json
+import time as timer
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
@@ -39,9 +40,22 @@ from app.ai.usage import (
     WHO_EXPR,
     _values,
 )
-from app.ai.watch_base import AGENT_CHECK_EVERY, LOOKBACK_FIRST_RUN, WatchBase, _parse, device_list
+from app.ai.watch_base import (
+    AGENT_CHECK_EVERY,
+    LOOKBACK_FIRST_RUN,
+    SLICE,
+    WatchBase,
+    _parse,
+    device_list,
+)
 from app.alerts.external_cap import MAX_TARGETS
-from app.core.errors import ParamInvalidError, log_detail
+from app.core.errors import (
+    AppError,
+    ParamInvalidError,
+    QueryMemoryError,
+    QueryTimeoutError,
+    log_detail,
+)
 from app.core.net import is_ip
 from app.engine.ai_hosts import counted_row
 from app.engine.duckdb import QueryScope
@@ -49,7 +63,16 @@ from app.engine.persons import person_sql
 
 log = structlog.get_logger(__name__)
 
-BATCH = 20_000  # rows read per check; the cursor moves past what was read
+BATCH = 20_000  # rows read per slice; the cursor moves past what was read
+LEAST = timedelta(minutes=1)  # a slice too heavy to read is cut down to this
+GIVE_UP = 5  # tries at the smallest slice before it is left out, which Health says
+CATCH_UP_S = 10.0  # seconds a round may spend on slices; the next one goes on
+# With nothing newer the cursor follows the clock this far behind: a line is written a
+# little after the time it carries as received.
+SETTLED = timedelta(minutes=5)
+RETRY = timedelta(seconds=30)
+RETRY_MAX = timedelta(minutes=30)
+SKIPPED = "ai.watch_skipped"  # its audit row: the times a check left out
 REVIEW_WINDOW = timedelta(days=7)
 WORK_DAYS = (0, 1, 2, 3, 4)
 
@@ -72,6 +95,14 @@ class WatchSettings:
 
     def hours(self, tz: str) -> flags.WorkingHours:
         return flags.hours(self.work_days, self.work_start, self.work_end, tz)
+
+
+@dataclass(frozen=True, slots=True)
+class Progress:
+    """How far the check of new events has read, and what it left out in REVIEW_WINDOW."""
+
+    upto: datetime
+    skipped: list[tuple[datetime, datetime]]
 
 
 @dataclass(slots=True)
@@ -218,6 +249,8 @@ class AiWatch(WatchBase):
         panel."""
         sent = 0
         for step, run in self._steps():
+            if self._waits(f"ai_watch.{step}"):
+                continue
             try:
                 sent += run()
             except Exception as exc:  # one step failing must not stop the others
@@ -238,16 +271,30 @@ class AiWatch(WatchBase):
     def check_now(self) -> list[tuple[str, str | None]]:
         """Every step at once, the hourly ones included, for "Check now" on Health:
         (step, None when it worked or the safe error detail)."""
+        self._now = True
         self._reviewed_at = self._detected_at = None
         with self._meta.connect() as con:
             con.execute("UPDATE ai_watch SET agents_checked_at = NULL WHERE id = 1")
-        self.tick()
+        try:
+            self.tick()
+        finally:
+            self._now = False
         failing = {f.job: f for f in self.jobs.failing("ai_watch.")}
         out: list[tuple[str, str | None]] = []
         for step in self.STEPS:
             f = failing.get(f"ai_watch.{step}")
             out.append((step, None if f is None else describe(f.error, f.engine_error, f.detail)))
         return out
+
+    def _waits(self, job: str) -> bool:
+        """A step that failed is tried in the next two rounds, then after 1, 2, 4 minutes and so on
+        up to RETRY_MAX: one that fails for a while must not load the server at every round."""
+        failing = {f.job: f for f in self.jobs.failing(job)}
+        f = failing.get(job)
+        if f is None or f.count < 3 or self._now:
+            return False
+        wait = min(RETRY * 2 ** min(f.count - 2, 10), RETRY_MAX)
+        return bool(self._clock().astimezone(UTC) - f.last_at < wait)
 
     def _steps(self) -> list[tuple[str, Callable[[], int]]]:
         s = self.settings()
@@ -275,9 +322,7 @@ class AiWatch(WatchBase):
             )
             row = con.execute("SELECT cursor FROM ai_watch WHERE id = 1").fetchone()
         since = _parse(row["cursor"] if row else None) or now - LOOKBACK_FIRST_RUN
-        scope = QueryScope(sources=None)
-        rows = self._engine.run(self._sql(since), scope, timeout_s=30.0).rows
-        newest = since
+        rows, upto = self._new_rows(since, now)
         services = {sv.id: sv for sv in self._catalog.services()}
         rules = self._catalog.mcp_rules()
         fresh_ai: list[str] = []
@@ -289,8 +334,6 @@ class AiWatch(WatchBase):
         review: dict[tuple[str, str], _Review] = {}
         for src, kind, name, who, machine, observed, sens, ip in rows:
             seen = _parse(str(observed)) if observed is not None else None
-            if seen and seen > newest:
-                newest = seen
             subject = str(who or machine or "unknown")
             if kind == "sensitive":
                 counts = sensitive.setdefault(subject, {})
@@ -349,8 +392,81 @@ class AiWatch(WatchBase):
             self._alert("ai_sensitive", lines, s.target_ids, since, now, "high")
             sent += 1
         with self._meta.connect() as con:
-            con.execute("UPDATE ai_watch SET cursor = ? WHERE id = 1", (newest.isoformat(),))
+            con.execute("UPDATE ai_watch SET cursor = ? WHERE id = 1", (upto.isoformat(),))
         return sent
+
+    def _new_rows(self, since: datetime, now: datetime) -> tuple[list[list[Any]], datetime]:
+        """The rows of AI use received after `since`, oldest first, and the time they are read
+        up to, where the next check goes on: a slice at a time, for as long as a round may
+        take. A slice too heavy for the server is tried again smaller. Raises only when
+        nothing at all could be read."""
+        began, at, rows = timer.monotonic(), since, list[list[Any]]()
+        while True:
+            upto = at + self._slice
+            last = upto >= now  # with no end: every line received so far
+            try:
+                got = self._engine.run(
+                    self._sql(at, None if last else upto), QueryScope(sources=None), timeout_s=30.0
+                ).rows
+            except (QueryMemoryError, QueryTimeoutError) as exc:
+                end = max(at, now) if last else upto
+                if self._too_heavy(at, end, exc):
+                    at = end  # left out, and said so
+                elif at == since:
+                    raise
+                break
+            self._slice, self._tries = min(self._slice * 2, SLICE), 0
+            newest = max((t for r in got if (t := _parse(str(r[5])))), default=at)
+            if len(got) == BATCH:
+                # Cut at the limit: the last instant may be cut in the middle, so it is read
+                # again, unless it is all there is.
+                whole = [r for r in got if _parse(str(r[5])) != newest]
+                got = whole or got
+                at = max(t for r in got if (t := _parse(str(r[5]))))
+            else:
+                at = max(newest, now - SETTLED, at) if last else upto
+            rows += got
+            if last or len(rows) >= BATCH or timer.monotonic() - began > CATCH_UP_S:
+                break
+        return rows, at
+
+    def _too_heavy(self, at: datetime, upto: datetime, exc: AppError) -> bool:
+        """After a slice the server could not read: a smaller one next time. At the smallest,
+        after GIVE_UP tries, True: it is left out, in the audit log and on Health."""
+        if upto - at > LEAST:
+            self._slice = max((upto - at) / 4, LEAST)
+            return False
+        self._tries += 1
+        if self._tries < GIVE_UP:
+            return False
+        self._tries = 0
+        log.warning("ai_watch.skipped", start=at.isoformat(), end=upto.isoformat(),
+                    **log_detail(exc))  # fmt: skip
+        self._audit.write(
+            SKIPPED, "failure", None, None,
+            {"start": at.isoformat(), "end": upto.isoformat(), "reason": type(exc).__name__},
+        )  # fmt: skip
+        return True
+
+    def progress(self) -> Progress | None:
+        """How far the check of new events has read, for Health; None before the first."""
+        with self._meta.connect() as con:
+            row = con.execute("SELECT cursor FROM ai_watch WHERE id = 1").fetchone()
+            left = con.execute(
+                "SELECT detail FROM audit_log WHERE action = ? AND ts > ? ORDER BY audit_id",
+                (SKIPPED, (self._clock().astimezone(UTC) - REVIEW_WINDOW).isoformat()),
+            ).fetchall()
+        upto = _parse(row["cursor"] if row else None)
+        if upto is None:
+            return None
+        skipped = [json.loads(r["detail"]) for r in left]
+        return Progress(
+            upto,
+            [
+                (datetime.fromisoformat(d["start"]), datetime.fromisoformat(d["end"]))
+                for d in skipped
+            ],
+        )
 
     def _reconcile(self, now: datetime) -> None:
         if self._usage is None or self._items is None:
@@ -536,15 +652,17 @@ class AiWatch(WatchBase):
             )
             return cur.rowcount == 1
 
-    def _sql(self, since: datetime) -> str:
+    def _sql(self, since: datetime, upto: datetime | None = None) -> str:
         pairs = self._catalog.domain_table()
         after = f"time_observed > {_ts(since)}"
+        if upto is not None:
+            after += f" AND time_observed <= {_ts(upto)}"
         # A DNS record's line kind by its source's whole day, not by the rows after the
         # cursor: a check that reads a lookup's answers after its query (read last time)
         # must still see that query (D294). From the day before the cursor's, so a line that
         # arrives a little late is decided with its day too.
         day = datetime.combine(since.astimezone(UTC).date() - timedelta(days=1), time(0), UTC)
-        kind = counted_row(_ts(day), _ts(self._clock() + timedelta(days=1)))
+        kind = counted_row(_ts(day), _ts((upto or self._clock()) + timedelta(days=1)))
         return f"""
 SELECT * FROM (
 WITH cat(service_id, domain) AS (VALUES {_values(pairs)}),

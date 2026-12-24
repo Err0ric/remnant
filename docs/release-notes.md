@@ -6,6 +6,53 @@
 
 <!-- unreleased:end -->
 
+## v0.5.1 (2026-12-24)
+
+### What you will notice
+
+- **The latest logs on Live.** Under the picture is a running list of the events themselves, newest at the top, in step with the picture. A click opens one down to the raw line, and the list stands still while you read. On busy servers it lists up to 20 events of each second, failed and denied first, and says how many there were.
+- **AI Watch catches up.** On a server with many events and little AI use, its check of new events could fall behind, never recover, and fill the temporary disk space at every try. It now reads an hour at a time. Health tells administrators how far behind it is and which minutes it had to leave out, if any.
+- **Older AI alerts can arrive together** after the update, if AI Watch had fallen behind.
+
+### Before you upgrade
+
+- **Back up first** (`docs/install/backup.md`), or take a VM or container snapshot. On a systemd install, the backup command printed in v0.5.0 and earlier stops with "Permission denied" when run from a home folder: use the one in this version's `docs/install/backup.md`, or put `cd /var/lib/remnant && ` before `exec` in the older one.
+- **systemd install.** `sudo sh /opt/remnant/scripts/update-systemd.sh` (add `--aide` with AIDE). Then open Health and Logs and check that sources are flowing.
+- **Docker Compose.** Use the update command in `docs/install/team-vm.md`, Docker Compose.
+- **From v0.5.0** there are no database changes and no new settings.
+- **From v0.4.0 or older,** read "Before you upgrade" of each version in between as well.
+
+### Rolling back
+
+- **systemd install.** `sudo sh /opt/remnant/scripts/update-systemd.sh --rollback` (add `--aide` with AIDE) goes back one update, to the version you updated from.
+- **Docker Compose and single user from source:** `docs/install/team-vm.md` and `docs/install/single-user.md`, rolling back.
+- **Back to v0.5.0** nothing has to be changed first, and a backup made on v0.5.1 can be restored there. AI Watch goes on from where it had read to, and can fall behind again as before. Live has no running list.
+- **Back to v0.4.0 or older:** follow "Rolling back" of v0.5.0 too.
+
+### All changes since v0.5.0
+
+Each note below as it was written when its change was merged, newest first.
+
+### AI Watch catches up step by step (2026-12-24)
+
+- AI Watch reads new events an hour at a time. Before, a check that failed was tried again over everything since the last good one, so on a busy server it could fall behind and never recover, while it filled the temporary disk space at every try.
+- Its place now moves on also when an hour holds no AI use. That was how it fell behind on servers with little AI use and many events, or where the source that showed AI use stopped sending.
+- A check that keeps failing waits longer between tries, up to 30 minutes.
+- Health tells administrators how far behind AI Watch is, and which minutes it had to leave out, if any. Each one is also in the audit log.
+- The backup, setup link, and password commands for a systemd install run from the data folder. From a home folder they stopped with "Permission denied" on `config/app.yaml`.
+- What you will notice: if AI Watch had fallen behind, Health says so and it catches up by itself; alerts for AI use it had not read yet can arrive together.
+- What changes for existing installs: nothing to do; no data, settings, or update steps change.
+
+### Live lists the latest logs under the picture (2026-12-24)
+
+- The Live page has a running list of the events themselves, newest at the top. A row appears when the picture reaches it, and a click opens it down to the raw line.
+- Filters, a click in the picture, Pause, and a moment played again work on the picture and the list together. A click used to list the newest 50 once; the list now goes on.
+- The list stands still while you read it: new rows are counted at its top until you press Show.
+- On busy servers it lists up to 20 events of each second, failed and denied first, and says how many there were.
+- Everyone sees only events from sources they may read. When someone's access changes, the list is emptied.
+- What you will notice: on Live, the space under the picture fills with the latest logs, so you can look back at one you just saw go by.
+- What changes for existing installs: nothing to do; no data, settings, or update steps change.
+
 ## v0.5.0 (2026-12-23)
 
 ### What you will notice

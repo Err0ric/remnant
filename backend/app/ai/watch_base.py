@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 
 AGENT_CHECK_EVERY = timedelta(hours=1)
 LOOKBACK_FIRST_RUN = timedelta(hours=1)
+# New events are read a slice of time at a time, so a check that has fallen behind catches
+# up step by step instead of reading everything since its last good one at once.
+SLICE = timedelta(hours=1)
 BLOCKED_LINE = " blocked or failed tool calls in an hour "  # in the line, for its severity
 ON_BURST = "mcp_failures on burst"  # an agent's hour whose rule 5 hit a burst item carries
 
@@ -97,6 +100,9 @@ class WatchBase:
         self._clock = clock
         # Which steps are failing, for Health and the AI Watch panel (owner, 2026-11-03).
         self.jobs = JobStatus()
+        self._now = False  # "Check now": a failing step does not wait for its next try
+        self._slice = SLICE  # what the next read of new events covers
+        self._tries = 0  # at the smallest slice
         self.stops: DetectionStops | None = None  # set by the app (D33 as amended)
 
     def now(self) -> datetime:

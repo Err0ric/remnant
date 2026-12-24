@@ -42,13 +42,18 @@ async def _rows(
     end: datetime | None = None,
     sources: list[str] | None = None,
     params: dict[str, object] | None = None,
+    detail: dict[str, object] | None = None,
+    quiet: bool = False,
 ) -> QueryResponse:
     """Runs the server's SQL as /api/query runs a person's: the caller's scope (a source
-    list only narrows it), the guard, enrichment, and an audit row."""
+    list only narrows it), the guard, enrichment, and an audit row (`quiet`: only when it
+    fails; `detail` adds to the row)."""
     body = QueryRequest.model_construct(
         sql=sql, start=start, end=end, sources=sources, params=params or {}
     )
-    result = await _run_audited(body, request, user, "query.view", {"view": view})
+    result = await _run_audited(
+        body, request, user, "query.view", {"view": view, **(detail or {})}, quiet=quiet
+    )
     return QueryResponse(
         columns=result.columns,
         rows=result.rows,

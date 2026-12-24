@@ -116,6 +116,10 @@ interface ResultsTableProps {
   fresh?: Set<string>;
   /** Told when a row opens or closes (Live holds new rows while one is open). */
   onOpenChange?: (open: boolean) => void;
+  /** Told whether the reader left the newest rows: a later page, or an order of their own. */
+  onReading?: (reading: boolean) => void;
+  /** Rows (event ids) whose value in one column is a warning, as failed or denied ones. */
+  warn?: { column: string; ids: ReadonlySet<string> };
   /** Times in the viewer's zone with UTC on hover, as Ask shows them (on by default since
    * 2026-11-08: Logs and Microsoft 365 tables showed raw UTC). False keeps UTC stamps. */
   localTimes?: boolean;
@@ -143,6 +147,8 @@ export function ResultsTable({
   geo,
   fresh,
   onOpenChange,
+  onReading,
+  warn,
   localTimes = true,
   labels,
   counted = false,
@@ -220,6 +226,8 @@ export function ResultsTable({
   const pages = Math.max(1, Math.ceil(result.rows.length / size));
   // And a shorter one never leaves the table on a page it does not have.
   const page = Math.min(wanted, pages - 1);
+  const reading = page > 0 || sort !== null;
+  useEffect(() => onReading?.(reading), [onReading, reading]);
   const ordered = useMemo(
     () => (sort ? sortRows(result.rows, sort.index, sort.dir) : result.rows),
     [result.rows, sort],
@@ -391,6 +399,7 @@ export function ResultsTable({
                         "truncate pr-4",
                         c === "message" && "font-sans text-base",
                         row[i] === null && "text-text-muted",
+                        warn?.column === c && warn.ids.has(String(row[idIndex])) && "text-warn",
                       )}
                     >
                       {c === "severity_id" ? (

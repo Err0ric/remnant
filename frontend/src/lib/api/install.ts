@@ -148,6 +148,13 @@ export interface IntegrityStatus {
   settings: IntegritySettings;
 }
 
+/** AI Watch's check of new events: how far it has read, and the times it left out. */
+export interface AiWatchBehindInfo {
+  behind: boolean;
+  checked_to: string;
+  skipped: { start: string; end: string }[];
+}
+
 export interface HealthChecks {
   devices: WatchedDevice[];
   agents: AgentHealth[];
@@ -157,6 +164,8 @@ export interface HealthChecks {
   client_errors?: ClientErrorRow[];
   /** Background checks failing now (admins). */
   background_failures?: FailingJob[];
+  /** AI Watch far behind, or with something left out in the last 7 days (admins). */
+  ai_watch_behind?: AiWatchBehindInfo | null;
   /** Page rollups: counts and times only. */
   rollups?: RollupHealth[];
   /** Scheduled backups (handoff item 8). */

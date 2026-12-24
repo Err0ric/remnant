@@ -26,35 +26,42 @@ export interface LiveSummary {
   standing_out: StandingOut[];
 }
 
-/** What a click in the picture asks for: rows of one column, in a time. */
-export interface LivePick {
-  column: "source" | "kind" | "who" | "address";
-  /** A who as "person alice"; with `rest`, the rows it is none of. */
-  values: string[];
-  rest: boolean;
+/** Which events the list under the picture is of: those of the page's filters, or of them
+ * only what was clicked. */
+export interface LiveFilter {
   bad: boolean;
   source: string | null;
-  start: string;
-  end: string;
+  pick: {
+    column: "source" | "kind" | "who" | "address";
+    /** A who as "person alice"; with `rest`, the rows it is none of. */
+    values: string[];
+    rest: boolean;
+    /** One second (ms), where a mark was clicked. */
+    second?: number;
+  } | null;
 }
 
 export interface LiveRows extends QueryResult {
-  /** The same events for Logs, and the range to read them in: a late event is drawn when it
-   * arrived, and Logs goes by its own time. */
+  /** For each row, the second the picture draws it in, how many events that second has (a
+   * flood lists only some), its lane, and its outcome. */
+  placed: { t: string; of: number; kind: string; outcome: string | null }[];
+  /** The same events for Logs, with `{from}` and `{to}` to fill. */
   drill: string;
-  reads_from: string;
-  reads_to: string;
 }
 
 export default {
   liveSeconds: (start: string, end: string) =>
     request<{ seconds: FlowSecond[] }>(`/api/live/seconds?${new URLSearchParams({ start, end })}`),
-  liveRows: (p: LivePick) => {
-    const q = new URLSearchParams({ column: p.column, start: p.start, end: p.end });
-    for (const v of p.values.length ? p.values : [""]) q.append("value", v);
-    if (p.rest) q.set("rest", "true");
-    if (p.bad) q.set("bad", "true");
-    if (p.source !== null) q.set("source", p.source);
+  /** Up to a minute of the list's events, for the open Live page `page`. */
+  liveRows: (page: string, f: LiveFilter, start: string, end: string) => {
+    const q = new URLSearchParams({ page, start, end });
+    if (f.pick) {
+      q.set("column", f.pick.column);
+      for (const v of f.pick.values) q.append("value", v);
+      if (f.pick.rest) q.set("rest", "true");
+    }
+    if (f.bad) q.set("bad", "true");
+    if (f.source !== null) q.set("source", f.source);
     return request<LiveRows>(`/api/live/rows?${q}`);
   },
 };

@@ -48,11 +48,11 @@ docker compose exec app sh -c 'rm -rf /srv/data/.before-restore-*'
 
 ```bash
 sudo install -d -m 0700 -o remnant -g remnant /var/backups/remnant
-sudo -u remnant sh -c 'set -a; . /etc/remnant/remnant.env; set +a; exec /opt/remnant/backend/.venv/bin/app-admin "$@"' app-admin \
+sudo -u remnant sh -c 'set -a; . /etc/remnant/remnant.env; set +a; cd /var/lib/remnant && exec /opt/remnant/backend/.venv/bin/app-admin "$@"' app-admin \
   backup -o /var/backups/remnant/backup-$(date +%F).tar.gz
 ```
 
-The settings file is read by the `remnant` user, which may read it (mode 0640, group `remnant`). Reading it before `sudo` (for example `env $(grep ... remnant.env)`) runs as you, fails on the permissions, and the command then starts with no settings, silently.
+The settings file is read by the `remnant` user, which may read it (mode 0640, group `remnant`). Reading it before `sudo` (for example `env $(grep ... remnant.env)`) runs as you, fails on the permissions, and the command then starts with no settings, silently. The command runs from the data folder, as the service does: it looks for `config/app.yaml` in the folder it runs in, and in your home folder, which `remnant` may not open, it stops with "Permission denied".
 
 Restore: `systemctl stop remnant`, run the same command with `restore --replace <file>` instead of `backup -o <file>`, then `systemctl start remnant`.
 
@@ -91,7 +91,7 @@ Restore one (stop the server first; the current contents move to `.before-restor
 ```bash
 # systemd
 systemctl stop remnant
-sudo -u remnant sh -c 'set -a; . /etc/remnant/remnant.env; set +a; exec /opt/remnant/backend/.venv/bin/app-admin "$@"' app-admin \
+sudo -u remnant sh -c 'set -a; . /etc/remnant/remnant.env; set +a; cd /var/lib/remnant && exec /opt/remnant/backend/.venv/bin/app-admin "$@"' app-admin \
   restore --replace /var/lib/remnant/backups/scheduled-20261108T101500Z.tar.gz
 systemctl start remnant
 

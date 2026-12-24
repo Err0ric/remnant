@@ -20,6 +20,7 @@ from app.api.live_tab import PageStream
 from app.cli.client import Api, Credentials
 from app.cli.tui import Tui
 from app.core.errors import ConflictError, ParamInvalidError, QueryFailedError
+from app.engine.views import permitted_sources
 from app.search import flow, live_tab
 from tests.integration.test_dashboards import audit
 from tests.integration.test_live import _read
@@ -482,9 +483,23 @@ def test_a_page_that_could_not_be_audited_holds_no_place(
     assert not lab["app"].state.live.pages(lab["ids"]["ana"])
 
 
-def _rows(lab: dict[str, Any], who: str, column: str, value: list[str], **more: Any) -> Any:
+def _page(lab: dict[str, Any], who: str, name: str = "p") -> live_tab.Page:
+    """An open Live page of theirs, as its stream registers it."""
+    state = lab["app"].state
+    with state.meta.connect() as con:
+        (uid,) = con.execute("SELECT user_id FROM users WHERE username = ?", (who,)).fetchone()
+    user = state.auth.users.get(uid)
+    key = api_live_tab._key_of(user, permitted_sources(state.meta, user))
+    state.live_boards.pages[name] = page = live_tab.Page(user.user_id, key)
+    return page
+
+
+def _rows(lab: dict[str, Any], who: str, page: str = "p", **more: Any) -> Any:
+    pages = lab["app"].state.live_boards.pages
+    if page not in pages and (page := f"{page} {who}") not in pages:
+        _page(lab, who, page)
     span = {"start": (END - timedelta(minutes=1)).isoformat(), "end": END.isoformat()}
-    return _get(lab, who, "rows", column=column, value=value, **span, **more)
+    return _get(lab, who, "rows", page=page, **{**span, **more})
 
 
 def test_the_rows_of_a_pick_are_the_events_it_counts(lab: dict[str, Any]) -> None:
@@ -494,32 +509,79 @@ def test_the_rows_of_a_pick_are_the_events_it_counts(lab: dict[str, Any]) -> Non
         _event(at, actor_user_name=None, class_uid=None), _event(at, source="win_dc"),
         *_fail(END, 1, actor_user_name="bob"),
     ])  # fmt: skip
-    for column, value, more, n in [
-        ("who", ["person bob"], {}, 2),
-        ("who", ["person bob"], {"rest": True}, 3),
-        ("kind", ["Authentication"], {}, 4),
-        ("kind", ["Other"], {}, 1),
-        ("source", ["lin_auth"], {}, 4),
-        ("source", ["lin_auth"], {"bad": True}, 2),
-        ("address", ["192.0.2.7"], {"source": "win_dc"}, 1),
-        ("source", ["x' OR 1=1 --"], {}, 0),
+    for pick, n in [
+        ({}, 5),
+        ({"bad": True}, 2),
+        ({"source": "win_dc"}, 1),
+        ({"column": "who", "value": ["person bob"]}, 2),
+        ({"column": "who", "value": ["person bob"], "rest": True}, 3),
+        ({"column": "who", "rest": True}, 5),
+        ({"column": "kind", "value": ["Authentication"]}, 4),
+        ({"column": "kind", "value": ["Other"]}, 1),
+        ({"column": "source", "value": ["lin_auth"]}, 4),
+        ({"column": "source", "value": ["lin_auth"], "bad": True}, 2),
+        ({"column": "address", "value": ["192.0.2.7"], "source": "win_dc"}, 1),
+        ({"column": "source", "value": ["x' OR 1=1 --"]}, 0),
     ]:
-        res = _rows(lab, "admin", column, value, **more)
+        res = _rows(lab, "admin", **pick)
         assert res.status_code == 200, res.text
-        assert res.json()["row_count"] == n, (column, value, more)
-    assert _rows(lab, "admin", "kind", ["Class 1) OR (1"]).status_code == 400
-    assert _rows(lab, "ana", "source", ["win_dc"]).json()["row_count"] == 0
-    assert audit(lab, "query.view")[-1]["view"] == "live.rows"
+        assert res.json()["row_count"] == n, pick
+    assert _rows(lab, "admin", column="kind", value=["Class 1) OR (1"]).status_code == 400
+    assert _rows(lab, "ana", column="source", value=["win_dc"]).json()["row_count"] == 0
+
+
+def test_a_row_comes_with_the_second_the_picture_draws_it_in(lab: dict[str, Any]) -> None:
+    at = END - timedelta(seconds=30)
+    _write(lab, _ids([
+        _event(at, time=at - timedelta(seconds=400)),  # late: drawn when it arrived
+        *_fail(at + timedelta(seconds=5), 1, time=at),
+        _event(at - timedelta(seconds=9)),
+    ]))  # fmt: skip
+    got = _rows(lab, "admin").json()
+    placed = [(datetime.fromisoformat(p["t"]), p["kind"], p["outcome"]) for p in got["placed"]]
+    ok = placed[-1][2]
+    assert ok not in ("failed", "denied")
+    assert sorted(placed, key=lambda p: p[0], reverse=True) == placed
+    assert [t for t, *_ in placed] == [at, at, at - timedelta(seconds=9)]
+    assert sorted(str(o) for *_, o in placed) == sorted(["failed", str(ok), str(ok)])
+    seconds = live_tab.replay(
+        lab["app"].state.engine, ADMIN, END - timedelta(minutes=1), END, NOW, IdentityMap()
+    )
+    assert {s["t"]: s["n"] for s in seconds} == {
+        datetime.fromisoformat(p["t"]).isoformat(): p["of"] for p in got["placed"]
+    }
+    assert not [c for c in got["columns"] if c.startswith("_live")]
+    assert len(got["columns"]) == len(got["rows"][0])
+
+
+def test_a_flood_lists_some_of_each_second_and_every_failure_first(lab: dict[str, Any]) -> None:
+    at = END - timedelta(seconds=30)
+    _write(lab, _ids([
+        *_fail(at, 3), _event(at, severity_id=5), *[_event(at) for _ in range(400)],
+        *[_event(at + timedelta(seconds=1)) for _ in range(300)],
+        _event(at + timedelta(seconds=2)),
+    ]))  # fmt: skip
+    got = _rows(lab, "admin").json()
+    each: dict[str, list[dict[str, Any]]] = {}
+    for p in got["placed"]:
+        each.setdefault(p["t"], []).append(p)
+    assert [(len(ps), {p["of"] for p in ps}) for ps in each.values()] == [
+        (1, {1}), (20, {300}), (20, {404}),
+    ]  # fmt: skip
+    first = list(each.values())[-1]
+    assert sum(p["outcome"] == "failed" for p in first) == 3
+    assert 5 in [r[got["columns"].index("severity_id")] for r in got["rows"]]
 
 
 def test_a_viewer_without_names_cannot_pick_a_person(lab: dict[str, Any]) -> None:
     _write(lab, _fail(END - timedelta(seconds=30), 2, actor_user_name="bob"))
-    assert _rows(lab, "ana", "who", ["person bob"]).json()["row_count"] == 0
-    got = _rows(lab, "ana", "who", ["address 192.0.2.7"]).json()
-    assert got["row_count"] == 2 and "{{person" not in got["drill"]
-    assert "actor_user_name" in _rows(lab, "admin", "source", ["lin_auth"]).json()["columns"]
-    assert "actor_user_name" not in got["columns"] and "bob" not in str(got["rows"])
-    assert "actor_user_name" not in got["drill"].split("FROM")[0]
+    assert _rows(lab, "ana", column="who", value=["person bob"]).json()["row_count"] == 0
+    assert "actor_user_name" in _rows(lab, "admin").json()["columns"]
+    for pick in ({}, {"column": "who", "value": ["address 192.0.2.7"]}):
+        got = _rows(lab, "ana", **pick).json()
+        assert got["row_count"] == 2 and "{{person" not in got["drill"]
+        assert "actor_user_name" not in got["columns"] and "bob" not in str(got["rows"])
+        assert "actor_user_name" not in got["drill"].split("FROM")[0]
 
 
 def test_open_in_logs_finds_the_rows_that_were_listed(lab: dict[str, Any]) -> None:
@@ -531,11 +593,145 @@ def test_open_in_logs_finds_the_rows_that_were_listed(lab: dict[str, Any]) -> No
         _event(END + timedelta(seconds=20), time=at),
         _event(at),
     ]))  # fmt: skip
-    got = _rows(lab, "admin", "source", ["lin_auth"]).json()
-    body = {"sql": got["drill"], "start": got["reads_from"], "end": got["reads_to"]}
+    got = _rows(lab, "admin", column="source", value=["lin_auth"]).json()
+    start, end = END - timedelta(minutes=1), END
+    body = {
+        "sql": api_live_tab._fill(got["drill"], start, end),
+        "start": (start - timedelta(days=1)).isoformat(),
+        "end": (end + timedelta(days=1)).isoformat(),
+    }
     res = lab["admin"].post("/api/query", json=body, headers=lab["h"])
     assert res.status_code == 200, res.text
     assert got["row_count"] == res.json()["row_count"] == 5
+
+
+def test_each_viewer_is_listed_only_their_own_sources(lab: dict[str, Any]) -> None:
+    """Two people with Live open at once, on one check where their access is the same: each
+    list is read as its own viewer, and nobody reads through another's page."""
+    at = END - timedelta(seconds=30)
+    _write(lab, [_event(at, message="linux line"),
+                 _event(at, source="win_dc", message="windows line")])  # fmt: skip
+    for who in ("admin", "ana", "bob"):
+        _page(lab, who, who)
+    assert _rows(lab, "admin", "admin").json()["row_count"] == 2
+    for who in ("ana", "bob"):
+        got = _rows(lab, who, who)
+        assert got.json()["row_count"] == 1 and "windows line" not in got.text
+        # Named, picked by hand, or asked through the page of someone who may see it.
+        assert _rows(lab, who, who, source="win_dc").json()["rows"] == []
+        res = _rows(lab, who, "admin")
+        assert res.status_code == 409 and "line" not in res.text
+    assert _rows(lab, "ana", "bob").status_code == 409  # not even with the same access
+    assert not [p for p in vars(live_tab.Board)["__slots__"] if "row" in p]
+
+
+def test_an_auditor_without_sql_gets_no_rows(lab: dict[str, Any]) -> None:
+    _write(lab, [_event(END - timedelta(seconds=30))])
+    _page(lab, "aud", "p aud")
+    assert _rows(lab, "aud", "p aud").status_code == 403
+    path, on = "/api/settings/auditor-sql", {"enabled": True}
+    assert lab["admin"].put(path, json=on, headers=lab["h"]).status_code < 300
+    assert _rows(lab, "aud", "p aud").json()["row_count"] == 1
+
+
+@pytest.mark.parametrize("when", ["before", "while"])
+@pytest.mark.parametrize("what", ["source", "names", "sql", "sign-in"])
+def test_nothing_is_listed_once_access_is_taken_away(
+    lab: dict[str, Any], monkeypatch: pytest.MonkeyPatch, what: str, when: str
+) -> None:
+    """Before the read, or while it runs: the rows it found are not given."""
+    who = "aud" if what == "sql" else "ana"
+    uid, app, h = lab["ids"][who], lab["app"], lab["h"]
+    if what == "names":
+        lab["admin"].patch(f"/api/users/{uid}", json={"view_ai_people": True}, headers=h)
+    if what == "sql":
+        lab["admin"].put("/api/settings/auditor-sql", json={"enabled": True}, headers=h)
+    _write(lab, [_event(END - timedelta(seconds=30), message="a line", actor_user_name="bob")])
+    page = _page(lab, who, "open")
+    assert _rows(lab, who, "open").json()["row_count"] == 1
+
+    def take() -> None:
+        if what == "source":
+            path = f"/api/groups/{lab['gid']}/sources"
+            res = lab["admin"].put(path, json={"source_ids": []}, headers=h)
+        elif what == "names":
+            res = lab["admin"].patch(f"/api/users/{uid}", json={"view_ai_people": False}, headers=h)
+        elif what == "sql":
+            res = lab["admin"].put("/api/settings/auditor-sql", json={"enabled": False}, headers=h)
+        else:
+            with app.state.meta.connect() as con:
+                con.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+            return
+        assert res.status_code < 300, res.text
+
+    if when == "before":
+        take()
+    else:
+        run = type(app.state.engine).run
+
+        def then_taken_away(*args: Any, **more: Any) -> Any:
+            got = run(*args, **more)
+            if more.get("name") == "query.view":
+                assert "a line" in str(got.rows)  # it was read, while they still could
+                take()
+            return got
+
+        monkeypatch.setattr(type(app.state.engine), "run", then_taken_away)
+    res = _rows(lab, who, "open")
+    assert res.status_code in (401, 403), res.text
+    assert "a line" not in res.text and "bob" not in res.text
+    assert page.key.sources == ("lin_auth",)
+
+
+def test_the_list_ends_with_its_page(lab: dict[str, Any]) -> None:
+    pages = lab["app"].state.live_boards.pages
+    _write(lab, [_event(END - timedelta(seconds=30))])
+    with serving(lab) as client_of, client_of("ana") as ana:
+        with ana.stream("GET", "/api/live/stream") as stream:
+            lines = stream.iter_lines()
+            next(line for line in lines if line.startswith("data:"))
+            (page,) = pages
+            assert _rows(lab, "ana", page).status_code == 200
+        until(lambda: not pages)
+    _page(lab, "ana", "another")
+    assert _get(lab, "ana", "rows", page=page, start=(END - timedelta(seconds=5)).isoformat(),
+                end=END.isoformat()).status_code == 409  # fmt: skip
+
+
+def test_the_start_says_whether_the_access_is_the_same(lab: dict[str, Any]) -> None:
+    keys = [
+        live_tab.Key(sources, named, role)
+        for sources in (None, (), ("lin_auth",), ("lin_auth", "win_dc"))
+        for named in (True, False)
+        for role in ("admin", "other")
+    ]
+    assert len({k.mark for k in keys}) == len(keys)
+    assert (
+        live_tab.key_for(["b", "a"], True, "analyst").mark
+        == live_tab.key_for(["a", "b"], True, "auditor").mark
+    )
+
+
+def test_a_list_is_audited_once_not_at_every_read(lab: dict[str, Any]) -> None:
+    def rows() -> list[dict[str, Any]]:
+        return [a for a in audit(lab, "query.view") if a.get("view") == "live.rows"]
+
+    for _ in range(3):
+        assert _rows(lab, "ana").status_code == 200
+    (one,) = rows()
+    assert one["page"] == "p ana" and one["sources_in_scope"] == ["lin_auth"]
+    _rows(lab, "ana", bad=True)  # another list
+    _rows(lab, "ana")
+    assert len(rows()) == 2
+    # Outside what the page can play, a read never goes without its row.
+    old = {"start": (END - timedelta(hours=9)).isoformat(),
+           "end": (END - timedelta(hours=9) + timedelta(minutes=1)).isoformat()}  # fmt: skip
+    for _ in range(2):
+        assert _rows(lab, "ana", **old).status_code == 200
+    assert len(rows()) == 4
+    _page(lab, "bob", "b")
+    _rows(lab, "bob", "b")
+    assert len(rows()) == 5  # another person's list is another row
 
 
 def test_leaving_the_page_writes_the_stop_row_and_ends_the_check(lab: dict[str, Any]) -> None:
@@ -553,4 +749,4 @@ def test_leaving_the_page_writes_the_stop_row_and_ends_the_check(lab: dict[str, 
 def test_a_time_at_the_end_of_the_calendar_is_refused(lab: dict[str, Any], year: str) -> None:
     span = {"start": f"{year}T00:00:00Z", "end": f"{year}T00:01:00Z"}
     assert _get(lab, "admin", "seconds", **span).status_code == 400
-    assert _get(lab, "admin", "rows", column="source", value="x", **span).status_code == 400
+    assert _rows(lab, "admin", **span).status_code == 400

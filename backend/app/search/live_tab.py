@@ -11,6 +11,7 @@ that one of its viewers may not see. All SQL here is the server's own.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import statistics
 from collections import defaultdict
 from collections.abc import Sequence
@@ -44,7 +45,11 @@ MINUTES: Final = int(LAST.total_seconds()) // 60
 STANDS_OUT: Final = 5  # failed or denied in the last minute, and times the usual
 STANDING: Final = 4
 CANDIDATES: Final = 500  # the busiest whos of the last minute that are compared
-ROWS_LISTED: Final = 50
+LIST_MAX: Final = flow.WINDOW  # what one read of the list covers
+# A flood is listed evenly, not as its last instant: so many events of each second, the
+# failed, denied, and High ones first. One read never cuts more than that.
+LIST_PER_S: Final = 20
+LIST_ROWS: Final = LIST_PER_S * int(LIST_MAX.total_seconds())
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +63,12 @@ class Key:
     @property
     def scope(self) -> list[str] | None:
         return None if self.sources is None else list(self.sources)
+
+    @property
+    def mark(self) -> str:
+        """The same for the same access, so a page that connects again knows whether what
+        it still shows was read with the access it has now."""
+        return hashlib.sha256(repr(self).encode()).hexdigest()[:16]
 
 
 def key_for(allowed: list[str] | None, named: bool, role: str) -> Key:
@@ -200,17 +211,53 @@ def pick_where(column: str, values: list[str], rest: bool, named: bool) -> str:
     return f"({test}) IS NOT TRUE" if rest else test
 
 
-def rows_sql(where: str, named: bool) -> str:
-    """The rows of a pick, newest first, by when the picture placed them; for the list and
-    for Open in Logs, with `{from}` and `{to}` to fill. No person column for a viewer without View
-    people in AI usage (D300)."""
-    listed = drill.EVENT_COLUMNS.replace("time, ", "time, severity_id, ", 1)
+def _where(where: str) -> str:
+    # An event is never placed after it arrived, so the first test only narrows the read.
     happened = flow.HAPPENED
     return (
-        f"SELECT {drill.columns(listed, named)}\nFROM events\nWHERE {where}\n"
+        f"FROM events\nWHERE {where}\n  AND time_observed >= TIMESTAMPTZ '{{from}}'\n"
         f"  AND {happened} >= TIMESTAMPTZ '{{from}}' AND {happened} < TIMESTAMPTZ '{{to}}'\n"
-        f"ORDER BY {happened} DESC, event_id DESC"
     )
+
+
+def _listed(named: bool) -> str:
+    """No person column for a viewer without View people in AI usage (D300)."""
+    listed = drill.EVENT_COLUMNS.replace("time, ", "time, severity_id, ", 1)
+    return drill.columns(listed, named)
+
+
+def rows_sql(where: str, named: bool) -> str:
+    """The events of a list for Open in Logs, newest first by when the picture placed them,
+    with `{from}` and `{to}` to fill."""
+    return f"SELECT {_listed(named)}\n{_where(where)}ORDER BY {flow.HAPPENED} DESC, event_id DESC"
+
+
+def list_sql(where: str, named: bool) -> str:
+    """The same events for the list itself: the server's own columns first (the second the
+    picture draws the event in, how many events that second has, its class and outcome), and
+    at most LIST_PER_S events of each second."""
+    happened, cols = flow.HAPPENED, flow.columns(named)
+    bad = f"{cols['_live_out']} IN ('failed', 'denied')"
+    first = f"coalesce({bad}, false) OR {cols['_live_high']}"
+    return (
+        f"SELECT {happened} AS _live_s, count(*) OVER (PARTITION BY {happened}) AS _live_n,"
+        f" class_uid AS _live_class, {cols['_live_out']} AS _live_out,\n{_listed(named)}\n"
+        f"{_where(where)}"
+        f"QUALIFY row_number() OVER (PARTITION BY {happened}"
+        f" ORDER BY ({first}) DESC, event_id DESC) <= {LIST_PER_S}\n"
+        f"ORDER BY {happened} DESC, event_id DESC\nLIMIT {LIST_ROWS}"
+    )
+
+
+@dataclass(slots=True)
+class Page:
+    """One open Live page, for the list under its picture: whose it is, the access it was
+    opened with, and what it has been given a list of, each audited once. The rows themselves
+    are never kept here or on a `Board`: every read of the list is the viewer's own query."""
+
+    user_id: str
+    key: Key
+    asked: set[str] = field(default_factory=set)
 
 
 @dataclass(slots=True)
@@ -260,6 +307,7 @@ class Boards:
         self._identities = identities
         self.poll_s = poll_s
         self.open: dict[Key, Board] = {}
+        self.pages: dict[str, Page] = {}  # by the id its stream was given
         self.stopping = False
         self._tasks: set[asyncio.Task[None]] = set()
 

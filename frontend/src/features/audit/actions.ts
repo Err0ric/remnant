@@ -10,6 +10,7 @@ const ACTIONS: Record<string, string> = {
   "ai.view_people": "Viewed people in AI usage",
   "ai.export_people": "Exported people in AI usage",
   "ai.watch_check": "Ran the AI Watch check",
+  "ai.watch_skipped": "AI Watch left out events it could not read",
   "ai.watch_change": "Changed AI watch settings",
   "alert_target.create": "Added an alert target",
   "alert_target.delete": "Removed an alert target",

@@ -77,7 +77,7 @@ Then, on the server, print a fresh link (it works once and expires in 30 minutes
 
 ```bash
 # systemd install
-sudo -u remnant sh -c 'set -a; . /etc/remnant/remnant.env; set +a; exec /opt/remnant/backend/.venv/bin/app-admin "$@"' app-admin setup-link
+sudo -u remnant sh -c 'set -a; . /etc/remnant/remnant.env; set +a; cd /var/lib/remnant && exec /opt/remnant/backend/.venv/bin/app-admin "$@"' app-admin setup-link
 # Docker
 docker compose exec app app-admin setup-link
 ```

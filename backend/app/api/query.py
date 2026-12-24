@@ -178,6 +178,7 @@ async def _run_audited(
     extra: dict[str, object] | None = None,
     max_rows: int | None = None,
     held: list[str] | None = None,
+    quiet: bool = False,
 ) -> QueryResult:
     engine: QueryEngine = request.app.state.engine
     auth: AuthService = request.app.state.auth
@@ -219,9 +220,10 @@ async def _run_audited(
         "elapsed_ms": result.elapsed_ms,
         "sources_in_scope": result.sources,  # sources actually read
     }
-    await run_in_threadpool(
-        auth.audit.write, action, "success", user.user_id, client_ip(request), detail
-    )
+    if not quiet:  # one that goes on, after its own row (the Live page's list); never a failure
+        await run_in_threadpool(
+            auth.audit.write, action, "success", user.user_id, client_ip(request), detail
+        )
     return result
 
 

@@ -36,11 +36,19 @@ export function useLiveTab() {
   // it, nor a new connection.
   const [moment, setMoment] = useState(0);
   const paused = useRef(false);
-  const hidden = useRef<boolean | null>(null); // whether names were, in the last summary
+  const access = useRef<string | null>(null); // the access of what is on screen
+  const [page, setPage] = useState<string | null>(null); // this connection, while it is open
 
   useEffect(() => {
     let ctl: AbortController | null = null;
     let timer = 0;
+    const clear = () => {
+      paused.current = false;
+      setPlaying(true);
+      setReplay(null);
+      setMoment((n) => n + 1);
+      setSummary(null);
+    };
     // One feed per connection: after a change of access no name from before it stays.
     const connect = () => {
       window.clearTimeout(timer);
@@ -52,33 +60,25 @@ export function useLiveTab() {
       followLiveTab(own.signal, (e) => {
         if (own.signal.aborted) return;
         if (e.type === "start") {
+          // The viewer's access changed while the page was away: nothing from before.
+          if (access.current !== null && access.current !== e.access) clear();
+          access.current = e.access;
           feed.begin(e.now, e.behind_s);
           setLive(feed);
           setBehind(e.behind_s);
+          setPage(e.page);
           setState("live");
           setError(null);
         } else if (e.type === "counts") feed.add(e.seconds);
-        else if (e.type === "summary") {
-          // The viewer's access to names changed while the page was away: nothing from before.
-          if (hidden.current !== null && hidden.current !== e.names_hidden) {
-            paused.current = false;
-            setPlaying(true);
-            setReplay(null);
-            setMoment((n) => n + 1);
-          }
-          hidden.current = e.names_hidden;
-          setSummary(e);
-        } else if (e.reason === "error") {
+        else if (e.type === "summary") setSummary(e);
+        else if (e.reason === "error") {
           again = AFTER_ERROR_MS;
           setError(new ApiError(0, e.message));
         } else if (e.reason === "access") {
           ended = true;
+          setPage(null);
           feed.freeze();
-          paused.current = false;
-          setPlaying(true);
-          setReplay(null);
-          setMoment((n) => n + 1);
-          setSummary(null);
+          clear();
           setLive(new FlowFeed());
           setState("ended");
           setError(new ApiError(0, e.message));
@@ -86,12 +86,14 @@ export function useLiveTab() {
       })
         .then(() => {
           if (own.signal.aborted || ended) return;
+          setPage(null);
           feed.freeze();
           setState("waiting");
           timer = window.setTimeout(connect, again);
         })
         .catch((err: unknown) => {
           if (own.signal.aborted) return;
+          setPage(null);
           feed.freeze();
           // A 5xx is a proxy in front of a server that is restarting: try again.
           if (err instanceof ApiError && err.status < 500) {
@@ -107,6 +109,7 @@ export function useLiveTab() {
       window.clearTimeout(timer);
       ctl?.abort();
       ctl = null;
+      setPage(null);
     };
     const seen = () => {
       if (document.hidden) leave();
@@ -226,9 +229,9 @@ export function useLiveTab() {
 
   return useMemo(
     () => ({
-      feed, behind, summary, state, error: error ?? missed, playing, replaying: !!replay && !replay.still,
+      feed, page, behind, summary, state, error: error ?? missed, playing, replaying: !!replay && !replay.still,
       moment, play: jump, pause, resume, back, retry,
     }),
-    [feed, behind, summary, state, error, missed, playing, replay, moment, jump, pause, resume, back, retry],
+    [feed, page, behind, summary, state, error, missed, playing, replay, moment, jump, pause, resume, back, retry],
   ); // prettier-ignore
 }

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { FacetSelect, Segmented } from "@/components/FilterBar";
 import { InlineError } from "@/components/InlineError";
 import { KpiTile } from "@/components/KpiTile";
@@ -9,11 +9,12 @@ import { FlowKey } from "@/features/flow/FlowKey";
 import { FlowStage, rowName } from "@/features/flow/FlowStage";
 import { useFlowView } from "@/features/flow/useFlowView";
 import { lag } from "@/features/health/flow";
-import { type AlertItem, type LivePick, type LiveSummary, type Overview, api } from "@/lib/api";
-import { type Columns, type Pick, WINDOW_MS, badOf, isBad } from "@/lib/flow";
+import { type AlertItem, type LiveFilter, type LiveSummary, type Overview, api } from "@/lib/api";
+import { cn } from "@/lib/cn";
+import { type Columns, type Pick, badOf, isBad } from "@/lib/flow";
 import { localClock, localSeconds } from "@/lib/localTime";
 import { NewAlertsCard, StandingOutCard } from "./LiveCards";
-import { LiveRows } from "./LiveRows";
+import { LiveList } from "./LiveList";
 import { TimeStrip } from "./TimeStrip";
 import { useFullScreen } from "./useFullScreen";
 import { useLiveTab } from "./useLiveTab";
@@ -37,21 +38,15 @@ export function usualBad(s: LiveSummary): number {
   return Math.round(((minutes[Math.ceil(mid) - 1] ?? 0) + (minutes[Math.floor(mid)] ?? 0)) / 2);
 }
 
-/** The click as the server is asked for it: one second, or the minute on screen. */
-function asked(p: Pick, cols: Columns, now: number, bad: boolean, only: string): LivePick {
+/** The click as the server is asked for it. */
+function asked(p: Pick, cols: Columns): LiveFilter["pick"] {
   const key = (r: Pick["row"]) => (p.column === "who" && cols.whoBy === "who" ? r.key : r.name);
   const rows = p.row.rest ? cols[p.column].filter((r) => !r.rest) : [p.row];
-  const second = Math.floor(now / 1000) * 1000 + 1000;
-  const start = p.second ?? second - WINDOW_MS;
-  const end = p.second === undefined ? second : p.second + 1000;
   return {
     column: p.column === "who" && cols.whoBy === "address" ? "address" : p.column,
     values: rows.map(key),
     rest: p.row.rest,
-    bad,
-    source: only === ALL ? null : only,
-    start: new Date(start).toISOString(),
-    end: new Date(end).toISOString(),
+    ...(p.second === undefined ? {} : { second: p.second }),
   };
 }
 
@@ -107,26 +102,27 @@ export function LivePage() {
     [tab.feed, badOnly, only],
   );
   const { view, pick, setPick, setHover } = useFlowView(feed, whoBy, quietIds);
-  const [open, setOpen] = useState<{ pick: LivePick; name: string; count: number } | null>(null);
-  const choose = (p: Pick | null) => {
-    setPick(p);
-    if (!p) return setOpen(null);
-    const at = view.cols[p.column].findIndex((r) => r.key === p.row.key && r.rest === p.row.rest);
-    const mark = view.pic.marks[at]?.find((m) => m.second === p.second);
-    const n =
-      p.second === undefined ? (view.pic[p.column][at]?.n ?? 0) : mark ? mark.ok + mark.bad : 0;
-    const when = p.second === undefined ? "" : ` at ${localSeconds(new Date(p.second))}`;
-    setOpen({
-      pick: asked(p, view.cols, view.now, badOnly, only),
-      name: rowName(p.column, p.row, whoBy) + when,
-      count: n,
-    });
-  };
-  // Another moment, or other events: what was picked is no longer what is drawn.
-  useEffect(() => {
+  const [open, setOpen] = useState<{ pick: LiveFilter["pick"]; name: string } | null>(null);
+  const clear = useCallback(() => {
     setPick(null);
     setOpen(null);
-  }, [tab.moment, badOnly, only, setPick]);
+  }, [setPick]);
+  const choose = (p: Pick | null) => {
+    if (!p) return clear();
+    setPick(p);
+    const when = p.second === undefined ? "" : ` at ${localSeconds(new Date(p.second))}`;
+    setOpen({ pick: asked(p, view.cols), name: rowName(p.column, p.row, whoBy) + when });
+  };
+  // Another moment, or other events: what was picked is no longer what is drawn.
+  useEffect(clear, [clear, tab.moment, badOnly, only]);
+  const listed = useMemo(
+    (): LiveFilter => ({
+      bad: badOnly,
+      source: only === ALL ? null : only,
+      pick: open?.pick ?? null,
+    }),
+    [badOnly, only, open],
+  );
 
   const { summary } = tab;
   // By the server's clock: this machine's can be wrong.
@@ -270,10 +266,14 @@ export function LivePage() {
             <div aria-hidden style={{ height: 93 }} className="border-t border-border" />
           )}
         </section>
-        {open ? (
-          <LiveRows {...open} onClear={() => choose(null)} />
-        ) : (
-          <div className="grid gap-3 lg:grid-cols-2">
+        <div className="grid gap-3 min-[1800px]:grid-cols-[minmax(0,1fr)_28rem]">
+          {/* A pick's events take the place of the cards where they are not beside them. */}
+          <div
+            className={cn(
+              "grid content-start gap-3 lg:grid-cols-2 min-[1800px]:order-last min-[1800px]:grid min-[1800px]:grid-cols-1",
+              open && "hidden",
+            )}
+          >
             {summary ? (
               <>
                 <StandingOutCard rows={standing} quiet={overdue} again={tab.replaying} />
@@ -286,7 +286,15 @@ export function LivePage() {
               </>
             )}
           </div>
-        )}
+          <LiveList
+            feed={tab.feed}
+            page={summary ? tab.page : null}
+            filter={listed}
+            name={open?.name ?? null}
+            moment={tab.moment}
+            onClear={clear}
+          />
+        </div>
       </div>
     </div>
   );

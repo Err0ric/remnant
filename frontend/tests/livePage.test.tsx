@@ -41,6 +41,8 @@ const HEALTH = {
 } as unknown as Overview;
 
 const flush = () => act(async () => void (await vi.advanceTimersByTimeAsync(600)));
+/** `access` changes when what the viewer may see does. */
+const START = { type: "start", behind_s: 75, page: "p1", access: "a" } as const;
 const button = (name: RegExp | string) => screen.getByRole("button", { name });
 
 async function open(canRunSql = true) {
@@ -55,7 +57,7 @@ async function open(canRunSql = true) {
   await flush();
   const { send } = stream.opened.at(-1)!;
   act(() => {
-    send({ type: "start", now: at(105), behind_s: 75 });
+    send({ ...START, now: at(105) });
   });
   // Nothing is claimed before the first numbers.
   expect(screen.getByText("Starting…")).toBeVisible();
@@ -77,7 +79,7 @@ beforeEach(() => {
   vi.spyOn(api, "liveRows").mockResolvedValue({
     columns: ["message", "event_id"], rows: [["sign-in failed", "id-1"]], row_count: 1,
     truncated: false, elapsed_ms: 1, executed_sql: "", sources: [], drill: "SELECT 1",
-    reads_from: at(-86400), reads_to: at(86400),
+    placed: [{ t: at(11), of: 1, kind: "Authentication", outcome: "failed" }],
   } as LiveRows); // prettier-ignore
 });
 
@@ -149,18 +151,37 @@ describe("the Live page", () => {
     expect(screen.queryByText("Not counted")).toBeNull();
   });
 
-  it("asks for the events of what is clicked, in place of the cards", async () => {
+  it("lists the events under the picture, and only those of what is clicked", async () => {
     await open();
+    expect(api.liveRows).toHaveBeenCalledWith(
+      "p1", { bad: false, source: null, pick: null }, at(-29), at(31),
+    ); // prettier-ignore
+    expect(screen.getByText("sign-in failed")).toBeVisible();
+    expect(screen.getByText("Authentication, failed").closest("[role=gridcell]")).toHaveClass(
+      "text-warn",
+    );
+    expect(screen.getByRole("region", { name: "Standing out" })).toBeVisible();
     fireEvent.click(button(/^bob: 3 events/));
     await flush();
-    expect(api.liveRows).toHaveBeenCalledWith({
-      column: "who", values: ["person bob"], rest: false, bad: false, source: null,
-      start: expect.any(String), end: expect.any(String),
+    expect(vi.mocked(api.liveRows).mock.lastCall![1]).toEqual({
+      bad: false, source: null, pick: { column: "who", values: ["person bob"], rest: false },
     }); // prettier-ignore
-    expect(screen.getByText("sign-in failed")).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Standing out" })).toBeNull();
     fireEvent.click(button("Stop showing only bob"));
-    expect(screen.getByRole("region", { name: "Standing out" })).toBeVisible();
+    await flush();
+    expect(vi.mocked(api.liveRows).mock.lastCall![1].pick).toBeNull();
+  });
+
+  it("asks for no rows before the picture has its first numbers", async () => {
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <LivePage />
+      </QueryClientProvider>,
+    );
+    await flush();
+    act(() => stream.opened.at(-1)!.send({ ...START, now: at(105) }));
+    await flush();
+    expect(api.liveRows).not.toHaveBeenCalled();
   });
 
   it("keeps the rows of a pick through Pause, Play, and a new connection", async () => {
@@ -173,10 +194,11 @@ describe("the Live page", () => {
     fireEvent.click(button("Play"));
     act(() => stream.opened[0]!.end());
     await act(async () => void (await vi.advanceTimersByTimeAsync(5100)));
-    act(() => stream.opened[1]!.send({ type: "start", now: at(112), behind_s: 75 }));
+    act(() => stream.opened[1]!.send({ ...START, now: at(112), page: "p2" }));
     await flush();
     expect(screen.getByText("sign-in failed")).toBeVisible();
     fireEvent.click(button("Failed and denied")); // other events: no longer what is drawn
+    expect(screen.queryByRole("button", { name: "Stop showing only bob" })).toBeNull();
     expect(screen.queryByText("sign-in failed")).toBeNull();
   });
 
@@ -234,7 +256,7 @@ describe("the Live page", () => {
     act(() => stream.opened[0]!.end());
     await act(async () => void (await vi.advanceTimersByTimeAsync(5100)));
     act(() => {
-      stream.opened[1]!.send({ type: "start", now: at(112), behind_s: 75 });
+      stream.opened[1]!.send({ ...START, now: at(112), page: "p2", access: "b" });
       stream.opened[1]!.send({ type: "summary", ...SUMMARY, names_hidden: true, standing_out: [] });
     });
     await flush();
@@ -279,7 +301,8 @@ describe("the Live page", () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(30_100)));
     expect(stream.opened).toHaveLength(2);
     act(() => {
-      stream.opened[1]!.send({ type: "start", now: at(140), behind_s: 75 });
+      vi.mocked(api.liveRows).mockReturnValue(new Promise(() => {}));
+      stream.opened[1]!.send({ ...START, now: at(140), page: "p2", access: "b" });
       stream.opened[1]!.send({ type: "summary", ...SUMMARY, names_hidden: true, standing_out: [] });
     });
     await flush();
@@ -302,8 +325,6 @@ describe("the Live page", () => {
 
   it("does not ask for events its viewer may not search", async () => {
     await open(false);
-    fireEvent.click(button(/^bob: 3 events/));
-    await flush();
     expect(api.liveRows).not.toHaveBeenCalled();
     expect(screen.getByText(/Your role cannot search Logs/)).toBeVisible();
   });
@@ -385,6 +406,7 @@ describe("the Live page", () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(20_000)));
     expect(stream.opened).toHaveLength(2);
     expect(screen.queryByText("bob")).toBeNull();
+    expect(screen.queryByText("sign-in failed")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("Your access changed");
     fireEvent.click(button("Retry"));
     expect(stream.opened).toHaveLength(3);

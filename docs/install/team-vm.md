@@ -274,7 +274,7 @@ Rolling back changes the code only. The data folder (events, the settings databa
 Lost the administrator password:
 
 ```bash
-sudo -u remnant sh -c 'set -a; . /etc/remnant/remnant.env; set +a; exec /opt/remnant/backend/.venv/bin/app-admin "$@"' app-admin reset-password <username>
+sudo -u remnant sh -c 'set -a; . /etc/remnant/remnant.env; set +a; cd /var/lib/remnant && exec /opt/remnant/backend/.venv/bin/app-admin "$@"' app-admin reset-password <username>
 ```
 
 ### Firewall examples
