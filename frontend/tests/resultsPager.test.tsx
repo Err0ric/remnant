@@ -118,6 +118,12 @@ describe("Results paging (owner, 2026-11-13: row 51 must be reachable)", () => {
       expect(next.className).not.toMatch(/#[0-9a-f]{3,6}/i);
     }
   });
+
+  it("has its pages only under the rows where a page asks for that", () => {
+    render(<ResultsTable result={result()} view="parsed" pagesBelow />);
+    const pager = screen.getByRole("navigation", { name: "Result pages" });
+    expect(row(50)!.compareDocumentPosition(pager)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
 });
 
 describe("Results width (owner, 2026-11-13: Message takes what is left)", () => {

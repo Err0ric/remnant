@@ -13,6 +13,7 @@ const read = (s: number): LiveSummary => ({
   active: 0,
   names_hidden: false,
   standing_out: [],
+  keep_failing: { more: false, rows: [] },
 });
 
 it("keeps the chosen moment when the strip is read again, and plays it from its start", () => {

@@ -31,7 +31,7 @@ export function RecentNav({ tabRows = 0 }: { tabRows?: number }) {
   const fit = railFit(useWindowHeight(), tabRows, pinned).recent;
   if (!items.length || !fit) return null;
   return (
-    <nav aria-label="Recent" className="mb-3 md:max-[1099px]:hidden">
+    <nav aria-label="Recent" className="mb-3 rail-icons:hidden">
       <div aria-hidden="true" className="px-2.5 pb-1 text-xs text-text-muted">
         Recent
       </div>

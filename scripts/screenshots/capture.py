@@ -4,12 +4,19 @@
     DEMO_DETACH=1 bash scripts/demo/run.sh      # or `make demo` in another terminal
     python3 scripts/screenshots/capture.py [--url http://127.0.0.1:8090] [--out docs/images]
 
-Captures Dashboard, Logs (a Simple search with one row open), Ask AI (question, SQL, rows,
-and a summary citing events), the Microsoft 365 Admin tab, AI usage, Agents >
-Sessions with the busiest session open, Health, and the command palette. Each is taken in
-dark as `<name>.png` and in light as `<name>-light.png`. Needs Python Playwright with
-Chromium. A shot that cannot find what it waits for, or shows a loading or error state,
-stops the run with the shot's name.
+Captures Dashboard, Logs (a Filters search with one row open), Ask AI (question, SQL, rows,
+and a summary citing events), the Microsoft 365 Admin tab, AI usage > Activity and
+Inventory, the busiest Claude Code session open, a person's page, Health, and Live. Each is
+taken in dark as `<name>.png` and in light as `<name>-light.png`. Needs Python Playwright
+with Chromium. A shot that cannot find what it waits for, or shows a loading or error
+state, stops the run with the shot's name.
+
+Live comes last, for it needs logs coming in, which change the other pages' numbers: run
+`live_feed.py` until it says "ready", then `--only live`. A run without `--only` leaves it out.
+
+Give the demo and the browser one time zone where it is a working afternoon (start it with
+APP__SCHEDULES__TIMEZONE=America/Chicago and pass `--timezone America/Chicago`), or every
+row reads After hours.
 
 Ask needs a model. This starts `stand_in_model.py`, a scripted stand-in that is not an
 LLM, and adds it as a provider named "Scripted demo model (not an LLM)", so the
@@ -104,7 +111,8 @@ def busiest_session(url: str) -> str:
 def settled(page: Page, name: str) -> None:
     """Waits until the page has drawn: no request in flight, no skeleton, fonts loaded;
     fails with the shot's name on an error state."""
-    page.wait_for_load_state("networkidle")
+    if not page.url.endswith("/live"):  # its stream never goes idle
+        page.wait_for_load_state("networkidle")
     page.locator("main h1").first.wait_for(timeout=WAIT_MS)
     page.wait_for_function(f"() => !document.querySelector({json.dumps(BUSY)})", timeout=WAIT_MS)
     page.evaluate("document.fonts.ready")
@@ -182,6 +190,13 @@ def ai_usage(page: Page, url: str) -> None:
     page.get_by_role("heading", name="AI usage", exact=True).wait_for(timeout=WAIT_MS)
 
 
+def ai_inventory(page: Page, url: str) -> None:
+    page.goto(url + "/ai/inventory")
+    page.get_by_text("Everything AI seen", exact=True).wait_for(timeout=WAIT_MS)
+    page.get_by_text("DeepSeek", exact=True).first.wait_for(timeout=WAIT_MS)
+    choose(page, "Status", "All")
+
+
 def agents(page: Page, url: str, session: str) -> None:
     page.goto(f"{url}/ai#open={session}")
     pane = page.get_by_role("region", name="Session detail")
@@ -195,25 +210,27 @@ def agents(page: Page, url: str, session: str) -> None:
     )
 
 
+def person(page: Page, url: str) -> None:
+    page.goto(url + "/investigate/people#user=frank%40example.com")
+    page.get_by_role("heading", name="frank", exact=False).first.wait_for(timeout=WAIT_MS)
+
+
+def live(page: Page, url: str) -> None:
+    page.set_viewport_size({"width": SIZE["width"], "height": 1240})  # down to the latest logs
+    page.goto(url + "/live")
+    page.get_by_text("at the pace it happened", exact=False).wait_for(timeout=60_000)
+    page.get_by_role("region", name="Latest logs").locator("[aria-expanded]").first.wait_for(
+        timeout=WAIT_MS
+    )
+    page.wait_for_timeout(65_000)  # a whole minute of marks
+
+
 def health(page: Page, url: str) -> None:
     page.goto(url + "/health")
     page.get_by_role("heading", name="Health", exact=True).wait_for(timeout=WAIT_MS)
 
 
-def palette(page: Page, url: str) -> None:
-    dashboard(page, url)
-    settled(page, "command-palette")
-    page.keyboard.press("Control+k")
-    dialog = page.get_by_role("dialog", name="Command palette")
-    dialog.wait_for(timeout=WAIT_MS)
-    page.keyboard.type("frank", delay=60)
-    # The People group arrives from the server after the page links that match at once.
-    people = dialog.get_by_role("group", name="People", exact=True)
-    people.get_by_role("option").filter(has_text="frank").first.wait_for(timeout=WAIT_MS)
-    page.wait_for_load_state("networkidle")
-
-
-def capture(url: str, out: Path, only: list[str] | None = None) -> None:
+def capture(url: str, out: Path, only: list[str] | None = None, zone: str = "UTC") -> None:
     out.mkdir(parents=True, exist_ok=True)
     session = busiest_session(url)
     shots: list[tuple[str, Callable[[Page, str], None]]] = [
@@ -222,20 +239,22 @@ def capture(url: str, out: Path, only: list[str] | None = None) -> None:
         ("ask", ask),
         ("m365-admin", m365_admin),
         ("ai-usage", ai_usage),
+        ("ai-inventory", ai_inventory),
         ("agents", lambda page, u: agents(page, u, session)),
+        ("person", person),
         ("health", health),
-        ("command-palette", palette),
+        ("live", live),
     ]
     with sync_playwright() as p:
         browser = p.chromium.launch()
         for theme in ("dark", "light"):
-            ctx = browser.new_context(viewport=SIZE, color_scheme=theme, timezone_id="UTC")  # type: ignore[arg-type]
+            ctx = browser.new_context(viewport=SIZE, color_scheme=theme, timezone_id=zone)  # type: ignore[arg-type]
             ctx.add_init_script(f"localStorage.setItem('app.theme', '{theme}')")
             signed = ctx.request.post(url + "/api/auth/login", data=devauth.account(DATA))
             if not signed.ok:
                 sys.exit(f"could not sign in to the demo ({signed.status}); run `make demo` again")
             for base, take in shots:
-                if only and base not in only:
+                if base not in only if only else base == "live":
                     continue
                 name = f"{base}.png" if theme == "dark" else f"{base}-light.png"
                 page = ctx.new_page()
@@ -266,6 +285,7 @@ def main() -> None:
     ap.add_argument("--url", default="http://127.0.0.1:8090")
     ap.add_argument("--out", type=Path, default=ROOT / "docs" / "images")
     ap.add_argument("--only", action="append", help="take only this shot (repeatable): ask")
+    ap.add_argument("--timezone", default="UTC", help="the browser's, America/Chicago say")
     args = ap.parse_args()
     runend.exit_on_term()  # a stopped run closes its browser and stand-in model too
     url = args.url.rstrip("/")
@@ -278,7 +298,7 @@ def main() -> None:
         SESSION.update(session.headers())
     model = add_model(url)
     try:
-        capture(url, args.out, args.only)
+        capture(url, args.out, args.only, args.timezone)
     except ShotError as e:
         sys.exit(f"screenshot failed: {e}")
     finally:

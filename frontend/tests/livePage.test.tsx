@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LivePage, usualBad } from "@/features/live/LivePage";
+import { LiveStrip } from "@/features/live/LiveStrip";
 import { ApiError, api, type LiveRows, type LiveSummary, type Overview } from "@/lib/api";
 import type { LiveTabEvent } from "@/lib/liveStream";
 import { ViewerContext } from "@/lib/viewer";
@@ -31,6 +32,7 @@ const SUMMARY: LiveSummary = {
   active: 12,
   names_hidden: false,
   standing_out: [{ kind: "Authentication", who: "bob", who_kind: "person", n: 40, usual: 1 }],
+  keep_failing: { more: false, rows: [] },
 };
 const HEALTH = {
   generated_at: at(105),
@@ -94,11 +96,12 @@ describe("the Live page", () => {
     expect(screen.getByText("quiet 33 min")).toBeVisible();
     // Silence that Health does not call quiet keeps its row, and is not a warning.
     expect(screen.getByText("quiet 20 min")).toBeVisible();
-    const out = within(screen.getByRole("region", { name: "Standing out" }));
+    fireEvent.click(button(/^Above usual bob 3 and 1 more/));
+    const out = within(screen.getByRole("region", { name: "Not as usual" }));
     expect(out.getByText("3 failed or denied")).toBeVisible(); // as beside bob in the picture
     expect(out.getByText("usually 1")).toBeVisible();
     expect(out.getByText("nothing received")).toBeVisible(); // dns alone
-    expect(screen.getByText("No alerts in the last 30 minutes.")).toBeVisible();
+    expect(screen.getByText("No new alerts")).toBeVisible();
   });
 
   it("narrows the picture and its numbers to failed and denied", async () => {
@@ -121,7 +124,9 @@ describe("the Live page", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/^Playing .* again$/);
     expect(button(/^vpn: 7 events, 7 failed or denied/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^fw-edge:/ })).toBeNull();
-    expect(screen.getByRole("region", { name: "Standing out now" })).toBeVisible();
+    const now = within(screen.getByRole("region", { name: "Needs a look now" }));
+    expect(now.getByText(/not in the moment played above$/)).toBeVisible();
+    expect(now.queryByText("No High events")).toBeNull(); // not claimed of another moment
     fireEvent.click(button("Back to live"));
     await flush();
     expect(button(/^fw-edge: 1,200 events/)).toBeInTheDocument();
@@ -160,7 +165,7 @@ describe("the Live page", () => {
     expect(screen.getByText("Authentication, failed").closest("[role=gridcell]")).toHaveClass(
       "text-warn",
     );
-    expect(screen.getByRole("region", { name: "Standing out" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Needs a look" })).toBeVisible();
     fireEvent.click(button(/^bob: 3 events/));
     await flush();
     expect(vi.mocked(api.liveRows).mock.lastCall![1]).toEqual({
@@ -319,7 +324,9 @@ describe("the Live page", () => {
       items: [alert("new", 60), alert("old", -1800)],
     } as never);
     await open();
-    expect(screen.getByText("Alert new")).toBeVisible();
+    fireEvent.click(button("1 new alert Alert new"));
+    const raised = within(screen.getByRole("region", { name: "Alerts just raised" }));
+    expect(raised.getByText("Alert new")).toBeVisible();
     expect(screen.queryByText("Alert old")).toBeNull();
   });
 
@@ -410,6 +417,187 @@ describe("the Live page", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Your access changed");
     fireEvent.click(button("Retry"));
     expect(stream.opened).toHaveLength(3);
+  });
+});
+
+const KEEPS = {
+  network: "203.0.113", addresses: 9, address: null, n: 721, accepted: 0, minutes: 30,
+  users: ["root", "admin"], users_n: 5, hosts: ["web-01"], hosts_n: 1,
+}; // prettier-ignore
+const TRIES = {
+  ...BOB,
+  who: "203.0.113.24",
+  who_kind: "address",
+  address: "203.0.113.24",
+} as const;
+
+describe("what needs a look", () => {
+  const again = (seconds: ReturnType<typeof second>[], keeps = [KEEPS]) => {
+    const { send } = stream.opened.at(-1)!;
+    act(() => {
+      send({ type: "counts", seconds });
+      send({ type: "summary", ...SUMMARY, keep_failing: { more: false, rows: keeps } });
+    });
+    return flush();
+  };
+  const strip = () => within(screen.getByRole("region", { name: "Needs a look" }));
+  /** Opens a part of the strip, and gives its details. */
+  const details = (part: RegExp, title: string) => {
+    fireEvent.click(strip().getByRole("button", { name: part }));
+    return within(screen.getByRole("region", { name: title }));
+  };
+
+  it("calls out who keeps failing to sign in, in the strip and beside the count", async () => {
+    await open();
+    await again([second(12, group(33, TRIES))]);
+    const card = details(/^Keep failing.*203\.0\.113\.x 721/, "Keep failing to sign in");
+    expect(card.getByText("721 failed")).toBeVisible();
+    expect(card.getByText(/all 30 minutes, as root, admin and 3 more on web-01/)).toBeVisible();
+    expect(card.getByText("none got in")).toBeVisible();
+    const numbers = within(screen.getByRole("region", { name: "Key numbers" }));
+    expect(numbers.getByText("33 keep failing")).toHaveClass("text-warn");
+    fireEvent.click(button("List the events of 203.0.113.x"));
+    await flush();
+    expect(screen.queryByRole("region", { name: "Keep failing to sign in" })).toBeNull(); // the rows are in view
+    expect(vi.mocked(api.liveRows).mock.lastCall![1].pick).toEqual({
+      column: "network", values: ["203.0.113"], rest: false,
+    }); // prettier-ignore
+    fireEvent.click(button("Stop showing only 203.0.113.x"));
+    await again([], [{ ...KEEPS, accepted: 2 }]);
+    expect(strip().getByText("2 got in").closest("[data-severity]")).toHaveAttribute(
+      "data-severity",
+      "high",
+    );
+  });
+
+  it.each([
+    [4, "and 1 other"],
+    [5, "and 2 others"],
+  ])("shows three of %i who keep failing, and counts the rest: %s", async (n, rest) => {
+    await open();
+    const nets = Array.from({ length: n }, (_, i) => ({ ...KEEPS, network: `10.20.${i}` }));
+    await again([], nets);
+    const card = details(/^Keep failing/, "Keep failing to sign in");
+    expect(card.getAllByText("721 failed")).toHaveLength(3);
+    expect(card.getByText(rest)).toBeVisible();
+  });
+
+  it("says one attacker once, and keeps who else is above their usual", async () => {
+    await open();
+    const { send } = stream.opened.at(-1)!;
+    const who = { kind: "Authentication", who_kind: "address", n: 9, usual: 0 } as const;
+    act(() =>
+      send({
+        type: "summary", ...SUMMARY, keep_failing: { more: false, rows: [{ ...KEEPS, network: "10.20.3" }] },
+        standing_out: [{ ...who, who: "10.20.3.24" }, { ...who, who: "10.20.33.3" }],
+      }),
+    ); // prettier-ignore
+    await flush();
+    const card = details(/^Above usual 10\.20\.33\.3/, "Not as usual");
+    expect(card.queryByRole("link", { name: "10.20.3.24" })).toBeNull();
+    expect(card.getByRole("link", { name: "10.20.33.3" })).toBeVisible();
+  });
+
+  it("names the High events, and lists them on a click", async () => {
+    await open();
+    const lines = [
+      [14, 4, "I/O error 71"],
+      [13, 4, "I/O error 70"],
+      [13, 1, "all fine"],
+    ] as const;
+    vi.mocked(api.liveRows).mockImplementation(async (_page, _filter, from, to) => {
+      const found = lines.filter(([s]) => at(s) >= from && at(s) < to);
+      return {
+        columns: ["severity_id", "device_hostname", "message", "event_id"],
+        rows: found.map(([, severity, text]) => [severity, "db-02", text, `id ${text}`]),
+        placed: found.map(([s]) => ({ t: at(s), of: 2, kind: "Other", outcome: null })),
+        row_count: found.length, truncated: false, elapsed_ms: 1, executed_sql: "", sources: [],
+        drill: "",
+      } as LiveRows; // prettier-ignore
+    });
+    const high = { kind: "Other", high: true, who: "db-02" };
+    await again([second(13, group(1, high)), second(14, group(2, high))], []);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(6000)));
+    expect(strip().getByText("3 High")).toBeVisible();
+    const card = details(/^3 High/, "High events");
+    expect(card.getByText("I/O error 71")).toBeVisible();
+    expect(card.getByText("2 times")).toBeVisible();
+    expect(card.getByText("and 1 more")).toBeVisible(); // counted, and not among the rows
+    expect(card.queryByText("all fine")).toBeNull();
+    const badge = document.querySelector("[data-flow-stage] [data-high]")!;
+    fireEvent.click(badge);
+    await flush();
+    expect(vi.mocked(api.liveRows).mock.lastCall![1]).toMatchObject({ high: true, pick: null });
+    expect(button("Stop showing only High")).toBeVisible();
+    expect(strip().getByTitle("I/O error 71")).toBeVisible(); // read for the strip alone now
+  });
+
+  it("does not say one more for the moment before a High event has its row", async () => {
+    const high = (t: number) => ({
+      key: "a", n: 1, t: T0 + t * 1000, message: "disk failed", host: "db-02", kind: "Other", critical: false,
+    }); // prettier-ignore
+    const strip = (n: number) => (
+      <LiveStrip
+        loaded again={false} now={T0} high={n} named={[high(-3)]} onHigh={() => {}} rows={[]}
+        quiet={new Map()} keeping={[]} moreKeeping={false} onNetwork={() => {}} alerts={[]}
+        alertsMost={20} listed={null}
+      />
+    ); // prettier-ignore
+    const { rerender } = render(strip(1));
+    const more = () =>
+      within(screen.getByRole("region", { name: "High events" })).queryByText("and 1 more");
+    // Counted, not yet named, and the details opened at that very moment.
+    rerender(strip(2));
+    fireEvent.click(button(/^2 High/));
+    expect(more()).toBeNull();
+    await flush();
+    expect(more()).toBeNull();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2000)));
+    expect(more()).toBeVisible(); // it stays without one
+    // Opened again, it is there from the start: the time without a name is not new.
+    fireEvent.click(button(/^2 High/));
+    fireEvent.click(button(/^2 High/));
+    expect(more()).toBeVisible();
+    rerender(strip(1));
+    expect(more()).toBeNull();
+  });
+
+  it("opens one part at a time, and closes on Escape or a click elsewhere", async () => {
+    await open();
+    await again([second(13, group(1, { kind: "Other", high: true }))]);
+    const high = strip().getByRole("button", { name: /^1 High/ });
+    fireEvent.click(high);
+    expect(high).toHaveAttribute("aria-expanded", "true");
+    details(/^Keep failing/, "Keep failing to sign in");
+    expect(screen.queryByRole("region", { name: "High events" })).toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    const keeps = strip().getByRole("button", { name: /^Keep failing/ });
+    fireEvent.keyDown(keeps, { key: "Escape" });
+    expect(keeps).toHaveFocus();
+    expect(keeps).toHaveAttribute("aria-expanded", "false");
+    details(/^1 High/, "High events");
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("region", { name: "High events" })).toBeNull();
+  });
+
+  it("is a line of the same four parts when nothing needs a look", async () => {
+    vi.mocked(api.overview).mockResolvedValue({
+      ...HEALTH, source_summary: { ...HEALTH.source_summary, quiet: [] },
+    }); // prettier-ignore
+    await open();
+    act(() => stream.opened.at(-1)!.send({ type: "summary", ...SUMMARY, standing_out: [] }));
+    await flush();
+    for (const none of ["No High events", "Nobody keeps failing to sign in", "Nothing unusual", "No new alerts"])
+      expect(strip().getByText(none)).toBeVisible(); // prettier-ignore
+    expect(strip().queryByRole("button")).toBeNull();
+  });
+
+  it("counts the High events for someone who may not search Logs", async () => {
+    await open(false);
+    await again([second(13, group(1, { kind: "Other", high: true }))], []);
+    expect(
+      details(/^1 High/, "High events").getByText(/^Your role cannot search Logs/),
+    ).toBeVisible();
   });
 });
 

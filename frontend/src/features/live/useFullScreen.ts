@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-const REST = 480; // the rest of the page: header, filters, key numbers, the strip, the cards
+const REST = 480; // the rest of the page: header, filters, key numbers, both strips, the first rows
 const LEAST = 420;
 
 /** Full screen for a screen on the wall: the whole document, so lists that open over the

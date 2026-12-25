@@ -41,6 +41,9 @@ interface KpiTileProps {
   contextLine?: boolean;
   /** The data could not be read: a muted "Could not load" with Retry, never a number. */
   failed?: () => void;
+  /** One 38px line below 1800px, where the page needs the height for what is under it: the
+   * label, a smaller value, and what of the context is not `max-[1799px]:hidden`. */
+  line?: boolean;
   /** In place of the value when the count needs a setting, as a section's card shows it. */
   empty?: ReactNode;
 }
@@ -64,16 +67,30 @@ export function KpiTile({
   contextLine = true,
   contextLines = 2,
   failed,
+  line = false,
   empty,
 }: KpiTileProps) {
   const cls = cn(
-    "text-kpi tabular-nums no-underline min-[1500px]:text-kpi-lg",
+    "tabular-nums no-underline",
+    line
+      ? "whitespace-nowrap text-md font-semibold min-[1800px]:text-kpi-lg"
+      : "text-kpi min-[1500px]:text-kpi-lg",
     tone === "muted" ? "text-text-muted" : tone === "warn" ? "text-warn" : "text-text",
   );
   return (
-    <div data-kpi={label} className="flex min-w-0 flex-col gap-0.5 bg-surface px-3 py-2.5">
+    <div
+      data-kpi={label}
+      className={cn(
+        "flex min-w-0 flex-col gap-0.5 bg-surface px-3 py-2.5",
+        line && "max-[1799px]:h-[38px] max-[1799px]:flex-row max-[1799px]:items-center max-[1799px]:gap-2 max-[1799px]:py-0", // prettier-ignore
+      )}
+    >
       <span className="flex min-w-0 items-start gap-1.5">
-        <PanelTitle as="span" className="line-clamp-2 min-w-0" title={label}>
+        <PanelTitle
+          as="span"
+          className={cn("min-w-0", line ? "truncate max-[1799px]:font-normal max-[1799px]:text-text-secondary" : "line-clamp-2")} // prettier-ignore
+          title={label}
+        >
           {label}
         </PanelTitle>
         {about ? <About text={about} /> : null}
@@ -98,21 +115,29 @@ export function KpiTile({
               the tile is as tall loading as loaded with its context line (item 27). */}
           <Skeleton
             label={label}
-            block="my-1 h-[calc(var(--lh-kpi)-8px)] w-1/3 rounded bg-border-strong min-[1500px]:h-[calc(var(--lh-kpi-lg)-8px)]"
+            block={cn(
+              "my-1 h-[calc(var(--lh-kpi)-8px)] w-1/3 rounded bg-border-strong min-[1500px]:h-[calc(var(--lh-kpi-lg)-8px)]",
+              line && "max-[1799px]:my-0 max-[1799px]:h-3 max-[1799px]:w-10",
+            )}
             className="rounded-none border-0 bg-transparent"
           />
           {contextLine ? (
             <Skeleton
               label={label}
               block="my-[3px] h-3 w-2/3 rounded bg-border-strong"
-              className="rounded-none border-0 bg-transparent"
+              className={cn("rounded-none border-0 bg-transparent", line && "max-[1799px]:hidden")}
             />
           ) : null}
         </>
       ) : (
         <>
           {/* "No earlier data" takes its own line under the value, as a context line does. */}
-          <span className="flex flex-wrap items-center gap-x-2 [&>[data-change=none]]:basis-full">
+          <span
+            className={cn(
+              "flex flex-wrap items-center gap-x-2 [&>[data-change=none]]:basis-full",
+              line && "shrink-0", // the label is what gives way
+            )}
+          >
             {page ? (
               <a
                 href={`${pathFor(page)}${tab ? `#${tab}` : ""}`}
@@ -152,6 +177,7 @@ export function KpiTile({
               className={cn(
                 "text-sm text-text-muted",
                 contextLines === 4 ? "line-clamp-4" : "line-clamp-2",
+                line && "min-w-0 max-[1799px]:line-clamp-1",
               )}
             >
               {context}

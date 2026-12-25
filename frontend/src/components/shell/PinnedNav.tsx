@@ -51,7 +51,7 @@ export function PinnedNav({ tabRows = 0 }: { tabRows?: number }) {
   );
   if (!items.length)
     return (
-      <div data-pinned-empty="" className="mb-3 md:max-[1099px]:hidden">
+      <div data-pinned-empty="" className="mb-3 rail-icons:hidden">
         {label}
         <p className="px-2.5 py-1.5 text-sm text-text-muted">
           Pin a dashboard or saved search here
@@ -59,7 +59,7 @@ export function PinnedNav({ tabRows = 0 }: { tabRows?: number }) {
       </div>
     );
   return (
-    <nav aria-label="Pinned" className="mb-3 md:max-[1099px]:hidden">
+    <nav aria-label="Pinned" className="mb-3 rail-icons:hidden">
       {label}
       <ul className="flex flex-col gap-px">
         {items.slice(0, fit).map((p) => {

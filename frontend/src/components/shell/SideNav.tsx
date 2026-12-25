@@ -7,6 +7,8 @@ import {
   FileText,
   LayoutGrid,
   MessageCircleQuestion,
+  PanelLeftClose,
+  PanelLeftOpen,
   Radio,
   Search,
   Settings,
@@ -35,6 +37,7 @@ import {
   type AreaTab,
 } from "@/lib/nav";
 import { tabKey, usePageTabs } from "@/lib/pageTabs";
+import { setRailCollapsed, useRailCollapsed } from "@/lib/rail";
 import { fitTabs, useWindowHeight } from "@/lib/railFit";
 import { navigate, pathFor, type PageId } from "@/lib/route";
 import { useViewer } from "@/lib/viewer";
@@ -90,14 +93,14 @@ function rowClass(current: boolean, pinned: boolean): string {
 }
 
 /** A count that asks for action (fix list 2026-11-16 item 7): one look for every such count,
- * the solid High pair, shown only above zero, beside the label from 1100px. */
+ * the solid High pair, shown only above zero, beside the label; hidden in the icon-only rail. */
 function ActionCount({ n, words, data }: { n: number; words: string; data: string }) {
   if (!n) return null;
   return (
     <span
       {...{ [data]: "" }}
       aria-label={words}
-      className="ml-auto rounded-badge bg-sev-h-solid px-1.5 font-mono text-xs font-semibold tabular-nums text-sev-h-on md:hidden min-[1100px]:inline"
+      className="ml-auto rounded-badge bg-sev-h-solid px-1.5 font-mono text-xs font-semibold tabular-nums text-sev-h-on rail-icons:hidden"
     >
       {n}
     </span>
@@ -151,7 +154,7 @@ function HealthDot({ problems, words }: { problems: SourceProblems; words: strin
       role="img"
       aria-label={words}
       className={cn(
-        "ml-auto h-[7px] w-[7px] shrink-0 rounded-[2px] md:absolute md:right-1.5 md:top-1.5 min-[1100px]:static",
+        "ml-auto h-[7px] w-[7px] shrink-0 rounded-[2px] rail-icons:absolute rail-icons:right-1.5 rail-icons:top-1.5",
         problems.unhealthy ? "bg-danger" : "bg-warn",
       )}
     />
@@ -231,7 +234,7 @@ function RailTip({
       {state ? (
         <span aria-hidden="true">{state}. </span>
       ) : (
-        <span aria-hidden="true" className="min-[1100px]:hidden">
+        <span aria-hidden="true" className="rail-open:hidden">
           {label}:{" "}
         </span>
       )}
@@ -248,7 +251,7 @@ function CurrentTabs() {
   return (
     <ul
       aria-label={`${place.area.label} tabs`}
-      className="mt-px flex flex-col gap-px md:max-[1099px]:hidden"
+      className="mt-px flex flex-col gap-px rail-icons:hidden"
     >
       {tabs.map((t) => {
         const on = isOpen(t);
@@ -274,6 +277,28 @@ function CurrentTabs() {
   );
 }
 
+/** Collapses the rail to its icons and opens it again (D305), from 1100px up: narrower, the
+ * rail is icons only already. It sits beside the first group's label, and in the collapsed
+ * rail in the room the group labels leave, so the rail needs no more height for it. */
+function CollapseButton() {
+  const collapsed = useRailCollapsed();
+  const words = collapsed ? "Expand menu" : "Collapse menu";
+  const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
+  return (
+    <button
+      type="button"
+      onClick={() => setRailCollapsed(!collapsed)}
+      aria-label={words}
+      aria-expanded={!collapsed}
+      aria-controls="primary-nav"
+      title={words}
+      className="absolute right-3.5 top-2 hidden h-6 w-6 items-center justify-center rounded text-text-muted hover:bg-surface-head hover:text-text min-[1100px]:flex rail-collapsed:left-3.5 rail-collapsed:right-auto rail-collapsed:top-3"
+    >
+      <Icon size={16} aria-hidden />
+    </button>
+  );
+}
+
 interface Row {
   key: string;
   label: string;
@@ -290,8 +315,8 @@ interface Row {
  * for action (open alerts, AI items to review) on the solid High pair; Health a status dot
  * only. The current page lists its own tabs under it; nothing else expands. Each entry has a
  * one-line description as its tooltip. An entry the viewer cannot open is not shown. 208px
- * from 1100px; between 768 and 1100px icons only, with the label in the tooltip; on phones it
- * opens from the Menu button. */
+ * from 1100px, or collapsed to icons by its button (D305); between 768 and 1100px icons only,
+ * with the label in the tooltip; on phones it opens from the Menu button. */
 export function SideNav({
   active,
   activeTab,
@@ -358,7 +383,7 @@ export function SideNav({
           className={rowClass(row.current, row.pinned)}
         >
           <Icon size={16} aria-hidden className="shrink-0" />
-          <span className="md:sr-only min-[1100px]:not-sr-only">{row.label}</span>
+          <span className="rail-icons:sr-only">{row.label}</span>
           {row.key === "alerts" ? <OpenAlerts /> : null}
           {row.key === "ai" ? <AiToReview n={aiReview} /> : null}
           {row.key === "health" && healthSays ? (
@@ -390,18 +415,19 @@ export function SideNav({
       data-chrome=""
       className={cn(
         // From md up the rail stays in view under the top bar; it fits without scrolling.
-        "w-full shrink-0 grid-cols-1 print:hidden grid-rows-[auto_auto_1fr_auto] border-b border-border bg-nav px-2 py-3 md:sticky md:top-12 md:h-[calc(100dvh-3rem)] md:w-14 md:self-start md:overflow-y-auto md:border-b-0 md:border-r min-[1100px]:w-52",
+        "w-full shrink-0 grid-cols-1 print:hidden grid-rows-[auto_auto_1fr_auto] border-b border-border bg-nav px-2 py-3 md:sticky md:top-12 md:h-[calc(100dvh-3rem)] md:w-14 md:self-start md:overflow-y-auto md:border-b-0 md:border-r rail-open:w-52",
         open ? "grid" : "hidden md:grid",
       )}
     >
+      <CollapseButton />
       <nav aria-label="Primary" className="col-start-1 row-span-full grid grid-rows-subgrid">
-        <div>
+        <div className="rail-collapsed:pt-8">
           {groups.map(({ group, rows }) => (
             <section key={group.id} aria-label={group.label} className="mb-3">
               {/* Group labels show where the row labels do: on phones and from 1100px. */}
               <div
                 aria-hidden="true"
-                className="px-2.5 pb-1 text-xs text-text-muted md:hidden min-[1100px]:block"
+                className="px-2.5 pb-1 text-xs text-text-muted rail-icons:hidden"
               >
                 {group.label}
               </div>
@@ -427,7 +453,7 @@ export function SideNav({
                   className={rowClass(inSettings, true)}
                 >
                   <Settings size={16} aria-hidden className="shrink-0" />
-                  <span className="md:sr-only min-[1100px]:not-sr-only">Settings</span>
+                  <span className="rail-icons:sr-only">Settings</span>
                 </a>
                 {/* Settings keeps its own sub-nav on its pages (D70), so it never expands. */}
                 <RailTip

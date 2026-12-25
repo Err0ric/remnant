@@ -85,6 +85,28 @@ export function badOf(flow: Flow, now: number, who: string, whoKind: WhoKind, ki
   return n;
 }
 
+/** How many High and Critical events the window holds. */
+export function highOf(flow: Flow, now: number): number {
+  let n = 0;
+  for (const [, g] of inWindow(flow, now)) if (g.high) n += g.n;
+  return n;
+}
+
+/** Whether an address is in a network as the server names one: "203.0.113", or an address
+ * that is its own. */
+export function inNetwork(address: string | null, network: string): boolean {
+  return address !== null && (address === network || address.startsWith(`${network}.`));
+}
+
+/** How many sign-ins from these networks failed in the window. */
+export function triesOf(flow: Flow, now: number, networks: string[]): number {
+  let n = 0;
+  for (const [, g] of inWindow(flow, now))
+    if (isBad(g.outcome) && g.kind === "Authentication")
+      if (networks.some((net) => inNetwork(g.address, net))) n += g.n;
+  return n;
+}
+
 /** Between 0 and 1, the same for the same text: where in its second a group's first event
  * goes, so single events do not all leave on the stroke of the second. */
 function phase(text: string): number {

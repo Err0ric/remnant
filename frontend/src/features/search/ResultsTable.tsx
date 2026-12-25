@@ -1,6 +1,14 @@
 import { EmptyState } from "@/components/EmptyState";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { SeverityBadge } from "@/components/SeverityBadge";
 import type { Cell, GeoInfo, QueryResult } from "@/lib/api";
 import { EntityLink } from "@/components/EntityLink";
@@ -107,6 +115,8 @@ interface ResultsTableProps {
   hidden?: string[];
   /** 30px rows instead of 36px (DESIGN.md 4). */
   compact?: boolean;
+  /** The pages only under the rows, where the newest rows matter more than row 51. */
+  pagesBelow?: boolean;
   /** Event ids chosen for Explain, and how to change them; absent when Explain is off. */
   selected?: Set<string>;
   onToggleSelect?: (eventId: string) => void;
@@ -135,6 +145,9 @@ interface ResultsTableProps {
   emptyDetail?: string;
   /** A free-text column that gives way before the app names (a sign-in's reason). */
   shrinkFirst?: string;
+  /** Rows of the view's own above the result's, in its columns (Live's repeats); `width` is
+   * the visible width, for what they open. */
+  lead?: (template: string, columns: string[], width: number | null) => ReactNode;
 }
 
 export function ResultsTable({
@@ -142,6 +155,7 @@ export function ResultsTable({
   view,
   hidden = [],
   compact = false,
+  pagesBelow = false,
   selected,
   onToggleSelect,
   geo,
@@ -155,6 +169,7 @@ export function ResultsTable({
   placeOnHover = false,
   emptyDetail,
   shrinkFirst,
+  lead,
 }: ResultsTableProps) {
   const geoOf = (v: unknown) => (geo && typeof v === "string" ? geo[v] : undefined);
   const intelOf = (v: unknown) =>
@@ -253,7 +268,7 @@ export function ResultsTable({
     shrinkFirst,
   );
 
-  if (result.rows.length === 0) {
+  if (result.rows.length === 0 && !lead) {
     // An empty scope is not an empty result: say why (ADR-0004, no groups means no events).
     const noScope = result.sources.length === 0;
     return (
@@ -269,7 +284,7 @@ export function ResultsTable({
     );
   }
 
-  // More rows than the smallest page: the pager, above and below.
+  // More rows than the smallest page: the pager, above (unless `pagesBelow`) and below.
   const paged = result.rows.length > PAGE_SIZES[0];
   const pager = (
     <Pager
@@ -290,7 +305,7 @@ export function ResultsTable({
   );
   return (
     <>
-      {paged ? pager : null}
+      {paged && !pagesBelow ? pager : null}
       {view === "raw" ? <RawLines result={result} rows={rows} /> : null}
       <div
         ref={scroller}
@@ -359,6 +374,13 @@ export function ResultsTable({
               </span>
             ))}
           </div>
+          {page === 0
+            ? lead?.(
+                template,
+                visible.map(({ c }) => c),
+                paneWidth,
+              )
+            : null}
           {rows.map((row, idx) => {
             const index = page * size + idx;
             const key = keyOf(row, index);

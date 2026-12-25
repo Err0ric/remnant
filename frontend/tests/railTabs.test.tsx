@@ -67,7 +67,7 @@ describe("Rail: the current page's tabs (D268)", () => {
       );
       // Only the current page expands; hidden in the icon-only rail.
       expect(nav.querySelectorAll("ul ul")).toHaveLength(1);
-      expect(list).toHaveClass("md:max-[1099px]:hidden");
+      expect(list).toHaveClass("rail-icons:hidden");
     },
   );
 
@@ -208,7 +208,7 @@ describe("Rail: Health's one tooltip, and closing on a click (D268)", () => {
     // The state shows in the icon-only rail too, where the label is not repeated.
     const lead = tip.firstElementChild!;
     expect(lead).toHaveTextContent("Health: 3 sources need attention.");
-    expect(lead).not.toHaveClass("min-[1100px]:hidden");
+    expect(lead).not.toHaveClass("rail-open:hidden");
     expect(tip.textContent).not.toMatch(/^Health: Health/);
     expect(health).toHaveAccessibleDescription("Whether every source and collector is sending");
     expect(health.querySelector("[title]")).toBeNull();
@@ -219,7 +219,7 @@ describe("Rail: Health's one tooltip, and closing on a click (D268)", () => {
     expect(tipOf(health)).toHaveTextContent(
       /^Health: Whether every source and collector is sending$/,
     );
-    expect(tipOf(health).firstElementChild).toHaveClass("min-[1100px]:hidden");
+    expect(tipOf(health).firstElementChild).toHaveClass("rail-open:hidden");
   });
 
   it("closes an open tooltip on a click and when the page changes", async () => {
@@ -256,7 +256,7 @@ describe("Rail: Pinned with no pins (D268)", () => {
     expect(line.tagName).toBe("P");
     expect(line).toHaveClass("text-text-muted");
     expect(line.closest("a")).toBeNull();
-    expect(line.closest("[data-pinned-empty]")).toHaveClass("md:max-[1099px]:hidden");
+    expect(line.closest("[data-pinned-empty]")).toHaveClass("rail-icons:hidden");
     expect(screen.queryByRole("navigation", { name: "Pinned" })).toBeNull();
   });
 

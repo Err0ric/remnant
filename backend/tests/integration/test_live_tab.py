@@ -750,3 +750,63 @@ def test_a_time_at_the_end_of_the_calendar_is_refused(lab: dict[str, Any], year:
     span = {"start": f"{year}T00:00:00Z", "end": f"{year}T00:01:00Z"}
     assert _get(lab, "admin", "seconds", **span).status_code == 400
     assert _rows(lab, "admin", **span).status_code == 400
+
+
+def _tries(minutes: int, ip: str, each: int = 1, **change: Any) -> list[dict[str, Any]]:
+    """Failed sign-ins from `ip`, `each` in every one of the last `minutes`."""
+    last = END - timedelta(seconds=30)
+    row = {"actor_user_name": "root", "device_hostname": "bastion", "src_endpoint_ip": ip, **change}
+    return [
+        e for m in range(minutes) for e in _fail(last - timedelta(minutes=m), each, **row)
+    ]  # fmt: skip
+
+
+def test_an_attack_older_than_its_usual_is_still_called_out(lab: dict[str, Any]) -> None:
+    rows = _tries(30, "203.0.113.24") + _tries(30, "203.0.113.31", actor_user_name="mallory")
+    rows += _tries(30, "203.0.113.47", device_hostname="web-01")
+    rows += _tries(12, "198.51.100.77", each=9)
+    rows += _tries(9, "192.0.2.50", each=20)  # not for long enough
+    rows += _tries(30, "10.20.6.70", each=5)  # inside: a wrong password in a script
+    rows += _tries(30, "192.0.2.99", class_uid=4001)  # a firewall's denies never end
+    _write(lab, _ids(rows))
+    got = _summary(lab)["keep_failing"]
+    assert got == {"more": False, "rows": [
+        {"network": "198.51.100", "addresses": 1, "address": "198.51.100.77", "n": 108,
+         "accepted": 0, "minutes": 12, "users": ["root"], "users_n": 1, "hosts": ["bastion"],
+         "hosts_n": 1},
+        {"network": "203.0.113", "addresses": 3, "address": None, "n": 90, "accepted": 0,
+         "minutes": 30, "users": ["root", "mallory"], "users_n": 2,
+         "hosts": ["bastion", "web-01"], "hosts_n": 2},
+    ]}  # fmt: skip
+
+
+def test_an_attacker_who_got_in_is_told_from_a_neighbour_who_signs_in(lab: dict[str, Any]) -> None:
+    at = END - timedelta(minutes=3)
+    rows = _tries(30, "203.0.113.24")
+    rows += [_event(at, src_endpoint_ip="203.0.113.200") for _ in range(4)]  # never failed
+    _write(lab, _ids(rows))
+    assert _summary(lab)["keep_failing"]["rows"][0]["accepted"] == 0
+    _write(lab, _ids([_event(at, src_endpoint_ip="203.0.113.24")]))
+    assert _summary(lab)["keep_failing"]["rows"][0]["accepted"] == 1
+
+
+def test_who_keeps_failing_names_no_user_without_view_people(lab: dict[str, Any]) -> None:
+    _write(lab, _ids(_tries(30, "203.0.113.24", actor_user_name="bob")))
+    (one,) = _summary(lab, UNNAMED)["keep_failing"]["rows"]
+    assert (one["users"], one["users_n"], one["hosts"]) == ([], 0, ["bastion"])
+
+
+def test_the_rows_of_a_network_and_of_the_high_ones(lab: dict[str, Any]) -> None:
+    at = END - timedelta(seconds=30)
+    ips = ["10.20.3.24", "10.20.3.31", "10.20.33.3", "2001:db8::7"]
+    rows = [_event(at, src_endpoint_ip=ip) for ip in ips]
+    rows += [_event(at, src_endpoint_ip="192.0.2.1", severity_id=s) for s in (3, 4, 5)]
+    _write(lab, _ids(rows))
+
+    def listed(**more: Any) -> list[str]:
+        got = _rows(lab, "admin", **more).json()
+        return sorted(r[got["columns"].index("src_endpoint_ip")] for r in got["rows"])
+
+    assert listed(column="network", value=["10.20.3"]) == ips[:2]
+    assert listed(column="network", value=["2001:db8::7"]) == ["2001:db8::7"]
+    assert listed(high=True) == ["192.0.2.1"] * 2

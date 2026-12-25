@@ -10,6 +10,8 @@ import type { LiveFilter, QueryResult } from "@/lib/api";
 import { drillSql, openDrill } from "@/lib/drill";
 import { WINDOW_MS, isBad } from "@/lib/flow";
 import { useViewer } from "@/lib/viewer";
+import { RepeatRow } from "./RepeatRow";
+import { type Folded, foldRepeats } from "./repeats";
 import { KEEP, type ListedEvent, useLiveList } from "./useLiveList";
 
 const WHAT = "what happened";
@@ -17,6 +19,7 @@ const LABELS = { [WHAT]: "What happened" };
 const DAY_MS = 86_400_000;
 const TOP_BAR = 48;
 const TEXT = "px-3 py-2.5 text-sm text-text-secondary";
+const NO_SHAPES: ReadonlySet<string> = new Set();
 const num = (n: number) => n.toLocaleString("en-US");
 
 interface LiveListProps {
@@ -29,6 +32,8 @@ interface LiveListProps {
   /** Counts the times another moment came on screen: the list starts again. */
   moment: number;
   onClear: () => void;
+  /** The High events of the last minute among those listed, and the list's columns. */
+  onHigh?: (events: ListedEvent[], columns: string[]) => void;
 }
 
 /** A second with too many events lists some of them: how many of the last minute's are here. */
@@ -44,9 +49,10 @@ function busyLine(events: ListedEvent[]): string | null {
 /** The events themselves under the picture, newest at the top, each as the picture reaches
  * it, down to the raw line. While someone reads (the pointer or the keyboard on a row, a row
  * open, a later page, an order of their own, or the top scrolled away) nothing moves: new
- * ones wait behind "N new". */
+ * ones wait behind "N new". What repeats all the time is folded into one row above them,
+ * except in a list of what was clicked. */
 export const LiveList = memo(function LiveList(props: LiveListProps) {
-  const { feed, page, filter, name, moment, onClear } = props;
+  const { feed, page, filter, name, moment, onClear, onHigh } = props;
   const { canRunSql = true } = useViewer();
   const [over, setOver] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -54,12 +60,24 @@ export const LiveList = memo(function LiveList(props: LiveListProps) {
   const [reading, setReading] = useState(false);
   const [past, setPast] = useState(false);
   const [again, setAgain] = useState(0); // a new table: first page, nothing open, no order
-  const hold = over || focused || open || reading || past;
+  const [openRepeats, setOpenRepeats] = useState(false);
+  const hold = over || focused || open || openRepeats || reading || past;
   const list = useLiveList(feed, canRunSql ? page : null, filter, moment, hold);
-  const { events, columns, sources, drill, waiting } = list;
+  const { events, columns, sources, drill, waiting, high } = list;
+  useEffect(() => onHigh?.(high, columns), [onHigh, high, columns]);
+  const [everyRow, setEveryRow] = useState(false);
+  const shapes = useRef(NO_SHAPES);
+  const folded = useMemo((): Folded => {
+    if (everyRow || filter.pick || filter.high)
+      return { repeats: [], rows: events, shapes: NO_SHAPES };
+    return foldRepeats(columns, events, shapes.current);
+  }, [columns, events, everyRow, filter]);
+  useEffect(() => void (shapes.current = folded.shapes), [folded]);
+  const hidden = events.length - folded.rows.length;
   const top = useRef<HTMLDivElement>(null);
   const release = useCallback(() => {
     setOpen(false);
+    setOpenRepeats(false);
     setFocused(false);
     setAgain((n) => n + 1);
   }, []);
@@ -79,14 +97,16 @@ export const LiveList = memo(function LiveList(props: LiveListProps) {
     const put = <T,>(xs: T[], x: T) => [...xs.slice(0, at), x, ...xs.slice(at)];
     return {
       columns: put(columns, WHAT),
-      rows: events.map((e) => put(e.row, isBad(e.outcome) ? `${e.kind}, ${e.outcome}` : e.kind)),
-      row_count: events.length,
+      rows: folded.rows.map((e) =>
+        put(e.row, isBad(e.outcome) ? `${e.kind}, ${e.outcome}` : e.kind),
+      ),
+      row_count: folded.rows.length,
       truncated: false,
       elapsed_ms: 0,
       executed_sql: drill,
       sources,
     };
-  }, [columns, events, drill, sources]);
+  }, [columns, folded, drill, sources]);
   const warn = useMemo(
     () => ({ column: WHAT, ids: new Set(events.filter((e) => isBad(e.outcome)).map((e) => e.id)) }),
     [events],
@@ -140,6 +160,16 @@ export const LiveList = memo(function LiveList(props: LiveListProps) {
         action={
           events.length ? (
             <span className="flex items-center gap-4">
+              {hidden || everyRow ? (
+                <CardAction
+                  onClick={() => {
+                    release();
+                    setEveryRow(!everyRow);
+                  }}
+                >
+                  {everyRow ? "Fold routine rows" : `${num(hidden)} routine rows folded. Show`}
+                </CardAction>
+              ) : null}
               {waiting ? <CardAction onClick={show}>{num(waiting)} new. Show</CardAction> : null}
               <CardAction onClick={inLogs}>Open in Logs</CardAction>
             </span>
@@ -166,12 +196,28 @@ export const LiveList = memo(function LiveList(props: LiveListProps) {
               result={result}
               view="parsed"
               compact
+              pagesBelow
               counted
               labels={LABELS}
               warn={warn}
               fresh={list.fresh as Set<string>}
               onOpenChange={setOpen}
               onReading={setReading}
+              lead={
+                folded.repeats.length
+                  ? (template, shown, width) => (
+                      <RepeatRow
+                        repeats={folded.repeats}
+                        template={template}
+                        columns={shown}
+                        width={width}
+                        what={WHAT}
+                        open={openRepeats}
+                        onOpen={setOpenRepeats}
+                      />
+                    )
+                  : undefined
+              }
             />
           ) : list.loaded ? (
             <p className={TEXT}>No events in the last minute. New ones are listed as they come.</p>

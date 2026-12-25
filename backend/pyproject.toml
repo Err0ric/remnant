@@ -1,6 +1,6 @@
 [project]
 name = "app"
-version = "0.5.1"
+version = "0.5.2"
 description = "Local-first, LLM-assisted SIEM front end (backend). Product name lives in app.core.branding."
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.14"

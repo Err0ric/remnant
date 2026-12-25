@@ -6,6 +6,65 @@
 
 <!-- unreleased:end -->
 
+## v0.5.2 (2026-12-25)
+
+### What you will notice
+
+- **Live names what matters, in one line.** Under the picture, one line names the High events of the last minute, internet addresses that keep failing to sign in, however long it has gone on, with whether any got in, and new alerts. Click a part for its details. The latest logs start right under it. In windows narrower than 1800 pixels, the four numbers at the top are one line too.
+- **A calmer list of latest logs.** Lines that repeat all the time are folded into one row, with how many there were on each host. Open it to see each line. Failures, sign-ins, High events, and rare lines always keep a row of their own.
+- **A left menu you can collapse.** A small button beside "Monitor" shrinks it to its icons on every page, and your browser remembers the choice. It is there on windows 1100 pixels wide or more.
+
+### Before you upgrade
+
+- **Back up first** (`docs/install/backup.md`), or take a VM or container snapshot.
+- **systemd install.** `sudo sh /opt/remnant/scripts/update-systemd.sh` (add `--aide` with AIDE). Then open Health and Logs and check that sources are flowing.
+- **Docker Compose.** Use the update command in `docs/install/team-vm.md`, Docker Compose.
+- **From v0.5.1** there are no database changes and no new settings. "Internet addresses" on Live means those outside Internal networks in Settings > Enrichment: check that yours are listed there.
+- **From v0.5.0 or older,** read "Before you upgrade" of each version in between as well.
+
+### Rolling back
+
+- **systemd install.** `sudo sh /opt/remnant/scripts/update-systemd.sh --rollback` (add `--aide` with AIDE) goes back one update, to the version you updated from.
+- **Docker Compose and single user from source:** `docs/install/team-vm.md` and `docs/install/single-user.md`, rolling back.
+- **Back to v0.5.1** nothing has to be changed first. The menu is always open on wide windows again, and Live lists every line on its own row, with Standing out and Alerts just raised as boxes above the list.
+- **Back to v0.5.0 or older:** follow "Rolling back" of the versions in between too.
+
+### All changes since v0.5.1
+
+Each note below as it was written when its change was merged, newest first.
+
+### Live shows its logs right under the picture (2026-12-24)
+
+- Standing out and Alerts just raised are now one line under the picture: the High events, who keeps failing to sign in, what is above its usual or quiet, and new alerts. Click a part for its details. In a window narrower than 1280 pixels it takes two lines.
+- The logs start right under that line and are as wide as the page. On a laptop a few rows show without scrolling, where none did before.
+- What you will notice: on screens narrower than 1800 pixels the four numbers at the top are one line, and the page buttons are only under the logs. The picture is as large as before.
+- What changes for existing installs: nothing to do; no data, settings, or update steps change.
+
+### The README shows what the app looks like now (2026-12-24)
+
+- New screenshots of the main pages in the README, Live and a person's page among them, from the synthetic demo. They follow the reader's GitHub theme.
+- The text covers what v0.4.0 to v0.5.2 added: Live, the browser extension, Copilot conversations, the Monthly report, and Ask AI running its own read-only query.
+- `scripts/screenshots/live_feed.py` keeps made-up logs coming in to a demo, for the picture of Live.
+- What you will notice: nothing visible.
+- What changes for existing installs: nothing.
+
+### Live says what matters on busy logs (2026-12-24)
+
+- Lines that repeat all the time (the same command, lookup, or connection from one server, 5 times a minute or more) are folded into one row above Latest logs, with how many there were on each server. Open it to see each line, or show every row with one click. Failures, sign-ins, High events, and rare lines always keep a row of their own.
+- Standing out names the High events of the last minute: what each says, where, and how often. A click on them, or on "8 High" in the picture, lists them.
+- Standing out calls out internet addresses that keep failing to sign in, however long it has been going on, and says whether any got in. Addresses of one network count together. "Inside" is the Internal networks list in Settings > Enrichment.
+- What you will notice: a calmer list on Live, and attackers and serious events by name beside it.
+- What changes for existing installs: nothing to do; no data, settings, or update steps change.
+
+### The left menu can be collapsed (2026-12-24)
+
+- A small button at the top of the left menu collapses it to its icons, on every page, and opens it again. It is there on windows 1100 pixels wide or more; on narrower ones the menu already shows only icons.
+- Your browser remembers the choice, for every page, until you change it.
+- While it is collapsed, point at an icon to see its name. The open alerts still show on the bell at the top, and Health keeps its colored dot. Page tabs stay at the top of the page; Pinned and Recent come back when you open the menu.
+- Full screen on the Live page still hides the menu and the top bar together.
+- What you will notice: a small button beside "Monitor" at the top of the left menu. Until you press it, everything looks as before.
+- What changes for existing installs: nothing to do; no data, settings, or update steps change.
+
 ## v0.5.1 (2026-12-24)
 
 ### What you will notice

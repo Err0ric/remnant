@@ -45,6 +45,9 @@ MINUTES: Final = int(LAST.total_seconds()) // 60
 STANDS_OUT: Final = 5  # failed or denied in the last minute, and times the usual
 STANDING: Final = 4
 CANDIDATES: Final = 500  # the busiest whos of the last minute that are compared
+KEEPS_AT: Final = 10  # minutes of the last 30 with a failed sign-in: they keep trying
+KEEPING: Final = 20  # of those at most; the page names three and counts the rest
+NAMED: Final = 2  # users and hosts of each that are named, the ones tried most
 LIST_MAX: Final = flow.WINDOW  # what one read of the list covers
 # A flood is listed evenly, not as its last instant: so many events of each second, the
 # failed, denied, and High ones first. One read never cuts more than that.
@@ -77,11 +80,13 @@ def key_for(allowed: list[str] | None, named: bool, role: str) -> Key:
 
 
 def _window(engine: QueryEngine, key: Key, select: str, start: datetime, end: datetime,
-            people: IdentityMap, name: str, cap: int) -> list[list[Any]]:  # fmt: skip
+            people: IdentityMap, name: str, cap: int, more: dict[str, str] | None = None,
+            ) -> list[list[Any]]:  # fmt: skip
     """`select` over `m`: every event that happened from `start` until `end`, with Flow's
-    columns; at most `cap` rows. A select that joins linked accounts names the Identities
-    values (`flow.who_key`)."""
-    tree = lv.with_columns(lv.row_query(EVERY_ROW), flow.columns(key.named)).where(
+    columns and `more`; at most `cap` rows. A select that joins linked accounts names the
+    Identities values (`flow.who_key`)."""
+    columns = {**flow.columns(key.named), **(more or {})}
+    tree = lv.with_columns(lv.row_query(EVERY_ROW), columns).where(
         "time_observed >= $since",
         f"{flow.HAPPENED} >= $since",
         f"{flow.HAPPENED} < $until",
@@ -117,6 +122,69 @@ STANDING_SQL = (
     " SELECT p.c, p.w, p.k, p.ago, p.n FROM p JOIN top ON p.c = top.c AND p.g = top.g"
     " AND p.k = top.k"
 )
+
+
+# An address's network: the first three numbers of an IPv4 one ("203.0.113"), since one
+# attacker often tries from many addresses beside each other; any other is its own.
+_V4 = "^([0-9]+[.][0-9]+[.][0-9]+)[.][0-9]+$"
+
+
+def network_sql(address: str) -> str:
+    return f"coalesce(nullif(regexp_extract({address}, '{_V4}', 1), ''), {address})"
+
+
+KEEPS_SQL = (
+    # Sign-ins only: a firewall's denies from the internet never end, and would fill this.
+    f"s AS (SELECT _live_addr AS a, {BAD} AS bad, _live_user AS u, _live_host AS h,"  # noqa: S608
+    " (epoch($until) - epoch(_live_s) - 1)::BIGINT // 60 AS ago, count(*) AS n FROM m"
+    " WHERE _live_class = 3002 AND _live_addr IS NOT NULL"
+    " AND _live_out IN ('failed', 'denied', 'succeeded') GROUP BY ALL),"
+    # From outside the Internal networks in Settings. A sign-in that worked counts only from
+    # an address that also failed, not from a neighbour of it.
+    f" k AS (SELECT a, {network_sql('a')} AS net FROM (SELECT DISTINCT a FROM s WHERE bad)"
+    " WHERE NOT is_internal(a)),"
+    " t AS (SELECT k.net, s.* FROM s JOIN k ON s.a = k.a),"
+    " p AS (SELECT net, count(DISTINCT a) FILTER (WHERE bad) AS addresses, min(a) AS one,"
+    " sum(n) FILTER (WHERE bad) AS n, sum(n) FILTER (WHERE NOT bad) AS accepted,"
+    " max(ago) FILTER (WHERE bad) AS oldest FROM t GROUP BY net"
+    f" HAVING count(DISTINCT ago) FILTER (WHERE bad) >= {KEEPS_AT}"
+    f" ORDER BY n DESC, net LIMIT {KEEPING + 1}),"
+    " by_user AS (SELECT net, u, sum(n) AS n FROM t WHERE bad AND u IS NOT NULL GROUP BY ALL),"
+    " by_host AS (SELECT net, h, sum(n) AS n FROM t WHERE bad AND h IS NOT NULL GROUP BY ALL)"
+    " SELECT p.net, p.addresses, p.one, p.n::BIGINT, coalesce(p.accepted, 0)::BIGINT, p.oldest,"
+    f" (SELECT list(u ORDER BY n DESC, u)[1:{NAMED}] FROM by_user WHERE net = p.net),"
+    " (SELECT count(*) FROM by_user WHERE net = p.net),"
+    f" (SELECT list(h ORDER BY n DESC, h)[1:{NAMED}] FROM by_host WHERE net = p.net),"
+    " (SELECT count(*) FROM by_host WHERE net = p.net)"
+    " FROM p ORDER BY p.n DESC, p.net"
+)
+
+
+def keep_failing(engine: QueryEngine, key: Key, start: datetime, end: datetime,
+                 people: IdentityMap) -> dict[str, Any]:  # fmt: skip
+    """Internet addresses, those of one network together, that failed to sign in during at
+    least KEEPS_AT of the last 30 minutes, and whether they ever got in: an attack that has
+    gone on for longer than its own usual never stands out (row 18). A user is named only to
+    a viewer who may see people."""
+    more = {
+        "_live_user": "nullif(trim(actor_user_name), '')" if key.named else "NULL::VARCHAR",
+        "_live_host": "nullif(device_hostname, '')",
+    }
+    rows = _window(
+        engine, key, ", " + KEEPS_SQL, start, end, people, "live.keeps", KEEPING + 1, more
+    )
+    return {
+        "more": len(rows) > KEEPING,
+        "rows": [
+            {
+                "network": net, "addresses": addresses, "address": one if addresses == 1 else None,
+                "n": n, "accepted": accepted, "minutes": oldest + 1, "users": users or [],
+                "users_n": users_n, "hosts": hosts or [], "hosts_n": hosts_n,
+            }
+            for net, addresses, one, n, accepted, oldest, users, users_n, hosts, hosts_n
+            in rows[:KEEPING]
+        ],
+    }  # fmt: skip
 
 
 def standing_out(
@@ -163,6 +231,7 @@ def summary(engine: QueryEngine, key: Key, now: datetime, people: IdentityMap) -
         "bars": bars,
         "active": int(whos),
         "standing_out": standing_out(rows, people, key.role),
+        "keep_failing": keep_failing(engine, key, start, end, people),
         "names_hidden": not key.named,
     }
 
@@ -185,14 +254,14 @@ def replay(
     return list(flow.seconds(res.rows, people, key.role).values())
 
 
-COLUMNS = {"source", "kind", "who", "address"}
+COLUMNS = {"source", "kind", "who", "address", "network"}
 
 
 def pick_where(column: str, values: list[str], rest: bool, named: bool) -> str:
     """The events of one row of the picture: its value, or with `rest` everything that is in
     none of `values`, the rows beside it. A who is "person alice": what it is, then its name."""
     if column not in COLUMNS:
-        raise ParamInvalidError("Pick a source, a kind, a who, or an address")
+        raise ParamInvalidError("Pick a source, a kind, a who, an address, or a network")
     if column == "kind":
         uids = {name: str(uid) for uid, name in CLASS_NAMES.items()} | {class_name(None): "0"}
         found = [uids.get(v, v.removeprefix("Class ")) for v in values]
@@ -206,7 +275,10 @@ def pick_where(column: str, values: list[str], rest: bool, named: bool) -> str:
         who = (
             f"CASE {cols['_live_wk']} WHEN 'person' THEN 'person ' || {drill.PERSON} ELSE {who} END"
         )
-    expr = {"source": "source_id", "address": cols["_live_addr"], "who": who}[column]
+    address = cols["_live_addr"]
+    expr = {
+        "source": "source_id", "address": address, "who": who, "network": network_sql(address),
+    }[column]  # fmt: skip
     test = f"list_contains({lits(values)}, {expr})"
     return f"({test}) IS NOT TRUE" if rest else test
 

@@ -12,6 +12,26 @@ export interface StandingOut {
   usual: number;
 }
 
+/** An internet address, or several of one network, that failed to sign in during at least 10
+ * of the last 30 minutes (ADR-0059 row 18). */
+export interface KeepsFailing {
+  /** "203.0.113", or the address itself when it is not an IPv4 one. */
+  network: string;
+  /** How many addresses of it failed, and which when it was one. */
+  addresses: number;
+  address: string | null;
+  n: number;
+  /** Sign-ins that worked, from an address that also failed. */
+  accepted: number;
+  /** For how many of the last 30 minutes. */
+  minutes: number;
+  /** The two tried most, and how many there were; no users where names are hidden. */
+  users: string[];
+  users_n: number;
+  hosts: string[];
+  hosts_n: number;
+}
+
 /** The last 30 minutes up to the playhead (ADR-0059 row 12), read every 10 seconds. */
 export interface LiveSummary {
   start: string;
@@ -24,15 +44,19 @@ export interface LiveSummary {
   /** Names are left out for this viewer: devices and addresses only. */
   names_hidden: boolean;
   standing_out: StandingOut[];
+  /** The most first; `more` when there are more than the server names. */
+  keep_failing: { more: boolean; rows: KeepsFailing[] };
 }
 
 /** Which events the list under the picture is of: those of the page's filters, or of them
  * only what was clicked. */
 export interface LiveFilter {
   bad: boolean;
+  /** Only those of High or Critical severity. */
+  high?: boolean;
   source: string | null;
   pick: {
-    column: "source" | "kind" | "who" | "address";
+    column: "source" | "kind" | "who" | "address" | "network";
     /** A who as "person alice"; with `rest`, the rows it is none of. */
     values: string[];
     rest: boolean;
@@ -61,6 +85,7 @@ export default {
       if (f.pick.rest) q.set("rest", "true");
     }
     if (f.bad) q.set("bad", "true");
+    if (f.high) q.set("high", "true");
     if (f.source !== null) q.set("source", f.source);
     return request<LiveRows>(`/api/live/rows?${q}`);
   },

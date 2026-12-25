@@ -13,12 +13,14 @@ import { PageBoundary } from "./components/ErrorBoundary";
 import { errorId, reportClientError } from "./lib/clientErrors";
 import { isChunkError, reloadOnce } from "./lib/chunkReload";
 import { loadBranding } from "./lib/branding";
+import { applyStoredRail } from "./lib/rail";
 import { applyTheme, initialTheme } from "./lib/theme";
 import { applyDensity, DEFAULT_DENSITY } from "./lib/density";
 import { installCopyWhole } from "./lib/copyWhole";
 
 const theme = initialTheme();
 applyTheme(theme);
+applyStoredRail();
 // The signed-in user's own choice replaces this once the user menu loads.
 applyDensity("", DEFAULT_DENSITY);
 // A cut name or email copies on one line, whatever the selection (D257).

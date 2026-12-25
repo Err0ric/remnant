@@ -4,21 +4,22 @@
 
 ![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+[![Latest release](https://img.shields.io/github/v/release/Err0ric/remnant?label=release)](https://github.com/Err0ric/remnant/releases)
 ![Status: early preview](https://img.shields.io/badge/status-early%20preview-orange)
 ![Self-hosted](https://img.shields.io/badge/self--hosted-yes-2ea44f)
 
-Your DNS, firewall, and proxy logs already show which AI services people reach. Claude Code telemetry and a small endpoint inventory show which agents run, which MCP servers they use, and what they cost. Remnant brings those together on your own server, lets you mark each one Approved or Not approved, alerts you when something new or unapproved shows up or sensitive data heads to AI, and keeps a tamper-evident record of all of it.
+Your DNS, firewall, and proxy logs already show which AI services people reach. Claude Code telemetry, a small endpoint inventory, and an optional browser extension show which agents run, which MCP servers they use, and what they cost. Remnant brings those together on your own server, lets you mark each one Approved or Not approved, alerts you when something new or unapproved shows up or sensitive data heads to AI, and keeps a tamper-evident record of all of it.
 
-Under it is a small, local-first log platform: syslog, files, Windows, and Microsoft 365 parsed into OCSF columns, DuckDB search, Sigma detections, and an optional assistant (your own model by default) that never runs anything on its own.
+Under it is a small, local-first log platform: syslog, files, Windows, and Microsoft 365 parsed into OCSF columns, DuckDB search, Sigma detections, and an optional assistant (your own model by default) that can only read.
 
-![AI usage: AI services seen in network logs, with review status](docs/images/ai-usage.png)
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/dashboard-light.png"><img alt="Dashboard: what needs you, key numbers, and AI Watch" src="docs/images/dashboard.png"></picture>
 
-> **Status: early preview.** The core platform, AI usage views, Microsoft 365 and Anthropic connectors, enrichment, and integrity checks are built; a few connectors are planned. Expect rough edges. "Remnant" is a working codename.
+> **Status: early preview.** Everything described here is built and in the demo or the guides; a few connectors are planned. Expect rough edges. "Remnant" is a working codename. What changed lately: [release notes](docs/release-notes.md).
 
 ## Why Remnant
 
 - **Your logs, your server.** Everything is stored and searched locally. Nothing leaves unless you connect a cloud model, and sources marked Local only are blocked from cloud models in code.
-- **Bring your own logs.** 39 starter parsers (firewalls, network gear, Linux, Windows, DNS, Microsoft 365, AI telemetry) mapped to OCSF, plus an Automatic parser and a model-assisted parser draft for anything else.
+- **Bring your own logs.** 42 starter parsers (firewalls, network gear, Linux, Windows, DNS, Microsoft 365, AI telemetry) mapped to OCSF, plus an Automatic parser and a model-assisted parser draft for anything else.
 - **Bring your own model.** Ollama, LM Studio, llama.cpp, vLLM, any OpenAI-compatible API, or Anthropic. The model writes queries and explains results; a deterministic engine does the work, and every claim cites event ids that are checked.
 
 ## What it does
@@ -26,48 +27,48 @@ Under it is a small, local-first log platform: syslog, files, Windows, and Micro
 **AI usage**
 
 - **AI services.** Which AI sites and APIs people use, matched by domain from DNS, firewall, and proxy logs against a built-in catalog you can extend; New and No longer seen against the period before.
+- **Activity, scored.** One table of Claude Code sessions, each person's hourly use of each AI service, Microsoft 365 Copilot conversations, and browser sessions, with plain flags such as Not approved, New MCP server, or After hours behind every score.
 - **Agents and MCP servers.** Claude Code telemetry and an endpoint MCP inventory: which agents and clients run, which MCP servers and tools they use, who uses them, and what changed.
 - **Claude usage per person.** Sessions, tokens, cost, tool calls, errors, and sensitive-data signals (keys, card numbers, personal data) in prompts.
+- **Browser extension (optional).** For managed Chrome and Edge: time on AI websites, how many prompts and uploads, and paste sizes. Never what was typed, pasted, or uploaded, and no other website.
 - **Review and alerts.** Mark each service and MCP server Approved or Not approved, set the data each may receive, and get one alert per first sighting of unapproved use, sensitive data, or an agent change.
+- **Monthly report.** Last month in plain words and numbers, to print or save as PDF; a switch makes it every month.
 - **Evidence.** Every AI call, review, and admin action lands in an append-only audit log; the audit log, AI call records, and stored logs are hash-chained, checked daily, and sealed with optional copies sent off the server.
 
 **The log platform underneath**
 
-- **Bring your own logs.** Syslog over UDP, TCP, or TLS, files and folders (rsyslog, syslog-ng, Vector), JSON lines, CSV, Windows EVTX and forwarded events, or a Grafana Loki you already run. 39 starter parsers (Linux auth, Palo Alto, Fortinet, UniFi, Cisco ASA and IOS, CEF, LEEF, Windows, DNS including PowerDNS, Authelia, TACACS+, Vault, OpenVPN, OpenLDAP) and an Automatic parser for mixed streams.
-- **Connect cloud services.** Microsoft 365 (audit logs, Entra sign-ins, directory audits, alerts) and the Anthropic admin API (usage, cost, Claude Code). Works through an outbound proxy if you need one.
+- **Live.** Every source as it happens: from source, to what happened, to person or device, with failed and denied events in amber. It names the High events and the internet addresses that keep failing to sign in, and folds the lines that repeat all day. The last 30 minutes can be played again, and a full screen button suits a screen on the wall.
+- **Bring your own logs.** Syslog over UDP, TCP, or TLS, files and folders (rsyslog, syslog-ng, Vector), JSON lines, CSV, Windows EVTX and forwarded events, or a Grafana Loki you already run. 42 starter parsers (Linux auth, Palo Alto, Fortinet, UniFi, Cisco ASA and IOS, CEF, LEEF, Windows, DNS including PowerDNS, Authelia, TACACS+, Vault, OpenVPN, OpenLDAP) and an Automatic parser for mixed streams.
+- **Connect cloud services.** Microsoft 365 (audit logs, Entra sign-ins, directory audits, alerts, Copilot conversations as metadata), with its own Sign-ins, Mail, and Admin pages and admin changes said in plain words, and the Anthropic admin API (usage, cost, Claude Code). Works through an outbound proxy if you need one.
 - **Logs and Ask AI** over one engine: **Logs** for manual search, in **Filters** mode (field:value terms) or **SQL** mode (read-only, guarded), and **Ask AI** for questions in plain English, answered from tested library queries or model-written SQL you can see and open in Logs.
-- **Detect** with imported SigmaHQ rules and scheduled searches; alert to email, Teams, Slack, or a signed webhook; send selected events to a ticket system or chat.
+- **Detect** with SigmaHQ rules, imported in one click, and scheduled searches; alert to email, Teams, Slack, or a signed webhook; send selected events to a ticket system or chat.
 - **Know it is working.** A Health page for every source, connector, agent, and alert target, plus watched devices that alert when they go silent.
-- **Investigate.** Users, addresses, and hosts ranked by rule matches; one person counted once across `alice`, `CORP\alice`, and `alice@example.com`; optional GeoIP and threat intel lookups, all local.
+- **Investigate.** Ctrl+K finds anyone and anything. A page for every person, address, and host: sign-ins, mail, AI use, and who had an address at the time; one person counted once across `alice`, `CORP\alice`, and `alice@example.com`; optional GeoIP and threat intel lookups, all local.
 
 **AI you can trust with logs**
 
 - **Bring your own model.** Ollama, LM Studio, llama.cpp, vLLM, or any OpenAI-compatible API, plus Anthropic. Fresh installs allow local models only. Each source is Local only or Cloud allowed, and Local only data is blocked from cloud models in code.
-- **Treats log content as hostile.** The model never reads the whole dataset, never runs anything on its own, and every claim it makes cites event ids that are checked.
-- **Team ready.** Accounts, roles, per-source access, HTTPS by default, optional single sign-on, online backups.
+- **Treats log content as hostile.** The model never reads the whole dataset. The one thing it can start is a read-only query for Ask AI, limited to what the person asking may read, and every claim it makes cites event ids that are checked.
+- **Team ready.** Accounts, roles, per-source access, HTTPS by default, optional single sign-on, nightly backups.
 
 ## Screenshots
 
-All screenshots come from the demo install below: two weeks of made-up logs for a fictional company (Example Corp at example.com), with a password-spraying attack on Microsoft 365 and SSH, a mailbox rule forwarding invoices outside, a blocked app consent, and an AI service nobody has reviewed.
+All screenshots come from the demo install below: two weeks of made-up logs for a fictional company (Example Corp at example.com), with a password-spraying attack on Microsoft 365 and SSH, a mailbox rule forwarding invoices outside, a blocked app consent, and an AI service nobody has reviewed. They follow your GitHub theme, light or dark.
+
+**Live.** Every source as it happens, about 75 seconds behind: from source, to what happened, to person or device. Under it, the last 30 minutes to play again, one line with what needs a look (High events, addresses that keep failing to sign in, new alerts), and the latest logs with routine lines folded into one row.
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/live-light.png"><img alt="Live: events flowing from each source, to what happened, to the person or device, with the last 30 minutes and the latest logs under them" src="docs/images/live.png"></picture>
 
 | | |
 |---|---|
-| ![Dashboard: alerts that need you, AI Watch, top AI services, and Microsoft 365 identity signals](docs/images/dashboard.png) | ![Ask AI: a question in plain English, a summary citing event ids, the rows, and the SQL written for it](docs/images/ask.png) |
-| **Dashboard.** What needs you, AI Watch, AI use by review status, and Microsoft 365 signals, each against the week before | **Ask AI.** A question in plain English, statements that each cite the rows they are about, the rows, and the SQL under How I got this (here a scripted stand-in, labeled as one, answers instead of a model) |
-| ![Logs: a search for failed SSH passwords from one range, with field counts and one event open](docs/images/search.png) | ![Logs, Microsoft 365 admin view: role, credential, policy, and user changes first; sync cycles grouped per day](docs/images/m365-admin.png) |
-| **Logs.** `sshd "failed password" src_ip:203.0.113.*` over 7 days, with field counts beside the results and one event open | **Logs > Views > Microsoft 365 admin.** Role, credential, policy, and user changes first, routine updates hidden, directory sync grouped per day |
-| ![AI usage: AI services seen in network logs, with review status](docs/images/ai-usage.png) | ![Agents: Claude Code sessions, with one session open step by step](docs/images/agents.png) |
-| **AI usage.** Services from DNS, firewall, and proxy logs, matched against the catalog, with who uses them | **Agents > Sessions.** Claude Code sessions per person and machine, and one open beside the list: its numbers, its timeline, and every step |
-| ![Health: every source flowing or not, with per-hour lines and gaps shaded](docs/images/health.png) | ![Command palette searching for a person](docs/images/command-palette.png) |
-| **Health.** Every source with its per-hour line, gaps shaded, and alert delivery | **Ctrl+K** goes to any page, person, saved search, or source |
-
-Light theme:
-
-| | | |
-|---|---|---|
-| ![Dashboard in the light theme](docs/images/dashboard-light.png) | ![Ask AI in the light theme](docs/images/ask-light.png) | ![Logs search in the light theme](docs/images/search-light.png) |
-| ![Microsoft 365 Admin tab in the light theme](docs/images/m365-admin-light.png) | ![AI usage in the light theme](docs/images/ai-usage-light.png) | ![Agents sessions in the light theme](docs/images/agents-light.png) |
-| ![Health in the light theme](docs/images/health-light.png) | ![Command palette in the light theme](docs/images/command-palette-light.png) | |
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/ai-usage-light.png"><img alt="AI usage, Activity: AI services in use and each person's activity, with scores and flags" src="docs/images/ai-usage.png"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/ai-inventory-light.png"><img alt="AI usage, Inventory: every AI service, agent, and MCP server seen, each approved, not approved, or waiting for review" src="docs/images/ai-inventory.png"></picture> |
+| **AI usage > Activity.** AI services in use, and who used what, with the flags behind each score | **AI usage > Inventory.** Every AI service, agent, and MCP server seen, each Approved, Not approved, or waiting for review |
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/agents-light.png"><img alt="A Claude Code session open step by step" src="docs/images/agents.png"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/ask-light.png"><img alt="Ask AI: a question in plain English, a summary citing event ids, the rows, and the SQL written for it" src="docs/images/ask.png"></picture> |
+| **A Claude Code session.** Its numbers, a timeline, and every step, open beside the list | **Ask AI.** A question in plain English, statements that each cite their rows, the rows, and the SQL (here a scripted stand-in, labeled as one, answers instead of a model) |
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/search-light.png"><img alt="Logs: a search for failed SSH passwords from one range, with field counts and one event open" src="docs/images/search.png"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/person-light.png"><img alt="A person's page: sign-ins, activity per day, devices, and addresses" src="docs/images/person.png"></picture> |
+| **Logs.** `sshd "failed password" src_ip:203.0.113.*` over 7 days, with field counts beside the results and one event open | **People & devices.** One person: sign-ins by outcome, activity per day, devices, and every address, the attacker's among them |
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/m365-admin-light.png"><img alt="Microsoft 365, Admin tab: role, credential, policy, and user changes first; sync cycles grouped per day" src="docs/images/m365-admin.png"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/health-light.png"><img alt="Health: every source flowing or not, with per-hour lines and gaps shaded" src="docs/images/health.png"></picture> |
+| **Microsoft 365 > Admin.** Role, credential, policy, and user changes first, routine updates hidden, directory sync grouped per day | **Health.** Every source with its per-hour line, gaps shaded, and alert delivery |
 
 ## Try the demo
 
@@ -78,7 +79,7 @@ cd frontend && pnpm install && pnpm build && cd ..
 make demo
 ```
 
-Then open http://127.0.0.1:8090. `make demo` writes synthetic logs to `data/demo/`, starts a throwaway server on loopback, and loads them with a synthetic GeoIP file. Sign in as `admin`; the password is generated on every run and written to `data/demo/state/dev-account.json`. Everything in it is made up: example.com people, documentation-range addresses, invented hosts. The demo loads two weeks at once, so Claude Code hook records show as delivered late. `scripts/screenshots/capture.py` takes the screenshots above from it.
+Then open http://127.0.0.1:8090. `make demo` writes synthetic logs to `data/demo/`, starts a throwaway server on loopback, and loads them with a synthetic GeoIP file. Sign in as `admin`; the password is generated on every run and written to `data/demo/state/dev-account.json`. Everything in it is made up: example.com people, documentation-range addresses, invented hosts. The demo loads two weeks at once, so Claude Code hook records show as delivered late. `scripts/screenshots/capture.py` takes the screenshots above from it; Live comes last, while `scripts/screenshots/live_feed.py` keeps made-up logs coming in.
 
 ## Where it sits
 
@@ -202,8 +203,9 @@ Database changes apply at start and only ever add to what is there. Take a backu
 | Windows | EVTX files, NXLog JSON, Snare, Winlogbeat |
 | DNS | BIND, Unbound, PowerDNS, Windows DNS |
 | Identity and secrets | Microsoft 365 sign-ins, directory audit, management activity and alerts; Authelia; HashiCorp Vault (audit and server); this server's own refused sign-ins and tokens |
-| AI usage | Claude Code telemetry (OpenTelemetry), Claude Code hooks, MCP inventory, Anthropic admin reports |
-| Generic formats | CEF, LEEF, JSON over syslog, JSON lines, CSV with a header row |
+| AI usage | Claude Code telemetry (OpenTelemetry), Claude Code hooks, MCP inventory, browser extension, Anthropic admin reports |
+| Virtualization | Proxmox VE guest inventory (names for addresses) |
+| Generic formats | CEF (also alerts from other security tools), LEEF, JSON over syslog, JSON lines, CSV with a header row |
 
 Anything else: point a source at it and let the Automatic parser try, or have the assistant draft a template from a sample and approve it yourself. Templates are plain YAML in [templates/starter/](templates/starter/).
 
@@ -221,7 +223,7 @@ Fresh installs allow local models only. Every model call is written to the audit
 ## Security and privacy
 
 - **Log content is treated as hostile.** It is rendered as text only, never run, and passed to the model as data with instructions to ignore any instructions inside it (indirect prompt injection, MITRE ATLAS AML.T0051.001).
-- **The model has no write access.** Ask mode has two read-only tools; every query is shown before it runs and goes through a SQL allowlist on a read-only engine.
+- **The model has no write access.** Ask AI has two read-only tools; every query goes through a SQL allowlist on a read-only engine, and its SQL is shown with the answer. A setting makes Ask wait for a click before it runs one.
 - **Local only means local only.** Sources marked Local only can never be sent to a cloud model (LLM data leakage, ATLAS AML.T0057), with optional redaction for the rest.
 - **Accounts and access.** Sign-in and HTTPS are required off the local machine, with roles, per-source access, and optional single sign-on.
 - **Tamper evidence.** Stored logs, the audit log, and model call records are hash-chained, checked daily, and can be sealed with signed copies sent off the server.
@@ -235,7 +237,8 @@ The threat model is in [docs/SPEC.md](docs/SPEC.md) section 7. Report vulnerabil
 | [docs/install/team-vm.md](docs/install/team-vm.md) | A shared server: Docker Compose or a systemd service, accounts, roles, source access |
 | [docs/install/first-real-data.md](docs/install/first-real-data.md) | A first-week checklist on real logs: firewall syslog, Microsoft 365, rules, AI usage |
 | [docs/install/m365.md](docs/install/m365.md) | Microsoft 365 audit, Entra sign-ins, and alerts, with the exact permissions |
-| [docs/install/ai-usage.md](docs/install/ai-usage.md) | Seeing AI use: network logs, [Claude Code telemetry](docs/install/claude-code-telemetry.md), [MCP inventory](docs/install/mcp-inventory.md), [endpoint agent](docs/install/endpoint-agent.md), [Anthropic admin API](docs/install/anthropic-admin-api.md) |
+| [docs/install/ai-usage.md](docs/install/ai-usage.md) | Seeing AI use: network logs, [Claude Code telemetry](docs/install/claude-code-telemetry.md), [MCP inventory](docs/install/mcp-inventory.md), [endpoint agent](docs/install/endpoint-agent.md), [browser extension](docs/install/browser-extension.md), [Anthropic admin API](docs/install/anthropic-admin-api.md) |
+| [docs/install/proxmox.md](docs/install/proxmox.md) | Names for the guests of a Proxmox VE host |
 | [docs/install/proxy.md](docs/install/proxy.md) | An outbound HTTPS proxy for the cloud connectors and Teams or Slack alerts |
 | [docs/install/single-user.md](docs/install/single-user.md) | One person on a laptop, from source or Docker |
 | [docs/install/homelab-test.md](docs/install/homelab-test.md) | A guided first run with made-up logs, every screen |
@@ -264,6 +267,7 @@ The threat model is in [docs/SPEC.md](docs/SPEC.md) section 7. Report vulnerabil
 | [docs/searching.md](docs/searching.md) | Writing searches that keep working when a parser changes |
 | [docs/adr/](docs/adr/) | One file per design decision |
 | [docs/development.md](docs/development.md) | Building from source, tests, the command line, SBOM |
+| [docs/release-notes.md](docs/release-notes.md) | What each version changed, how to upgrade, and how to go back |
 | [docs/performance.md](docs/performance.md) | Tested ingest rate, lake size, query and page times, local model results |
 | [CLAUDE.md](CLAUDE.md) | Build rules, conventions, tests, definition of done |
 | [SECURITY.md](SECURITY.md) | Reporting a vulnerability |

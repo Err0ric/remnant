@@ -23,6 +23,9 @@ export interface ListedEvent {
   row: Cell[];
 }
 
+/** OCSF: High is 4, Critical 5. */
+const HIGH = 4;
+
 interface Shown {
   columns: string[];
   events: ListedEvent[];
@@ -49,6 +52,8 @@ export function useLiveList(
 ) {
   const [shown, setShown] = useState<Shown>(NOTHING);
   const [waiting, setWaiting] = useState(0);
+  // The High ones of the last minute, also while `hold` keeps the rows as they are.
+  const [high, setHigh] = useState<ListedEvent[]>([]);
   const [fresh, setFresh] = useState(NONE);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -70,6 +75,7 @@ export function useLiveList(
     let tint = 0;
     setShown(NOTHING);
     setWaiting(0);
+    setHigh([]);
     setFresh(NONE);
     setLoaded(false);
     setError(null);
@@ -79,6 +85,9 @@ export function useLiveList(
       const from = have.events.findIndex((e) => e.t <= at);
       const due = from < 0 ? [] : have.events.slice(from);
       const came = due.filter((e) => !ids.has(e.id));
+      const severity = have.columns.indexOf("severity_id");
+      const last = due.filter((e) => e.t > at - WINDOW_MS && Number(e.row[severity]) >= HIGH);
+      setHigh((was) => (was.map((e) => e.id).join() === last.map((e) => e.id).join() ? was : last));
       if (now.current.hold && on.length) return setWaiting(came.length);
       setWaiting(0);
       if (!came.length) return;
@@ -144,6 +153,7 @@ export function useLiveList(
           until = null;
           setShown(NOTHING);
           setWaiting(0);
+          setHigh([]);
         }
         setError(err);
       } finally {
@@ -168,5 +178,13 @@ export function useLiveList(
     };
   }, [key, restart]);
 
-  return { ...shown, waiting, fresh, loaded, error, retry: useCallback(() => retry.current(), []) };
+  return {
+    ...shown,
+    waiting,
+    high,
+    fresh,
+    loaded,
+    error,
+    retry: useCallback(() => retry.current(), []),
+  };
 }

@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import plugin from "tailwindcss/plugin";
 
 // Every color resolves to a CSS variable from src/styles/tokens.css (docs/DESIGN.md section 11).
 // Components use these Tailwind names only, never raw hex.
@@ -127,5 +128,15 @@ export default {
       transitionTimingFunction: { DEFAULT: "ease-out" },
     },
   },
-  plugins: [],
+  plugins: [
+    // The rail's states (DESIGN.md 5, D305). `data-rail="icons"` is the viewer's choice to
+    // collapse it (lib/rail.ts), which only counts from 1100px up.
+    plugin(({ addVariant }) => {
+      const wide = "@media (min-width: 1100px)";
+      const chosen = `${wide} { :root[data-rail="icons"] & }`;
+      addVariant("rail-open", `${wide} { :root:not([data-rail="icons"]) & }`);
+      addVariant("rail-collapsed", chosen);
+      addVariant("rail-icons", ["@media (min-width: 768px) and (max-width: 1099.98px)", chosen]);
+    }),
+  ],
 } satisfies Config;

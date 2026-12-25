@@ -172,18 +172,20 @@ async def rows(
     page: Annotated[str, Query(max_length=64)],
     start: UtcDateTime,
     end: UtcDateTime,
-    column: Literal["source", "kind", "who", "address"] | None = None,
+    column: Literal["source", "kind", "who", "address", "network"] | None = None,
     value: Annotated[list[Value], Query(max_length=20)] = [],  # noqa: B006  # FastAPI copies it
     rest: bool = False,
     bad: bool = False,
+    high: bool = False,
     source: Value | None = None,
 ) -> ListedRows:
     """The events the picture draws from `start` until `end` (a minute at most), newest
     first, for the open Live page `page` of someone who may search Logs; of a second with
     more than 20, 20, failed, denied, and High ones first. With `column`, only what was
-    clicked: `value` is the row (a who as "person alice"), or with `rest` the rows it is none
-    of. `bad` keeps failed and denied ones, `source` one source. The page asks again as it
-    plays: each list is audited once, `query.view`, and ends with the page's `live.stop`."""
+    clicked: `value` is the row (a who as "person alice", a network as "203.0.113"), or with
+    `rest` the rows it is none of. `bad` keeps failed and denied ones, `high` those of High or
+    Critical severity, `source` one source. The page asks again as it plays: each list is
+    audited once, `query.view`, and ends with the page's `live.stop`."""
     if not timedelta(0) < end - start <= live_tab.LIST_MAX:
         raise ParamInvalidError("Up to a minute at once")
     boards: live_tab.Boards = request.app.state.live_boards
@@ -197,6 +199,8 @@ async def rows(
     where = "true" if column is None else live_tab.pick_where(column, value, rest, named)
     if bad:
         where += f"\n  AND {flow.columns(True)['_live_out']} IN ('failed', 'denied')"
+    if high:
+        where += f"\n  AND {flow.columns(True)['_live_high']}"
     if source is not None:
         where += f"\n  AND source_id = {lit(source)}"
     now = clock.now()

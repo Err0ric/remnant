@@ -62,6 +62,8 @@ interface FlowStageProps {
   onPick: (pick: Pick | null) => void;
   onHover: (pick: Pick | null) => void;
   onWhoBy: (by: Columns["whoBy"]) => void;
+  /** A click on how many are High (the Live page): lists them. */
+  onHigh?: () => void;
   /** Higher than usual, with larger text: a screen on the wall. */
   height?: number;
   /** Quiet sources, and for how long: "33 min". */
@@ -73,7 +75,7 @@ interface FlowStageProps {
 /** The picture (ADR-0059): source, what happened, person or device. The canvas draws what
  * moves; every row and number is an element over it, read from the same counts. */
 export function FlowStage(props: FlowStageProps) {
-  const { feed, view, playing, pick, onPick, onHover, onWhoBy, maxDashes, quiet } = props;
+  const { feed, view, playing, pick, onPick, onHover, onWhoBy, onHigh, maxDashes, quiet } = props;
   const height = props.height ?? USUAL;
   const text = height > USUAL ? "text-md" : "text-sm";
   const { cols, pic } = view;
@@ -322,7 +324,10 @@ export function FlowStage(props: FlowStageProps) {
                 const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
                 setTip(mark && { lane: k, mark, x });
               }}
-              onClick={(e) => choose({ ...own, second: markAt(k, e)?.second })}
+              onClick={(e) => {
+                if (onHigh && (e.target as Element).closest("[data-high]")) onHigh();
+                else choose({ ...own, second: markAt(k, e)?.second });
+              }}
               onKeyDown={(e) => {
                 if (e.key === "ArrowLeft") step(-1);
                 else if (e.key === "ArrowRight") step(1);
@@ -349,7 +354,7 @@ export function FlowStage(props: FlowStageProps) {
               >
                 {name}
               </span>
-              <Numbers tally={t} high />
+              <Numbers tally={t} high={onHigh ? "opens" : "counts"} />
             </button>
           );
         })}
@@ -374,7 +379,7 @@ export function FlowStage(props: FlowStageProps) {
 interface NumbersProps {
   tally: Tally;
   /** Say how many are High. */
-  high?: boolean;
+  high?: "counts" | "opens";
 }
 
 function Numbers({ tally, high }: NumbersProps) {
@@ -383,7 +388,13 @@ function Numbers({ tally, high }: NumbersProps) {
   return (
     <span className="pointer-events-none ml-auto flex shrink-0 gap-2.5 pl-2.5 tabular-nums">
       {high && tally.high ? (
-        <SeverityMark tone="high" label={`${count(tally.high)} High`} className="self-center" />
+        <span
+          data-high=""
+          title={high === "opens" ? "Click to list the High events" : undefined}
+          className={cn("self-center", high === "opens" && "pointer-events-auto hover:underline")}
+        >
+          <SeverityMark tone="high" label={`${count(tally.high)} High`} />
+        </span>
       ) : null}
       {tally.bad ? (
         <span className="text-warn">
