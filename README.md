@@ -12,8 +12,8 @@ Your DNS, firewall, and proxy logs already show which AI services people reach. 
 
 Under it is a small, local-first log platform: syslog, files, Windows, and Microsoft 365 parsed into OCSF columns, DuckDB search, Sigma detections, and an optional assistant (your own model by default) that can only read.
 
-<a href="docs/images/dashboard.png?raw=true"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/dashboard-light.png"><img alt="Dashboard: what needs you, key numbers, and AI Watch" src="docs/images/dashboard.png"></picture></a><br>
-<sub>Full size: [dark](docs/images/dashboard.png?raw=true), [light](docs/images/dashboard-light.png?raw=true)</sub>
+<a href="https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/dashboard.png"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/dashboard-light.png"><img alt="Dashboard: what needs you, key numbers, and AI Watch" src="docs/images/dashboard.png"></picture></a><br>
+<sub>Full size: [dark](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/dashboard.png), [light](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/dashboard-light.png)</sub>
 
 > **Status: early preview.** Everything described here is built and in the demo or the guides; a few connectors are planned. Expect rough edges. "Remnant" is a working codename. What changed lately: [release notes](docs/release-notes.md).
 
@@ -58,51 +58,51 @@ All screenshots come from the demo install below: two weeks of made-up logs for 
 
 **Live.** Every source as it happens, about 75 seconds behind: from source, to what happened, to person or device. Under it, the last 30 minutes to play again, one line with what needs a look (High events, addresses that keep failing to sign in, new alerts), and the latest logs with routine lines folded into one row.
 
-<a href="docs/images/live.png?raw=true"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/live-light.png"><img alt="Live: events flowing from each source, to what happened, to the person or device, with the last 30 minutes and the latest logs under them" src="docs/images/live.png"></picture></a><br>
-<sub>Full size: [dark](docs/images/live.png?raw=true), [light](docs/images/live-light.png?raw=true)</sub>
+<a href="https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/live.png"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/live-light.png"><img alt="Live: events flowing from each source, to what happened, to the person or device, with the last 30 minutes and the latest logs under them" src="docs/images/live.png"></picture></a><br>
+<sub>Full size: [dark](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/live.png), [light](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/live-light.png)</sub>
 
 **AI usage > Activity.** AI services in use, and who used what, with the flags behind each score.
 
-<a href="docs/images/ai-usage.png?raw=true"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/ai-usage-light.png"><img alt="AI usage, Activity: AI services in use and each person's activity, with scores and flags" src="docs/images/ai-usage.png"></picture></a><br>
-<sub>Full size: [dark](docs/images/ai-usage.png?raw=true), [light](docs/images/ai-usage-light.png?raw=true)</sub>
+<a href="https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/ai-usage.png"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/ai-usage-light.png"><img alt="AI usage, Activity: AI services in use and each person's activity, with scores and flags" src="docs/images/ai-usage.png"></picture></a><br>
+<sub>Full size: [dark](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/ai-usage.png), [light](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/ai-usage-light.png)</sub>
 
-**A Claude Code session.** Its numbers, a timeline, and every step.
+**Claude Code sessions.** The list, and one open: its numbers, a timeline, and every step.
 
-<a href="docs/images/agents.png?raw=true"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/agents-light.png"><img alt="A Claude Code session open step by step" src="docs/images/agents.png" width="640"></picture></a><br>
-<sub>Full size: [dark](docs/images/agents.png?raw=true), [light](docs/images/agents-light.png?raw=true)</sub>
+<a href="https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/agents.png"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/agents-light.png"><img alt="Claude Code sessions, with one open step by step" src="docs/images/agents.png"></picture></a><br>
+<sub>Full size: [dark](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/agents.png), [light](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/agents-light.png)</sub>
 
 **Ask AI.** A question in plain English, statements that each cite their rows, the rows, and the SQL (here a scripted stand-in, labeled as one, answers instead of a model).
 
-<a href="docs/images/ask.png?raw=true"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/ask-light.png"><img alt="Ask AI: a question in plain English, a summary citing event ids, the rows, and the SQL written for it" src="docs/images/ask.png"></picture></a><br>
-<sub>Full size: [dark](docs/images/ask.png?raw=true), [light](docs/images/ask-light.png?raw=true)</sub>
+<a href="https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/ask.png"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/ask-light.png"><img alt="Ask AI: a question in plain English, a summary citing event ids, the rows, and the SQL written for it" src="docs/images/ask.png"></picture></a><br>
+<sub>Full size: [dark](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/ask.png), [light](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/ask-light.png)</sub>
 
 **Logs.** `sshd "failed password" src_ip:203.0.113.*` over 7 days, with field counts beside the results and one event open.
 
-<a href="docs/images/search.png?raw=true"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/search-light.png"><img alt="Logs: a search for failed SSH passwords from one range, with field counts and one event open" src="docs/images/search.png"></picture></a><br>
-<sub>Full size: [dark](docs/images/search.png?raw=true), [light](docs/images/search-light.png?raw=true)</sub>
+<a href="https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/search.png"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/search-light.png"><img alt="Logs: a search for failed SSH passwords from one range, with field counts and one event open" src="docs/images/search.png"></picture></a><br>
+<sub>Full size: [dark](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/search.png), [light](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/search-light.png)</sub>
 
 <details>
 <summary><b>Four more: AI inventory, a person's page, Microsoft 365, and Health</b></summary>
 
 **AI usage > Inventory.** Every AI service, agent, and MCP server seen, each Approved, Not approved, or waiting for review.
 
-<a href="docs/images/ai-inventory.png?raw=true"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/ai-inventory-light.png"><img alt="AI usage, Inventory: every AI service, agent, and MCP server seen, each approved, not approved, or waiting for review" src="docs/images/ai-inventory.png"></picture></a><br>
-<sub>Full size: [dark](docs/images/ai-inventory.png?raw=true), [light](docs/images/ai-inventory-light.png?raw=true)</sub>
+<a href="https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/ai-inventory.png"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/ai-inventory-light.png"><img alt="AI usage, Inventory: every AI service, agent, and MCP server seen, each approved, not approved, or waiting for review" src="docs/images/ai-inventory.png"></picture></a><br>
+<sub>Full size: [dark](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/ai-inventory.png), [light](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/ai-inventory-light.png)</sub>
 
 **People & devices.** One person: sign-ins by outcome, activity per day, devices, and every address, the attacker's among them.
 
-<a href="docs/images/person.png?raw=true"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/person-light.png"><img alt="A person's page: sign-ins, activity per day, devices, and addresses" src="docs/images/person.png"></picture></a><br>
-<sub>Full size: [dark](docs/images/person.png?raw=true), [light](docs/images/person-light.png?raw=true)</sub>
+<a href="https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/person.png"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/person-light.png"><img alt="A person's page: sign-ins, activity per day, devices, and addresses" src="docs/images/person.png"></picture></a><br>
+<sub>Full size: [dark](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/person.png), [light](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/person-light.png)</sub>
 
 **Microsoft 365 > Admin.** Role, credential, policy, and user changes first, routine updates hidden, directory sync grouped per day.
 
-<a href="docs/images/m365-admin.png?raw=true"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/m365-admin-light.png"><img alt="Microsoft 365, Admin tab: role, credential, policy, and user changes first; sync cycles grouped per day" src="docs/images/m365-admin.png"></picture></a><br>
-<sub>Full size: [dark](docs/images/m365-admin.png?raw=true), [light](docs/images/m365-admin-light.png?raw=true)</sub>
+<a href="https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/m365-admin.png"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/m365-admin-light.png"><img alt="Microsoft 365, Admin tab: role, credential, policy, and user changes first; sync cycles grouped per day" src="docs/images/m365-admin.png"></picture></a><br>
+<sub>Full size: [dark](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/m365-admin.png), [light](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/m365-admin-light.png)</sub>
 
 **Health.** Every source with its per-hour line, gaps shaded, and alert delivery.
 
-<a href="docs/images/health.png?raw=true"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/health-light.png"><img alt="Health: every source flowing or not, with per-hour lines and gaps shaded" src="docs/images/health.png"></picture></a><br>
-<sub>Full size: [dark](docs/images/health.png?raw=true), [light](docs/images/health-light.png?raw=true)</sub>
+<a href="https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/health.png"><picture><source media="(prefers-color-scheme: light)" srcset="docs/images/health-light.png"><img alt="Health: every source flowing or not, with per-hour lines and gaps shaded" src="docs/images/health.png"></picture></a><br>
+<sub>Full size: [dark](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/health.png), [light](https://raw.githubusercontent.com/Err0ric/remnant/main/docs/images/health-light.png)</sub>
 
 </details>
 
